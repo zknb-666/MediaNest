@@ -1,0 +1,92 @@
+<?xml version="1.0" encoding="utf-8"?>
+<com.juying.medianest.ui.DesignCanvasLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/add_server_canvas"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="?android:attr/colorBackground">
+
+    <ScrollView
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:fillViewport="true"
+        android:scrollbars="none">
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:padding="120px">
+            <TextView
+                style="@style/Holo.SectionTitle"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="@string/title_add_server" />
+            <TextView
+                style="@style/Holo.Secondary"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="48px"
+                android:text="@string/server_type" />
+            <RadioGroup
+                android:id="@+id/add_server_type"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="16px"
+                android:orientation="horizontal">
+                <RadioButton
+                    android:id="@+id/add_server_type_fnos"
+                    style="@style/Holo.Body"
+                    android:layout_width="wrap_content"
+                    android:layout_height="112px"
+                    android:text="@string/provider_fnos" />
+                <RadioButton
+                    android:id="@+id/add_server_type_jellyfin"
+                    style="@style/Holo.Body"
+                    android:layout_width="wrap_content"
+                    android:layout_height="112px"
+                    android:layout_marginLeft="48px"
+                    android:text="@string/provider_jellyfin" />
+            </RadioGroup>
+            <TextView
+                style="@style/Holo.Secondary"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="40px"
+                android:text="@string/server_host" />
+            <EditText
+                android:id="@+id/add_server_host"
+                style="@style/Holo.Input"
+                android:layout_width="match_parent"
+                android:layout_height="112px"
+                android:inputType="textUri"
+                android:singleLine="true" />
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="32px"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+                <EditText
+                    android:id="@+id/add_server_port"
+                    style="@style/Holo.Input"
+                    android:layout_width="320px"
+                    android:layout_height="112px"
+                    android:inputType="number"
+                    android:singleLine="true" />
+                <Switch
+                    android:id="@+id/add_server_https"
+                    style="@style/Holo.Body"
+                    android:layout_width="wrap_content"
+                    android:layout_height="112px"
+                    android:layout_marginLeft="48px"
+                    android:text="@string/server_https" />
+            </LinearLayout>
+            <Button
+                android:id="@+id/add_server_connect"
+                style="@style/Holo.Button"
+                android:layout_width="360px"
+                android:layout_height="112px"
+                android:layout_marginTop="48px"
+                android:text="@string/connect" />
+        </LinearLayout>
+    </ScrollView>
+</com.juying.medianest.ui.DesignCanvasLayout>

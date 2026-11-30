@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="620px"
+    android:layout_height="wrap_content"
+    android:background="?attr/holoPanelBackground"
+    android:orientation="vertical"
+    android:padding="24px">
+    <TextView
+        android:id="@+id/continue_title"
+        style="@style/Holo.SectionTitle"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:padding="24px" />
+    <Button
+        android:id="@+id/continue_remove"
+        style="@style/Holo.Button"
+        android:layout_width="match_parent"
+        android:layout_height="104px"
+        android:text="@string/remove_from_continue" />
+    <Button
+        android:id="@+id/continue_details"
+        style="@style/Holo.Button"
+        android:layout_width="match_parent"
+        android:layout_height="104px"
+        android:layout_marginTop="12px"
+        android:text="@string/view_details" />
+    <Button
+        android:id="@+id/continue_play"
+        style="@style/Holo.Button"
+        android:layout_width="match_parent"
+        android:layout_height="104px"
+        android:layout_marginTop="12px"
+        android:text="@string/play_from_start" />
+    <Button
+        android:id="@+id/continue_watched"
+        style="@style/Holo.Button"
+        android:layout_width="match_parent"
+        android:layout_height="104px"
+        android:layout_marginTop="12px"
+        android:text="@string/mark_watched" />
+    <Button
+        android:id="@+id/continue_favorite"
+        style="@style/Holo.Button"
+        android:layout_width="match_parent"
+        android:layout_height="104px"
+        android:layout_marginTop="12px"
+        android:text="@string/favorite" />
+    <Button
+        android:id="@+id/continue_cancel"
+        style="@style/Holo.Button"
+        android:layout_width="match_parent"
+        android:layout_height="104px"
+        android:layout_marginTop="12px"
+        android:text="@string/cancel" />
+</LinearLayout>

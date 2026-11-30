@@ -4,23 +4,23 @@ import com.juying.medianest.app.R;
 
 import com.juying.medianest.app.App;
 
+import android.app.AlertDialog;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.ColorDrawable;
-import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
 import android.os.Handler;
+import android.text.InputFilter;
 import android.text.TextUtils;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.KeyEvent;
+import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
-import android.view.animation.Animation;
-import android.view.animation.ScaleAnimation;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.BaseAdapter;
 import android.widget.EditText;
@@ -43,26 +43,17 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * 官方飞牛 TV 1.5.1 搜索页复刻。
+ * Holo 电视搜索页。
  *
  * 左侧 666px：搜索框、清空、退格、6×6 字母数字键盘、系统键盘。
- * 右侧 1254px：搜索历史（含清空历史）或结果网格（4 列 252×481 卡片）。
- * 尺寸全部来自 1920×1080 参考机实测；输入即时请求 /v/api/v1/search/list。
+ * 右侧 1254px：搜索历史（含清空历史）或结果网格（4 列 Holo 海报卡片）。
+ * 尺寸全部来自 1920×1080 设计像素；输入即时请求 /v/api/v1/search/list。
  */
-public final class OfficialSearchActivity extends ScaledActivity {
-
-    private static final int COLOR_BG = 0xFF15171A;
-    private static final int COLOR_CARD = 0xFF23242B;
-    private static final int COLOR_TEXT = 0xFFFFFFFF;
-    private static final int COLOR_TEXT_SECONDARY = 0xFFD0D1D1;
-    private static final int COLOR_HINT = 0xFF707175;
-    private static final int COLOR_MUTED = 0xFFA8A9AB;
-
-    private static final int ID_KEYBOARD = 0x0F000001;
-    private static final int ID_RESULTS = 0x0F000002;
-    private static final int ID_HISTORY = 0x0F000003;
+public final class OfficialSearchActivity extends HoloActivity {
 
     private static final String KEYS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ1234567890";
+    private static final int KEYBOARD_COLUMNS = 6;
+    private static final int DEFAULT_KEY_POSITION = 14;
 
     private final Handler handler = new Handler();
     private final List<MediaItem> results = new ArrayList<MediaItem>();
@@ -78,29 +69,29 @@ public final class OfficialSearchActivity extends ScaledActivity {
 
     private TextView input;
     private GridView keyboard;
+    private View clearButton;
 
     private FrameLayout root;
     private FrameLayout historyPanel;
     private TextView historyTitle;
     private View historyClear;
     private LinearLayout chipRow;
-    private ImageView historyEmpty;
+    private View historyEmpty;
     private HorizontalScrollView chipScroll;
 
     private FrameLayout resultsPanel;
     private TextView countLabel;
     private GridView resultsGrid;
     private ResultAdapter resultAdapter;
-    private ImageView resultsEmpty;
+    private View resultsEmpty;
 
-    private FrameLayout errorOverlay;
-    private TextView errorRetry;
+    private AlertDialog errorDialog;
 
     private int searchSeq;
     private Runnable pendingSearch;
     private boolean destroyed;
-    /** 键盘最后聚焦的键位；官方从结果网格按左键会回到这个键。 */
-    private int lastKeyPos = 14;
+    /** 键盘最后聚焦的键位；历史与结果左缘回到这个键。 */
+    private int lastKeyPos = DEFAULT_KEY_POSITION;
     private EditText imeInput;
     private boolean suppressIme;
 
@@ -116,6 +107,9 @@ public final class OfficialSearchActivity extends ScaledActivity {
         loadHistory();
 
         setContentView(buildRoot());
+        enableActionBar(true);
+        installActionBarInset();
+        getActionBar().setTitle(R.string.search);
         refreshInput();
         showHistory(true);
         handler.post(new Runnable() {
@@ -126,7 +120,7 @@ public final class OfficialSearchActivity extends ScaledActivity {
     }
 
     protected void onPause() {
-        super.onPause();
+        cancelPendingSearch();
         if (imeInput != null) {
             imeInput.setVisibility(View.GONE);
             imeInput.setFocusable(false);
@@ -136,11 +130,18 @@ public final class OfficialSearchActivity extends ScaledActivity {
         if (imm != null && imeInput != null) {
             imm.hideSoftInputFromWindow(imeInput.getWindowToken(), 0);
         }
+        super.onPause();
     }
 
     protected void onDestroy() {
         destroyed = true;
+        cancelPendingSearch();
         handler.removeCallbacksAndMessages(null);
+        if (errorDialog != null) {
+            errorDialog.setOnDismissListener(null);
+            errorDialog.dismiss();
+            errorDialog = null;
+        }
         super.onDestroy();
     }
 
@@ -156,7 +157,7 @@ public final class OfficialSearchActivity extends ScaledActivity {
 
     private View buildRoot() {
         FrameLayout root = new FrameLayout(this);
-        root.setBackgroundColor(COLOR_BG);
+        root.setBackgroundColor(HoloWidgets.color(this, R.attr.holoBackground));
         this.root = root;
 
         root.addView(buildKeyboardPanel(), new FrameLayout.LayoutParams(s(666),
@@ -176,51 +177,51 @@ public final class OfficialSearchActivity extends ScaledActivity {
     private View buildKeyboardPanel() {
         FrameLayout panel = new FrameLayout(this);
 
-        // 搜索框：520×88 圆角胶囊，左侧放大镜 + 输入文本（官方 EditText 不可聚焦）。
-        FrameLayout pill = new FrameLayout(this);
-        GradientDrawable pillBg = new GradientDrawable();
-        pillBg.setColor(COLOR_CARD);
-        pillBg.setCornerRadius(sf(44));
-        pill.setBackground(pillBg);
-        TextView icon = glyph("\uEB23", 46, COLOR_HINT);
+        FrameLayout inputBox = new FrameLayout(this);
+        HoloWidgets.setBackground(inputBox, R.attr.holoInputBackground);
+        TextView icon = glyph("\uEB23", 46, HoloWidgets.color(this, R.attr.holoTextSecondary));
         FrameLayout.LayoutParams iconLp = new FrameLayout.LayoutParams(s(48), s(48));
         iconLp.leftMargin = s(42);
         iconLp.topMargin = s(20);
-        pill.addView(icon, iconLp);
+        inputBox.addView(icon, iconLp);
         input = new TextView(this);
+        input.setId(R.id.search_input);
         input.setTextSize(TypedValue.COMPLEX_UNIT_PX, sf(36));
-        input.setTextColor(COLOR_TEXT);
+        input.setTextColor(HoloWidgets.color(this, R.attr.holoText));
         input.setSingleLine(true);
         input.setEllipsize(TextUtils.TruncateAt.END);
         input.setGravity(Gravity.CENTER_VERTICAL);
+        input.setFocusable(false);
         FrameLayout.LayoutParams inputLp = new FrameLayout.LayoutParams(s(376), s(48));
         inputLp.leftMargin = s(121);
         inputLp.topMargin = s(20);
-        pill.addView(input, inputLp);
-        FrameLayout.LayoutParams pillLp = new FrameLayout.LayoutParams(s(520), s(88));
-        pillLp.leftMargin = s(96);
-        pillLp.topMargin = s(96);
-        panel.addView(pill, pillLp);
+        inputBox.addView(input, inputLp);
+        FrameLayout.LayoutParams inputBoxLp = new FrameLayout.LayoutParams(s(520), s(88));
+        inputBoxLp.leftMargin = s(96);
+        inputBoxLp.topMargin = s(96);
+        panel.addView(inputBox, inputBoxLp);
 
-        View clear = buildPillButton("\uEB58", "清空", new View.OnClickListener() {
+        clearButton = buildActionButton("\uEB58", "清空", new View.OnClickListener() {
             public void onClick(View v) {
                 query.setLength(0);
                 refreshInput();
+                cancelPendingSearch();
                 showHistory(true);
             }
         });
         FrameLayout.LayoutParams clearLp = new FrameLayout.LayoutParams(s(253), s(64));
         clearLp.leftMargin = s(96);
         clearLp.topMargin = s(224);
-        panel.addView(clear, clearLp);
+        panel.addView(clearButton, clearLp);
 
-        View backspace = buildPillButton("\uEAE1", "退格", new View.OnClickListener() {
+        View backspace = buildActionButton("\uEAE1", "退格", new View.OnClickListener() {
             public void onClick(View v) {
                 if (query.length() > 0) {
                     query.setLength(query.length() - 1);
                 }
                 refreshInput();
                 if (query.length() == 0) {
+                    cancelPendingSearch();
                     showHistory(true);
                 } else {
                     requestSearch();
@@ -233,8 +234,8 @@ public final class OfficialSearchActivity extends ScaledActivity {
         panel.addView(backspace, backLp);
 
         keyboard = new GridView(this);
-        keyboard.setId(ID_KEYBOARD);
-        keyboard.setNumColumns(6);
+        keyboard.setId(R.id.search_keyboard);
+        keyboard.setNumColumns(KEYBOARD_COLUMNS);
         keyboard.setColumnWidth(s(76));
         keyboard.setHorizontalSpacing(s(12));
         keyboard.setVerticalSpacing(s(12));
@@ -244,11 +245,6 @@ public final class OfficialSearchActivity extends ScaledActivity {
         keyboard.setFocusable(true);
         keyboard.setDescendantFocusability(ViewGroup.FOCUS_AFTER_DESCENDANTS);
         keyboard.setAdapter(new KeyAdapter());
-        keyboard.setOnItemClickListener(new android.widget.AdapterView.OnItemClickListener() {
-            public void onItemClick(android.widget.AdapterView<?> parent, View view, int position, long id) {
-                appendKey(KEYS.charAt(position));
-            }
-        });
         FrameLayout.LayoutParams keyLp = new FrameLayout.LayoutParams(s(520), s(528));
         keyLp.leftMargin = s(96);
         keyLp.topMargin = s(328);
@@ -258,17 +254,10 @@ public final class OfficialSearchActivity extends ScaledActivity {
         system.setText("系统键盘");
         system.setGravity(Gravity.CENTER);
         system.setTextSize(TypedValue.COMPLEX_UNIT_PX, sf(34));
-        system.setTextColor(0xFFB2B3B5);
+        system.setTextColor(HoloWidgets.color(this, R.attr.holoTextSecondary));
         system.setFocusable(true);
         system.setClickable(true);
-        system.setBackground(buttonBg(false));
-        system.setOnFocusChangeListener(new View.OnFocusChangeListener() {
-            public void onFocusChange(View v, boolean hasFocus) {
-                ((TextView) v).setBackground(buttonBg(hasFocus));
-                ((TextView) v).setTextColor(hasFocus ? 0xFF15171A : 0xFFB2B3B5);
-                v.startAnimation(hasFocus ? scaleAnim(1.1f) : scaleAnim(1f / 1.1f));
-            }
-        });
+        HoloWidgets.setBackground(system, R.attr.holoButtonBackground);
         system.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
                 showSystemKeyboard();
@@ -281,25 +270,19 @@ public final class OfficialSearchActivity extends ScaledActivity {
         return panel;
     }
 
-    private GradientDrawable buttonBg(boolean focused) {
-        GradientDrawable bg = new GradientDrawable();
-        bg.setColor(focused ? 0xFFFFFFFF : COLOR_CARD);
-        bg.setCornerRadius(sf(12));
-        return bg;
-    }
-
-    private View buildPillButton(String glyphText, String labelText,
-                                 View.OnClickListener click) {
+    private View buildActionButton(String glyphText, String labelText,
+                                   View.OnClickListener click) {
         final LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.HORIZONTAL);
         box.setGravity(Gravity.CENTER);
         box.setFocusable(true);
         box.setClickable(true);
-        final TextView icon = glyph(glyphText, 36, COLOR_MUTED);
+        int secondary = HoloWidgets.color(this, R.attr.holoTextSecondary);
+        final TextView icon = glyph(glyphText, 36, secondary);
         final TextView label = new TextView(this);
         label.setText(labelText);
         label.setTextSize(TypedValue.COMPLEX_UNIT_PX, sf(40));
-        label.setTextColor(COLOR_MUTED);
+        label.setTextColor(secondary);
         label.setGravity(Gravity.CENTER);
         LinearLayout.LayoutParams iconLp = new LinearLayout.LayoutParams(s(36), s(37));
         box.addView(icon, iconLp);
@@ -307,33 +290,19 @@ public final class OfficialSearchActivity extends ScaledActivity {
                 LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         labelLp.leftMargin = s(16);
         box.addView(label, labelLp);
-        box.setBackground(pillButtonBg(false));
-        box.setOnFocusChangeListener(new View.OnFocusChangeListener() {
-            public void onFocusChange(View v, boolean hasFocus) {
-                box.setBackground(pillButtonBg(hasFocus));
-                int color = hasFocus ? 0xFF15171A : COLOR_MUTED;
-                icon.setTextColor(color);
-                label.setTextColor(color);
-                box.startAnimation(hasFocus ? scaleAnim(1.1f) : scaleAnim(1f / 1.1f));
-            }
-        });
+        HoloWidgets.setBackground(box, R.attr.holoButtonBackground);
         box.setOnClickListener(click);
         return box;
     }
 
-    private GradientDrawable pillButtonBg(boolean focused) {
-        GradientDrawable bg = new GradientDrawable();
-        bg.setColor(focused ? 0xFFFFFFFF : Color.TRANSPARENT);
-        bg.setCornerRadius(sf(32));
-        return bg;
-    }
-
     private View buildHistoryPanel() {
         historyPanel = new FrameLayout(this);
+        historyPanel.setId(R.id.search_history);
+        historyPanel.setFocusable(false);
 
         historyTitle = new TextView(this);
         historyTitle.setText("搜索历史");
-        historyTitle.setTextColor(COLOR_TEXT_SECONDARY);
+        historyTitle.setTextColor(HoloWidgets.color(this, R.attr.holoTextSecondary));
         historyTitle.setTextSize(TypedValue.COMPLEX_UNIT_PX, sf(44));
         historyTitle.setGravity(Gravity.CENTER_VERTICAL);
         FrameLayout.LayoutParams titleLp = new FrameLayout.LayoutParams(s(400), s(63));
@@ -345,22 +314,16 @@ public final class OfficialSearchActivity extends ScaledActivity {
         clear.setText("清空");
         clear.setGravity(Gravity.CENTER);
         clear.setTextSize(TypedValue.COMPLEX_UNIT_PX, sf(38));
-        clear.setTextColor(COLOR_TEXT_SECONDARY);
+        clear.setTextColor(HoloWidgets.color(this, R.attr.holoTextSecondary));
         clear.setFocusable(true);
         clear.setClickable(true);
-        clear.setBackground(historyClearBg(false));
-        clear.setOnFocusChangeListener(new View.OnFocusChangeListener() {
-            public void onFocusChange(View v, boolean hasFocus) {
-                ((TextView) v).setBackground(historyClearBg(hasFocus));
-                ((TextView) v).setTextColor(hasFocus ? 0xFF15171A : COLOR_TEXT_SECONDARY);
-                v.startAnimation(hasFocus ? scaleAnim(1.1f) : scaleAnim(1f / 1.1f));
-            }
-        });
+        HoloWidgets.setBackground(clear, R.attr.holoButtonBackground);
         clear.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
                 history.clear();
                 saveHistory();
                 fillChips();
+                focusKey(lastKeyPos);
             }
         });
         FrameLayout.LayoutParams clearLp = new FrameLayout.LayoutParams(s(148), s(64));
@@ -382,29 +345,20 @@ public final class OfficialSearchActivity extends ScaledActivity {
         chipLp.topMargin = s(195);
         historyPanel.addView(chipScroll, chipLp);
 
-        historyEmpty = new ImageView(this);
-        historyEmpty.setImageResource(R.drawable.official_search_empty);
-        FrameLayout.LayoutParams emptyLp = new FrameLayout.LayoutParams(s(220), s(220));
-        // 官方空态图在内容区（左 30 / 右 96 内边距）居中：[666+484,480] = [1150,480]
-        emptyLp.leftMargin = s(484);
-        emptyLp.topMargin = s(480);
+        historyEmpty = HoloWidgets.state(this, android.R.drawable.ic_menu_search, R.string.no_data);
+        FrameLayout.LayoutParams emptyLp = new FrameLayout.LayoutParams(s(600), s(500));
+        emptyLp.gravity = Gravity.CENTER;
         historyPanel.addView(historyEmpty, emptyLp);
         fillChips();
         return historyPanel;
     }
 
-    private GradientDrawable historyClearBg(boolean focused) {
-        GradientDrawable bg = new GradientDrawable();
-        bg.setColor(focused ? 0xFFFFFFFF : COLOR_CARD);
-        bg.setCornerRadius(sf(32));
-        return bg;
-    }
-
     private View buildResultsPanel() {
         resultsPanel = new FrameLayout(this);
+        resultsPanel.setFocusable(false);
 
         countLabel = new TextView(this);
-        countLabel.setTextColor(COLOR_TEXT_SECONDARY);
+        countLabel.setTextColor(HoloWidgets.color(this, R.attr.holoTextSecondary));
         countLabel.setTextSize(TypedValue.COMPLEX_UNIT_PX, sf(40));
         countLabel.setGravity(Gravity.BOTTOM | Gravity.LEFT);
         countLabel.setPadding(0, 0, 0, s(20));
@@ -414,7 +368,7 @@ public final class OfficialSearchActivity extends ScaledActivity {
         resultsPanel.addView(countLabel, countLp);
 
         resultsGrid = new GridView(this);
-        resultsGrid.setId(ID_RESULTS);
+        resultsGrid.setId(R.id.search_results);
         resultsGrid.setNumColumns(4);
         resultsGrid.setColumnWidth(s(252));
         resultsGrid.setHorizontalSpacing(s(40));
@@ -428,22 +382,14 @@ public final class OfficialSearchActivity extends ScaledActivity {
         resultsGrid.setDescendantFocusability(ViewGroup.FOCUS_AFTER_DESCENDANTS);
         resultAdapter = new ResultAdapter();
         resultsGrid.setAdapter(resultAdapter);
-        resultsGrid.setOnItemClickListener(new android.widget.AdapterView.OnItemClickListener() {
-            public void onItemClick(android.widget.AdapterView<?> parent, View view, int position, long id) {
-                openResult(position);
-            }
-        });
         FrameLayout.LayoutParams gridLp = new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT);
         gridLp.topMargin = s(169);
         resultsPanel.addView(resultsGrid, gridLp);
 
-        resultsEmpty = new ImageView(this);
-        resultsEmpty.setImageResource(R.drawable.official_search_empty);
-        FrameLayout.LayoutParams emptyLp = new FrameLayout.LayoutParams(s(220), s(220));
-        // 官方结果空态图在整个右面板居中：[666+517,480] = [1183,480]
-        emptyLp.leftMargin = s(517);
-        emptyLp.topMargin = s(480);
+        resultsEmpty = HoloWidgets.state(this, android.R.drawable.ic_menu_search, R.string.no_data);
+        FrameLayout.LayoutParams emptyLp = new FrameLayout.LayoutParams(s(600), s(500));
+        emptyLp.gravity = Gravity.CENTER;
         resultsEmpty.setVisibility(View.GONE);
         resultsPanel.addView(resultsEmpty, emptyLp);
         resultsPanel.setVisibility(View.GONE);
@@ -458,6 +404,7 @@ public final class OfficialSearchActivity extends ScaledActivity {
         view.setTextColor(color);
         view.setGravity(Gravity.CENTER);
         view.setIncludeFontPadding(false);
+        view.setFocusable(false);
         return view;
     }
 
@@ -476,55 +423,49 @@ public final class OfficialSearchActivity extends ScaledActivity {
             return position;
         }
 
+        @Override
         public View getView(final int position, View convertView, ViewGroup parent) {
-            final TextView cell;
-            if (convertView instanceof TextView) {
-                cell = (TextView) convertView;
-            } else {
-                cell = new TextView(OfficialSearchActivity.this);
-                cell.setGravity(Gravity.CENTER);
-                cell.setTextSize(TypedValue.COMPLEX_UNIT_PX, sf(40));
-                cell.setFocusable(true);
-                cell.setClickable(true);
-                cell.setLayoutParams(new GridView.LayoutParams(s(76), s(76)));
-            }
-            cell.setText(String.valueOf(KEYS.charAt(position)));
-            cell.setTag(Integer.valueOf(position));
-            cell.setTextColor(COLOR_TEXT);
-            cell.setBackground(keyBg(false));
-            cell.setFocusable(true);
-            cell.setOnClickListener(new View.OnClickListener() {
+            TextView key = convertView == null
+                    ? (TextView) LayoutInflater.from(OfficialSearchActivity.this)
+                            .inflate(R.layout.item_search_key, parent, false)
+                    : (TextView) convertView;
+            key.setText(String.valueOf(KEYS.charAt(position)));
+            key.setContentDescription(String.valueOf(KEYS.charAt(position)));
+            key.setTag(Integer.valueOf(position));
+            key.setOnClickListener(new View.OnClickListener() {
+                @Override
                 public void onClick(View v) {
                     appendKey(KEYS.charAt(position));
                 }
             });
-            cell.setOnFocusChangeListener(new View.OnFocusChangeListener() {
+            key.setOnFocusChangeListener(new View.OnFocusChangeListener() {
                 public void onFocusChange(View v, boolean hasFocus) {
                     if (hasFocus) {
                         lastKeyPos = position;
                     }
-                    cell.setBackground(keyBg(hasFocus));
-                    cell.setTextColor(hasFocus ? 0xFF15171A : COLOR_TEXT);
-                    cell.startAnimation(hasFocus ? scaleAnim(1.10f) : scaleAnim(1f / 1.10f));
                 }
             });
-            return cell;
+            key.setOnKeyListener(new View.OnKeyListener() {
+                public boolean onKey(View v, int keyCode, KeyEvent event) {
+                    if (event.getAction() != KeyEvent.ACTION_DOWN) {
+                        return false;
+                    }
+                    int column = position % KEYBOARD_COLUMNS;
+                    if (keyCode == KeyEvent.KEYCODE_DPAD_RIGHT
+                            && column == KEYBOARD_COLUMNS - 1) {
+                        if (SearchPolicy.shouldFocusResults(
+                                historyPanel.getVisibility() == View.VISIBLE,
+                                resultsPanel.getVisibility() == View.VISIBLE,
+                                results.size())) {
+                            return focusResult(0);
+                        }
+                        return true;
+                    }
+                    return keyCode == KeyEvent.KEYCODE_DPAD_LEFT && column == 0;
+                }
+            });
+            return key;
         }
-    }
-
-    private GradientDrawable keyBg(boolean focused) {
-        GradientDrawable bg = new GradientDrawable();
-        bg.setColor(focused ? 0xFFFFFFFF : Color.TRANSPARENT);
-        bg.setCornerRadius(sf(8));
-        return bg;
-    }
-
-    private ScaleAnimation scaleAnim(float factor) {
-        ScaleAnimation anim = new ScaleAnimation(1f, factor, 1f, factor,
-                Animation.RELATIVE_TO_SELF, 0.5f, Animation.RELATIVE_TO_SELF, 0.5f);
-        anim.setDuration(120L);
-        anim.setFillAfter(true);
-        return anim;
     }
 
     private void focusDefaultKey() {
@@ -536,12 +477,10 @@ public final class OfficialSearchActivity extends ScaledActivity {
         if (destroyed || attempt > 8) {
             return;
         }
-        View focused = getCurrentFocus();
-        Object tag = focused == null ? null : focused.getTag();
-        if (tag instanceof Integer && ((Integer) tag).intValue() == 14) {
+        if (isKeyFocused(DEFAULT_KEY_POSITION)) {
             return;
         }
-        focusKey(14);
+        focusKey(DEFAULT_KEY_POSITION);
         handler.postDelayed(new Runnable() {
             public void run() {
                 focusDefaultKey(attempt + 1);
@@ -558,9 +497,7 @@ public final class OfficialSearchActivity extends ScaledActivity {
         if (destroyed || attempt > 3) {
             return;
         }
-        View focused = getCurrentFocus();
-        Object tag = focused == null ? null : focused.getTag();
-        if (tag instanceof Integer && ((Integer) tag).intValue() == position) {
+        if (isKeyFocused(position)) {
             return;
         }
         for (int i = 0; i < keyboard.getChildCount(); i++) {
@@ -579,11 +516,19 @@ public final class OfficialSearchActivity extends ScaledActivity {
         }, 60L);
     }
 
+    private boolean isKeyFocused(int position) {
+        View focused = getCurrentFocus();
+        if (focused == null || focused.getParent() != keyboard) {
+            return false;
+        }
+        Object tag = focused.getTag();
+        return tag instanceof Integer && ((Integer) tag).intValue() == position;
+    }
+
     private void appendKey(char c) {
-        if (query.length() >= 40) {
+        if (!SearchPolicy.append(query, c)) {
             return;
         }
-        query.append(c);
         refreshInput();
         requestSearch();
     }
@@ -591,10 +536,10 @@ public final class OfficialSearchActivity extends ScaledActivity {
     private void refreshInput() {
         if (query.length() == 0) {
             input.setText("首字母 或 关键字");
-            input.setTextColor(COLOR_HINT);
+            input.setTextColor(HoloWidgets.color(this, R.attr.holoTextSecondary));
         } else {
             input.setText(query.toString());
-            input.setTextColor(COLOR_TEXT);
+            input.setTextColor(HoloWidgets.color(this, R.attr.holoText));
         }
     }
 
@@ -603,6 +548,9 @@ public final class OfficialSearchActivity extends ScaledActivity {
             imeInput = new EditText(this);
             imeInput.setBackground(null);
             imeInput.setVisibility(View.GONE);
+            imeInput.setFilters(new InputFilter[] {
+                    new InputFilter.LengthFilter(SearchPolicy.MAX_QUERY_LENGTH)
+            });
             imeInput.addTextChangedListener(new android.text.TextWatcher() {
                 public void beforeTextChanged(CharSequence s, int start, int count, int after) {
                 }
@@ -618,6 +566,7 @@ public final class OfficialSearchActivity extends ScaledActivity {
                     query.append(s.toString());
                     refreshInput();
                     if (query.length() == 0) {
+                        cancelPendingSearch();
                         showHistory(true);
                     } else {
                         requestSearch();
@@ -644,17 +593,32 @@ public final class OfficialSearchActivity extends ScaledActivity {
 
     // ---------------- 搜索 ----------------
 
-    private void requestSearch() {
+    private void cancelPendingSearch() {
         if (pendingSearch != null) {
             handler.removeCallbacks(pendingSearch);
+            pendingSearch = null;
         }
+        searchSeq++;
+    }
+
+    private void requestSearch() {
+        if (destroyed) {
+            return;
+        }
+        cancelPendingSearch();
+        final int seq = searchSeq;
         pendingSearch = new Runnable() {
             public void run() {
+                if (pendingSearch == this) {
+                    pendingSearch = null;
+                }
+                if (destroyed || seq != searchSeq) {
+                    return;
+                }
                 final String q = query.toString();
                 if (q.length() == 0) {
                     return;
                 }
-                final int seq = ++searchSeq;
                 new Thread(new Runnable() {
                     public void run() {
                         List<MediaItem> list = null;
@@ -712,86 +676,59 @@ public final class OfficialSearchActivity extends ScaledActivity {
 
     // ---------------- 网络异常弹窗 ----------------
 
-    /** 官方搜索失败时弹出：650×570 卡片 + Wi-Fi 感叹号图标 + 「网络异常」两行文案 + 白色「重试」。 */
     private void showErrorDialog() {
-        if (errorOverlay == null) {
-            errorOverlay = new FrameLayout(this);
-            errorOverlay.setBackgroundColor(0x4D000000);
-            errorOverlay.setFocusable(true);
-            errorOverlay.setClickable(true);
-
-            FrameLayout card = new FrameLayout(this);
-            GradientDrawable cardBg = new GradientDrawable();
-            cardBg.setColor(0xFF2B2C31);
-            cardBg.setCornerRadius(sf(16));
-            card.setBackground(cardBg);
-
-            ImageView net = new ImageView(this);
-            net.setImageResource(R.drawable.official_net_error);
-            FrameLayout.LayoutParams netLp = new FrameLayout.LayoutParams(s(180), s(180));
-            netLp.leftMargin = s(235);
-            netLp.topMargin = s(48);
-            card.addView(net, netLp);
-
-            TextView msg = new TextView(this);
-            msg.setText("网络异常\n请检查网络设置后重试");
-            msg.setTextColor(COLOR_TEXT);
-            msg.setTextSize(TypedValue.COMPLEX_UNIT_PX, sf(44));
-            msg.setGravity(Gravity.CENTER);
-            msg.setLineSpacing(sf(12), 1f);
-            FrameLayout.LayoutParams msgLp = new FrameLayout.LayoutParams(s(574), s(124));
-            msgLp.leftMargin = s(38);
-            msgLp.topMargin = s(258);
-            card.addView(msg, msgLp);
-
-            errorRetry = new TextView(this);
-            errorRetry.setText("重试");
-            errorRetry.setTextSize(TypedValue.COMPLEX_UNIT_PX, sf(32));
-            errorRetry.setTextColor(0xFF15171A);
-            errorRetry.setGravity(Gravity.CENTER);
-            errorRetry.setFocusable(true);
-            errorRetry.setClickable(true);
-            GradientDrawable btn = new GradientDrawable();
-            btn.setColor(0xFFFFFFFF);
-            btn.setCornerRadius(sf(35));
-            errorRetry.setBackground(btn);
-            errorRetry.setOnClickListener(new View.OnClickListener() {
-                public void onClick(View v) {
-                    hideErrorDialog();
-                    requestSearch();
-                    focusDefaultKey();
-                }
-            });
-            FrameLayout.LayoutParams retryLp = new FrameLayout.LayoutParams(s(596), s(70));
-            retryLp.leftMargin = s(27);
-            retryLp.topMargin = s(433);
-            card.addView(errorRetry, retryLp);
-
-            FrameLayout.LayoutParams cardLp = new FrameLayout.LayoutParams(s(650), s(570));
-            cardLp.gravity = Gravity.CENTER;
-            errorOverlay.addView(card, cardLp);
-
-            root.addView(errorOverlay, new FrameLayout.LayoutParams(
-                    FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+        if (destroyed || errorDialog != null && errorDialog.isShowing()) {
+            return;
         }
-        errorOverlay.setVisibility(View.VISIBLE);
-        errorOverlay.requestFocus();
-        errorRetry.requestFocus();
+        View focused = getCurrentFocus();
+        if (focused != null) {
+            focused.clearFocus();
+        }
+        root.setDescendantFocusability(ViewGroup.FOCUS_BLOCK_DESCENDANTS);
+        errorDialog = HoloWidgets.dialog(this, R.string.search,
+                "网络异常\n请检查网络设置后重试", R.string.dialog_retry,
+                new Runnable() {
+                    public void run() {
+                        requestSearch();
+                    }
+                }, R.string.close, null);
+        errorDialog.setOnDismissListener(new android.content.DialogInterface.OnDismissListener() {
+            public void onDismiss(android.content.DialogInterface dialog) {
+                errorDialog = null;
+                if (destroyed) {
+                    return;
+                }
+                root.setDescendantFocusability(ViewGroup.FOCUS_AFTER_DESCENDANTS);
+                if (clearButton != null && clearButton.getVisibility() == View.VISIBLE
+                        && clearButton.isFocusable()) {
+                    clearButton.requestFocus();
+                } else {
+                    focusKey(lastKeyPos);
+                }
+            }
+        });
     }
 
     private void hideErrorDialog() {
-        if (errorOverlay != null && errorOverlay.getVisibility() == View.VISIBLE) {
-            errorOverlay.setVisibility(View.GONE);
+        if (errorDialog != null && errorDialog.isShowing()) {
+            errorDialog.dismiss();
         }
     }
 
     public void onBackPressed() {
-        if (errorOverlay != null && errorOverlay.getVisibility() == View.VISIBLE) {
+        if (errorDialog != null && errorDialog.isShowing()) {
             hideErrorDialog();
-            focusDefaultKey();
             return;
         }
         super.onBackPressed();
+    }
+
+    public boolean onOptionsItemSelected(android.view.MenuItem item) {
+        if (item.getItemId() == android.R.id.home) {
+            finish();
+            return true;
+        }
+        return super.onOptionsItemSelected(item);
     }
 
     // ---------------- 搜索结果卡片 ----------------
@@ -811,60 +748,43 @@ public final class OfficialSearchActivity extends ScaledActivity {
 
         public View getView(int position, View convertView, ViewGroup parent) {
             MediaItem item = results.get(position);
-            FrameLayout card = new FrameLayout(OfficialSearchActivity.this);
+            View card = convertView == null
+                    ? LayoutInflater.from(OfficialSearchActivity.this)
+                            .inflate(R.layout.card_poster, parent, false)
+                    : convertView;
             card.setLayoutParams(new GridView.LayoutParams(s(252), s(481)));
+            card.setTag(Integer.valueOf(position));
+            HoloWidgets.setBackground(card, R.attr.holoCardBackground);
 
-            final FrameLayout frame = new FrameLayout(OfficialSearchActivity.this);
-            GradientDrawable frameBg = new GradientDrawable();
-            frameBg.setColor(COLOR_CARD);
-            frameBg.setCornerRadius(sf(8));
-            frame.setBackground(frameBg);
-            ImageView image = new ImageView(OfficialSearchActivity.this);
-            image.setScaleType(ImageView.ScaleType.FIT_CENTER);
-            frame.addView(image, new FrameLayout.LayoutParams(
-                    FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
-            if (item.posterPath != null && item.posterPath.length() > 0) {
+            ImageView image = (ImageView) card.findViewById(R.id.card_image);
+            ViewGroup poster = (ViewGroup) image.getParent();
+            poster.getLayoutParams().height = s(352);
+            image.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            imageLoader.clear(image);
+            if (SearchPolicy.hasPoster(item.posterPath)) {
                 imageLoader.load(api.imageUrl(cfg, item.posterPath, 400), image,
-                        api.authorizationHeader(cfg), R.drawable.official_video_placeholder);
-            } else {
-                image.setImageResource(R.drawable.official_video_placeholder);
+                        api.authorizationHeader(cfg), 0);
             }
-            View shadow = new View(OfficialSearchActivity.this);
-            GradientDrawable shadowBg = new GradientDrawable(
-                    GradientDrawable.Orientation.TOP_BOTTOM,
-                    new int[]{0x00000000, 0x50000000});
-            shadowBg.setCornerRadii(new float[]{0, 0, 0, 0,
-                    sf(8), sf(8), sf(8), sf(8)});
-            shadow.setBackground(shadowBg);
-            FrameLayout.LayoutParams shadowLp = new FrameLayout.LayoutParams(
-                    FrameLayout.LayoutParams.MATCH_PARENT, s(93));
-            shadowLp.gravity = Gravity.BOTTOM;
-            frame.addView(shadow, shadowLp);
-            addBadges(frame, item);
-            final View border = new View(OfficialSearchActivity.this);
-            updateSearchBorder(border, false);
-            frame.addView(border, new FrameLayout.LayoutParams(
-                    FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
-            card.addView(frame, new FrameLayout.LayoutParams(s(252), s(378)));
 
-            TextView title = new TextView(OfficialSearchActivity.this);
+            TextView rating = (TextView) card.findViewById(R.id.card_rating);
+            rating.setVisibility(View.GONE);
+            addBadges((LinearLayout) card.findViewById(R.id.quality_badges), item);
+
+            final TextView title = (TextView) card.findViewById(R.id.card_title);
             title.setText(item.title == null ? "" : item.title);
-            title.setTextSize(TypedValue.COMPLEX_UNIT_PX, sf(36));
-            title.setTextColor(COLOR_TEXT);
             title.setSingleLine(true);
             title.setEllipsize(TextUtils.TruncateAt.END);
             title.setHorizontallyScrolling(true);
             title.setMarqueeRepeatLimit(-1);
             title.setGravity(Gravity.LEFT | Gravity.CENTER_VERTICAL);
-            title.setPadding(s(7), 0, 0, 0);
-            FrameLayout.LayoutParams titleLp = new FrameLayout.LayoutParams(
-                    FrameLayout.LayoutParams.MATCH_PARENT, s(49));
-            titleLp.topMargin = s(390);
-            card.addView(title, titleLp);
+
+            TextView subtitle = (TextView) card.findViewById(R.id.card_subtitle);
+            String detail = item.subtitle == null || item.subtitle.length() == 0
+                    ? item.year : item.subtitle;
+            subtitle.setText(detail == null ? "" : detail);
+            subtitle.setVisibility(TextUtils.isEmpty(detail) ? View.GONE : View.VISIBLE);
 
             final int pos = position;
-            final View fcard = card;
-            final TextView ftitle = title;
             card.setOnClickListener(new View.OnClickListener() {
                 public void onClick(View v) {
                     openResult(pos);
@@ -875,25 +795,27 @@ public final class OfficialSearchActivity extends ScaledActivity {
                     if (event.getAction() != KeyEvent.ACTION_DOWN) {
                         return false;
                     }
-                    // 官方：结果网格按左键回到键盘上最后聚焦的键；第一行按上键不动
-                    if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT) {
+                    int direction = HoloFocus.direction(keyCode);
+                    if (direction < 0) {
+                        return false;
+                    }
+                    int columns = resultsGrid.getNumColumns();
+                    if (direction == GridNavigation.LEFT && pos % columns == 0) {
                         focusKey(lastKeyPos);
                         return true;
                     }
-                    if (keyCode == KeyEvent.KEYCODE_DPAD_UP && pos < 4) {
+                    int next = GridNavigation.move(pos, results.size(), columns, direction);
+                    if (next < 0) {
                         return true;
                     }
-                    return false;
+                    return focusResult(next);
                 }
             });
             card.setOnFocusChangeListener(new View.OnFocusChangeListener() {
                 public void onFocusChange(View v, boolean hasFocus) {
-                    updateSearchBorder(border, hasFocus);
-                    // 官方聚焦后标题从省略号切换为无限跑马灯，失焦恢复省略号
-                    ftitle.setEllipsize(hasFocus
+                    title.setEllipsize(hasFocus
                             ? TextUtils.TruncateAt.MARQUEE : TextUtils.TruncateAt.END);
-                    ftitle.setSelected(hasFocus);
-                    fcard.startAnimation(hasFocus ? scaleAnim(1.14f) : scaleAnim(1f / 1.14f));
+                    title.setSelected(hasFocus);
                 }
             });
             card.setFocusable(true);
@@ -902,36 +824,45 @@ public final class OfficialSearchActivity extends ScaledActivity {
         }
     }
 
-    private void updateSearchBorder(View border, boolean focused) {
-        GradientDrawable bg = new GradientDrawable();
-        bg.setColor(Color.TRANSPARENT);
-        bg.setCornerRadius(sf(8));
-        if (focused) {
-            bg.setStroke(Math.max(1, s(3)), COLOR_TEXT);
-        }
-        border.setBackground(bg);
+    private boolean focusResult(final int position) {
+        return focusResult(position, 0);
     }
 
-    private void addBadges(FrameLayout frame, MediaItem item) {
-        List<String> labels = QualityBadges.from(item.resolutions);
-        if (labels.isEmpty()) {
-            return;
+    private boolean focusResult(final int position, final int attempt) {
+        if (destroyed || position < 0 || position >= results.size()) {
+            return false;
         }
-        LinearLayout box = new LinearLayout(this);
-        box.setOrientation(LinearLayout.HORIZONTAL);
-        box.setGravity(Gravity.RIGHT | Gravity.CENTER_VERTICAL);
+        resultsGrid.setSelection(position);
+        for (int i = 0; i < resultsGrid.getChildCount(); i++) {
+            View child = resultsGrid.getChildAt(i);
+            Object tag = child.getTag();
+            if (tag instanceof Integer && ((Integer) tag).intValue() == position
+                    && child.requestFocus()) {
+                return true;
+            }
+        }
+        if (attempt < 3) {
+            resultsGrid.post(new Runnable() {
+                public void run() {
+                    focusResult(position, attempt + 1);
+                }
+            });
+        }
+        return false;
+    }
+
+    private void addBadges(LinearLayout box, MediaItem item) {
+        box.removeAllViews();
+        List<String> labels = QualityBadges.from(item.resolutions);
         for (int i = 0; i < labels.size(); i++) {
             TextView badge = new TextView(this);
             badge.setText(labels.get(i));
             badge.setTextSize(TypedValue.COMPLEX_UNIT_PX, sf(24));
-            badge.setTextColor(COLOR_MUTED);
+            badge.setTextColor(HoloWidgets.color(this, R.attr.holoText));
             badge.setGravity(Gravity.CENTER);
             badge.setPadding(s(4), 0, s(4), 0);
-            GradientDrawable bg = new GradientDrawable();
-            bg.setColor(Color.TRANSPARENT);
-            bg.setCornerRadius(sf(6));
-            bg.setStroke(Math.max(1, s(2)), 0xFF9A9B9D);
-            badge.setBackground(bg);
+            badge.setFocusable(false);
+            HoloWidgets.setBackground(badge, R.attr.holoButtonBackground);
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.WRAP_CONTENT, s(30));
             if (i > 0) {
@@ -939,12 +870,6 @@ public final class OfficialSearchActivity extends ScaledActivity {
             }
             box.addView(badge, lp);
         }
-        FrameLayout.LayoutParams boxLp = new FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT, s(44));
-        boxLp.gravity = Gravity.BOTTOM;
-        boxLp.rightMargin = s(16);
-        boxLp.bottomMargin = s(5);
-        frame.addView(box, boxLp);
     }
 
     private void openResult(int position) {
@@ -1004,21 +929,10 @@ public final class OfficialSearchActivity extends ScaledActivity {
         chipRow.removeAllViews();
         for (int i = 0; i < history.size(); i++) {
             final String value = history.get(i);
-            final TextView chip = new TextView(this);
+            final TextView chip = (TextView) LayoutInflater.from(OfficialSearchActivity.this)
+                    .inflate(R.layout.item_search_history, chipRow, false);
             chip.setText(value);
-            chip.setTextSize(TypedValue.COMPLEX_UNIT_PX, sf(36));
-            chip.setTextColor(COLOR_TEXT);
-            chip.setGravity(Gravity.CENTER);
-            chip.setPadding(s(34), 0, s(34), 0);
-            chip.setFocusable(true);
-            chip.setClickable(true);
-            chip.setBackground(chipBg(false));
-            chip.setOnFocusChangeListener(new View.OnFocusChangeListener() {
-                public void onFocusChange(View v, boolean hasFocus) {
-                    chip.setBackground(chipBg(hasFocus));
-                    chip.setTextColor(hasFocus ? 0xFF15171A : COLOR_TEXT);
-                }
-            });
+            chip.setContentDescription(value);
             chip.setOnClickListener(new View.OnClickListener() {
                 public void onClick(View v) {
                     query.setLength(0);
@@ -1027,8 +941,18 @@ public final class OfficialSearchActivity extends ScaledActivity {
                     requestSearch();
                 }
             });
+            chip.setOnKeyListener(new View.OnKeyListener() {
+                public boolean onKey(View v, int keyCode, KeyEvent event) {
+                    if (event.getAction() == KeyEvent.ACTION_DOWN
+                            && keyCode == KeyEvent.KEYCODE_DPAD_LEFT) {
+                        focusKey(lastKeyPos);
+                        return true;
+                    }
+                    return false;
+                }
+            });
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.WRAP_CONTENT, s(64));
+                    LinearLayout.LayoutParams.WRAP_CONTENT, s(96));
             if (i > 0) {
                 lp.leftMargin = s(20);
             }
@@ -1044,17 +968,7 @@ public final class OfficialSearchActivity extends ScaledActivity {
         }
     }
 
-    private GradientDrawable chipBg(boolean focused) {
-        GradientDrawable bg = new GradientDrawable();
-        bg.setColor(focused ? 0xFFFFFFFF : COLOR_CARD);
-        bg.setCornerRadius(sf(12));
-        return bg;
-    }
-
     public boolean onKeyDown(int keyCode, KeyEvent event) {
-        if (keyCode == KeyEvent.KEYCODE_BACK) {
-            finish();
-        }
         return super.onKeyDown(keyCode, event);
     }
 }

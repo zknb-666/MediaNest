@@ -1,17 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 官方飞牛 TV 启动页：全屏背景 + 居中 Logo + 底部版权。 -->
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/boot_root"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="#FF000000">
-
-    <ImageView
-        android:id="@+id/boot_bg"
-        android:layout_width="match_parent"
-        android:layout_height="match_parent"
-        android:scaleType="centerCrop"
-        android:src="@drawable/official_splash_bg" />
+    android:background="@color/holo_background">
 
     <ImageView
         android:id="@+id/boot_logo"
@@ -19,10 +11,11 @@
         android:layout_height="160px"
         android:layout_gravity="center"
         android:scaleType="fitCenter"
-        android:src="@drawable/official_splash_logo" />
+        android:src="@mipmap/ic_launcher" />
 
     <TextView
         android:id="@+id/boot_status"
+        style="@style/Holo.Body"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_gravity="bottom"
@@ -32,11 +25,10 @@
 
     <TextView
         android:id="@+id/boot_copyright"
+        style="@style/Holo.Secondary"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:layout_gravity="bottom|center_horizontal"
         android:layout_marginBottom="50px"
-        android:text="@string/app_copy_right_str"
-        android:textColor="#59FFFFFF"
-        android:textSize="24px" />
+        android:text="@string/app_copy_right_str" />
 </FrameLayout>

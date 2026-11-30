@@ -3,65 +3,57 @@
     android:id="@+id/card_root"
     android:layout_width="@dimen/poster_w"
     android:layout_height="wrap_content"
-    android:orientation="vertical"
-    android:background="@drawable/poster_card_selector"
-    android:focusable="true"
+    android:background="?attr/holoCardBackground"
     android:clickable="true"
-    android:padding="16px">
+    android:focusable="true"
+    android:focusableInTouchMode="true"
+    android:orientation="vertical"
+    android:padding="12px">
 
     <FrameLayout
         android:layout_width="match_parent"
         android:layout_height="@dimen/poster_h">
-
         <ImageView
             android:id="@+id/card_image"
             android:layout_width="match_parent"
             android:layout_height="match_parent"
-            android:scaleType="centerCrop"
-            android:src="@drawable/poster_normal" />
-
+            android:background="?attr/holoSurfaceRaised"
+            android:scaleType="centerCrop" />
         <TextView
             android:id="@+id/card_rating"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_gravity="top|left"
             android:layout_margin="12px"
-            android:background="@drawable/rating_badge"
-            android:textColor="#FF222222"
+            android:background="?attr/holoButtonBackground"
+            android:textColor="?attr/holoText"
             android:textSize="28px"
-            android:textStyle="bold"
             android:visibility="gone" />
-
-        <!-- 网页端封面右下角清晰度角标：最多 2 个、排除 480、横向排列 -->
         <LinearLayout
             android:id="@+id/quality_badges"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_gravity="bottom|right"
             android:layout_margin="12px"
-            android:orientation="horizontal"
-            android:gravity="center_vertical" />
+            android:orientation="horizontal" />
     </FrameLayout>
 
     <TextView
         android:id="@+id/card_title"
+        style="@style/Holo.Body"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginTop="16px"
-        android:gravity="center_horizontal"
-        android:maxLines="1"
         android:ellipsize="end"
-        android:textColor="@color/text"
-        android:textSize="32px" />
-
+        android:gravity="center_horizontal"
+        android:maxLines="1" />
     <TextView
         android:id="@+id/card_subtitle"
+        style="@style/Holo.Secondary"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="4px"
-        android:gravity="center_horizontal"
-        android:maxLines="1"
+        android:layout_marginTop="6px"
         android:ellipsize="end"
-        android:textColor="@color/text_muted"
-        android:textSize="26px" />
+        android:gravity="center_horizontal"
+        android:maxLines="1" />
 </LinearLayout>

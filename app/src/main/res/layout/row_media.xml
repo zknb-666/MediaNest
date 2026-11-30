@@ -5,9 +5,10 @@
     android:minHeight="176px"
     android:orientation="horizontal"
     android:gravity="center_vertical"
-    android:background="@drawable/focus_frame"
-    android:focusable="false"
-    android:descendantFocusability="blocksDescendants"
+    android:background="?attr/holoRowBackground"
+    android:focusable="true"
+    android:focusableInTouchMode="true"
+    android:clickable="true"
     android:paddingLeft="36px"
     android:paddingRight="36px"
     android:paddingTop="24px"
@@ -21,20 +22,18 @@
 
         <TextView
             android:id="@+id/row_title"
+            style="@style/Holo.Body"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="影片名称"
-            android:textSize="48px"
-            android:textColor="@color/text" />
+            android:text="影片名称" />
 
         <TextView
             android:id="@+id/row_meta"
+            style="@style/Holo.Secondary"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginTop="8px"
-            android:text="编码信息"
-            android:textSize="30px"
-            android:textColor="@color/text_muted" />
+            android:text="编码信息" />
     </LinearLayout>
 
     <TextView
@@ -44,5 +43,5 @@
         android:paddingLeft="32px"
         android:text="可播放"
         android:textSize="32px"
-        android:textColor="@color/focus" />
+        android:textColor="?attr/holoAccent" />
 </LinearLayout>

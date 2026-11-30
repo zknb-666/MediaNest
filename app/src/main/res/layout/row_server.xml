@@ -5,9 +5,10 @@
     android:minHeight="152px"
     android:orientation="horizontal"
     android:gravity="center_vertical"
-    android:background="@drawable/focus_frame"
-    android:focusable="false"
-    android:descendantFocusability="blocksDescendants"
+    android:background="?attr/holoRowBackground"
+    android:focusable="true"
+    android:focusableInTouchMode="true"
+    android:clickable="true"
     android:paddingLeft="32px"
     android:paddingRight="32px"
     android:paddingTop="20px"
@@ -21,19 +22,17 @@
 
         <TextView
             android:id="@+id/row_title"
+            style="@style/Holo.Body"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="http://nas.example.com:5666"
-            android:textSize="42px"
-            android:textColor="@color/text" />
+            android:text="http://nas.example.com:5666" />
 
         <TextView
             android:id="@+id/row_meta"
+            style="@style/Holo.Secondary"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="端口 / 指纹 / 延迟"
-            android:textSize="28px"
-            android:textColor="@color/text_muted" />
+            android:text="端口 / 指纹 / 延迟" />
     </LinearLayout>
 
     <TextView
@@ -42,5 +41,5 @@
         android:layout_height="wrap_content"
         android:text="已验证"
         android:textSize="30px"
-        android:textColor="@color/focus" />
+        android:textColor="?attr/holoAccent" />
 </LinearLayout>

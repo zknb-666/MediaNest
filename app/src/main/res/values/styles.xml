@@ -63,6 +63,12 @@
         <item name="holoSelected">@color/holo_selected</item>
         <item name="holoFocused">@color/holo_focused</item>
         <item name="holoDisabled">@color/holo_disabled</item>
+        <item name="holoDetailScrimStart">@color/holo_detail_scrim_start</item>
+        <item name="holoDetailScrimMiddle">@color/holo_detail_scrim_middle</item>
+        <item name="holoDetailScrimSoft">@color/holo_detail_scrim_soft</item>
+        <item name="holoDetailScrimEnd">@color/holo_detail_scrim_end</item>
+        <item name="holoDetailScrimSolid">@color/holo_detail_scrim_solid</item>
+        <item name="holoDetailScrimSolidStrong">@color/holo_detail_scrim_solid_strong</item>
         <item name="holoButtonBackground">@drawable/holo_button_selector</item>
         <item name="holoImageButtonBackground">@drawable/holo_image_button_selector</item>
         <item name="holoCardBackground">@drawable/holo_card_selector</item>
@@ -72,6 +78,17 @@
         <item name="android:actionBarStyle">@style/Holo.ActionBar</item>
         <item name="android:actionBarTabStyle">@style/Holo.ActionBarTab</item>
         <item name="android:actionBarTabTextStyle">@style/Holo.ActionBarTabText</item>
+    </style>
+
+    <!-- Splash stays dark and fullscreen even when the selected content theme is Light. -->
+    <style name="BootstrapTheme" parent="@style/AppTheme.HoloDark">
+        <item name="android:windowFullscreen">true</item>
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:windowActionBar">false</item>
+        <item name="android:windowBackground">@color/holo_background</item>
+        <item name="android:colorBackground">@color/holo_background</item>
+        <item name="holoText">@color/holo_text</item>
+        <item name="holoTextSecondary">@color/holo_text_secondary</item>
     </style>
 
     <style name="AppTheme.HoloLight" parent="@android:style/Theme.Holo.Light.DarkActionBar">
@@ -92,6 +109,12 @@
         <item name="holoSelected">@color/holo_light_selected</item>
         <item name="holoFocused">@color/holo_focused</item>
         <item name="holoDisabled">@color/holo_light_text_secondary</item>
+        <item name="holoDetailScrimStart">@color/holo_light_detail_scrim_start</item>
+        <item name="holoDetailScrimMiddle">@color/holo_light_detail_scrim_middle</item>
+        <item name="holoDetailScrimSoft">@color/holo_light_detail_scrim_soft</item>
+        <item name="holoDetailScrimEnd">@color/holo_light_detail_scrim_end</item>
+        <item name="holoDetailScrimSolid">@color/holo_light_detail_scrim_solid</item>
+        <item name="holoDetailScrimSolidStrong">@color/holo_light_detail_scrim_solid_strong</item>
         <item name="holoButtonBackground">@drawable/holo_button_selector_light</item>
         <item name="holoImageButtonBackground">@drawable/holo_image_button_selector_light</item>
         <item name="holoCardBackground">@drawable/holo_card_selector_light</item>
@@ -121,6 +144,12 @@
         <item name="holoSelected">@color/holo_selected</item>
         <item name="holoFocused">@color/holo_focused</item>
         <item name="holoDisabled">@color/holo_disabled</item>
+        <item name="holoDetailScrimStart">@color/holo_detail_scrim_start</item>
+        <item name="holoDetailScrimMiddle">@color/holo_detail_scrim_middle</item>
+        <item name="holoDetailScrimSoft">@color/holo_detail_scrim_soft</item>
+        <item name="holoDetailScrimEnd">@color/holo_detail_scrim_end</item>
+        <item name="holoDetailScrimSolid">@color/holo_detail_scrim_solid</item>
+        <item name="holoDetailScrimSolidStrong">@color/holo_detail_scrim_solid_strong</item>
         <item name="holoButtonBackground">@drawable/holo_button_selector</item>
         <item name="holoImageButtonBackground">@drawable/holo_image_button_selector</item>
         <item name="holoCardBackground">@drawable/holo_card_selector</item>

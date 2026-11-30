@@ -23,7 +23,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * 后续启动：已登录时直接读能力快照并进入主界面；未登录时进入服务器选择页。
  * 设置页的「重新检测」会带 redetect=true 进来，强制重测一次。
  */
-public final class BootstrapActivity extends ScaledActivity {
+public final class BootstrapActivity extends HoloActivity {
 
     private TextView status;
     private ConfigRepository store;
@@ -31,6 +31,16 @@ public final class BootstrapActivity extends ScaledActivity {
     private final android.os.Handler splashHandler = new android.os.Handler();
     private final AtomicBoolean probeFinished = new AtomicBoolean(false);
     private final long createTime = android.os.SystemClock.uptimeMillis();
+
+    @Override
+    protected int contentStyle() {
+        return R.style.BootstrapTheme;
+    }
+
+    @Override
+    protected boolean usesActionBar() {
+        return false;
+    }
 
     public void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);

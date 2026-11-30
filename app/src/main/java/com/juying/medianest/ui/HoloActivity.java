@@ -7,11 +7,15 @@ import android.view.Window;
 public class HoloActivity extends ScaledActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
-        setTheme(HoloTheme.contentStyle(ThemePrefs.get(this)));
+        setTheme(contentStyle());
         if (!usesActionBar()) {
             requestWindowFeature(Window.FEATURE_NO_TITLE);
         }
         super.onCreate(savedInstanceState);
+    }
+
+    protected int contentStyle() {
+        return HoloTheme.contentStyle(ThemePrefs.get(this));
     }
 
     protected boolean usesActionBar() {

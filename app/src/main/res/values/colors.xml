@@ -54,4 +54,18 @@
     <color name="holo_actionbar">#FF20262D</color>
     <color name="holo_player_background">#FF000000</color>
     <color name="holo_player_panel">#E60B0E12</color>
+
+    <!-- Detail backdrop scrims are theme attributes so light mode keeps dark text readable. -->
+    <color name="holo_detail_scrim_start">#F7000000</color>
+    <color name="holo_detail_scrim_middle">#D2000000</color>
+    <color name="holo_detail_scrim_soft">#99000000</color>
+    <color name="holo_detail_scrim_end">#4D000000</color>
+    <color name="holo_detail_scrim_solid">#B3000000</color>
+    <color name="holo_detail_scrim_solid_strong">#DD000000</color>
+    <color name="holo_light_detail_scrim_start">#F7F2F2F2</color>
+    <color name="holo_light_detail_scrim_middle">#D2F2F2F2</color>
+    <color name="holo_light_detail_scrim_soft">#99F2F2F2</color>
+    <color name="holo_light_detail_scrim_end">#4DF2F2F2</color>
+    <color name="holo_light_detail_scrim_solid">#B3F2F2F2</color>
+    <color name="holo_light_detail_scrim_solid_strong">#DDF2F2F2</color>
 </resources>

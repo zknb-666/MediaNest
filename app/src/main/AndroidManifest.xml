@@ -38,6 +38,7 @@
         <activity
             android:name="com.juying.medianest.ui.BootstrapActivity"
             android:label="@string/app_name"
+            android:theme="@style/BootstrapTheme"
             android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
@@ -48,20 +49,25 @@
 
         <activity android:name="com.juying.medianest.ui.MainActivity" android:label="@string/app_name" />
         <activity android:name="com.juying.medianest.ui.OfficialSearchActivity" android:label="@string/search"
+            android:theme="@style/AppTheme.HoloDark"
             android:configChanges="keyboard|keyboardHidden|navigation" />
-        <activity android:name="com.juying.medianest.ui.OfficialMoreActivity" android:label="更多"
+        <activity android:name="com.juying.medianest.ui.OfficialMoreActivity" android:label="@string/title_more"
             android:configChanges="keyboard|keyboardHidden|navigation" />
-        <activity android:name="com.juying.medianest.ui.AboutActivity" android:label="关于聚映"
+        <activity android:name="com.juying.medianest.ui.AboutActivity" android:label="@string/title_about"
             android:configChanges="keyboard|keyboardHidden|navigation" />
-        <activity android:name="com.juying.medianest.ui.OfficialSettingsActivity" android:label="设置"
+        <activity android:name="com.juying.medianest.ui.OfficialSettingsActivity" android:label="@string/title_settings"
             android:configChanges="keyboard|keyboardHidden|navigation" />
         <activity android:name="com.juying.medianest.ui.OfficialAccountActivity" android:label="账号管理"
+            android:theme="@style/AppTheme.HoloDark"
             android:configChanges="keyboard|keyboardHidden|navigation" />
         <activity android:name="com.juying.medianest.ui.OfficialScanDeviceActivity" android:label="选择影视服务器"
+            android:theme="@style/AppTheme.HoloDark"
             android:configChanges="keyboard|keyboardHidden|navigation" />
         <activity android:name="com.juying.medianest.ui.OfficialAddServerActivity" android:label="添加影视服务器"
+            android:theme="@style/AppTheme.HoloDark"
             android:configChanges="keyboard|keyboardHidden|navigation" />
         <activity android:name="com.juying.medianest.ui.OfficialLoginActivity" android:label="登录"
+            android:theme="@style/AppTheme.HoloDark"
             android:configChanges="keyboard|keyboardHidden|navigation" />
         <activity android:name="com.juying.medianest.ui.DetailActivity" android:label="@string/title_library" />
         <activity android:name="com.juying.medianest.ui.PersonDetailActivity" android:label="人物" />

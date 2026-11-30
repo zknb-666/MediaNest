@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="utf-8"?>
+<com.juying.medianest.ui.DesignCanvasLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="?android:attr/colorBackground">
+    <ScrollView
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:fillViewport="true"
+        android:scrollbars="none">
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:padding="120px">
+            <ImageView
+                android:layout_width="420px"
+                android:layout_height="140px"
+                android:scaleType="fitCenter"
+                android:src="@mipmap/ic_launcher" />
+            <TextView
+                style="@style/Holo.SectionTitle"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="48px"
+                android:text="@string/title_about" />
+            <TextView
+                android:id="@+id/about_intro"
+                style="@style/Holo.Body"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="32px" />
+            <TextView
+                android:id="@+id/about_version"
+                style="@style/Holo.Secondary"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="48px" />
+            <TextView
+                style="@style/Holo.Secondary"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="32px"
+                android:text="@string/third_party_notice" />
+        </LinearLayout>
+    </ScrollView>
+</com.juying.medianest.ui.DesignCanvasLayout>

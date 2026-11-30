@@ -76,7 +76,7 @@ public final class MainActivity extends HoloActivity {
     private List<Library> libraries = new ArrayList<Library>();
     /** 服务端 mediadb/sum 的真实计数（total=352 / live=334 / 各库 guid）。 */
     private Map<String, Integer> serverCounts = new LinkedHashMap<String, Integer>();
-    private boolean loading = false;
+    private final HomeLoadState loadState = new HomeLoadState();
     private boolean redirected = false;
     private boolean selectingTabProgrammatically;
     private long lastOpenAt = 0L;
@@ -180,7 +180,7 @@ public final class MainActivity extends HoloActivity {
     /** 屏幕尺寸/密度变化后按新可用宽度重算自动列数（用户指定的固定列数不受影响）。 */
     public void onConfigurationChanged(android.content.res.Configuration newConfig) {
         super.onConfigurationChanged(newConfig);
-        if (!loading && !allItems.isEmpty() && currentCategory != null
+        if (!loadState.isLoading() && !allItems.isEmpty() && currentCategory != null
                 && !"home".equals(currentCategory)) {
             refreshContent();
         }
@@ -298,6 +298,10 @@ public final class MainActivity extends HoloActivity {
     @Override
     public boolean onOptionsItemSelected(android.view.MenuItem item) {
         int id = item.getItemId();
+        if (id == R.id.action_refresh) {
+            loadData(currentCategory);
+            return true;
+        }
         if (id == R.id.action_search) {
             startActivity(new Intent(this, OfficialSearchActivity.class));
             return true;
@@ -405,15 +409,16 @@ public final class MainActivity extends HoloActivity {
         // View 会丢焦点；TV 上必须保持可聚焦，否则方向键无法继续操作筛选控件。
         v.setFocusableInTouchMode(true);
         v.setClickable(true);
-        v.setBackgroundResource(R.drawable.filter_btn_selector);
+        HoloWidgets.setBackground(v, R.attr.holoButtonBackground);
+        v.setSelected(activeForTag(v));
         v.setOnClickListener(click);
         v.setOnFocusChangeListener(new View.OnFocusChangeListener() {
+            @Override
             public void onFocusChange(View view, boolean hasFocus) {
-                FocusEffects.focusScale(view, hasFocus);
                 if (view instanceof TextView) {
-                    ((TextView) view).setTextColor(getResources().getColor(
-                            hasFocus ? R.color.web_text
-                                    : (activeForTag(view) ? R.color.web_blue : R.color.web_text)));
+                    ((TextView) view).setTextColor(hasFocus
+                            ? HoloWidgets.color(view.getContext(), R.attr.holoText)
+                            : HoloWidgets.color(view.getContext(), R.attr.holoTextSecondary));
                 }
             }
         });
@@ -518,9 +523,10 @@ public final class MainActivity extends HoloActivity {
                 boolean active = activeForTag(v);
                 ((TextView) v).setText(active ? "✓ " + value : value);
                 if (!v.hasFocus()) {
-                    ((TextView) v).setTextColor(getResources().getColor(
-                            active ? R.color.web_blue : R.color.web_text));
+                    ((TextView) v).setTextColor(HoloWidgets.color(v.getContext(),
+                            R.attr.holoTextSecondary));
                 }
+                v.setSelected(active);
             }
         }
         if (v instanceof ViewGroup) {
@@ -570,10 +576,10 @@ public final class MainActivity extends HoloActivity {
     }
 
     private void loadData(final String key) {
-        if (loading) {
+        if (!loadState.begin(key)) {
             return;
         }
-        loading = true;
+        final int loadToken = loadState.generation();
         showLoading("正在连接 " + cfg.baseUrl + " …");
         new Thread(new Runnable() {
             public void run() {
@@ -617,15 +623,20 @@ public final class MainActivity extends HoloActivity {
                     store.save(bundle);
                     runOnUiThread(new Runnable() {
                         public void run() {
+                            if (!loadState.isCurrent(loadToken, key, currentCategory)) {
+                                reconcileLoad(loadToken);
+                                return;
+                            }
                             allItems = items;
                             serverCounts = counts;
-                            loading = false;
+                            loadState.finish(loadToken);
                             libraries = libs;
                             if ("favorite".equals(key)) {
                                 renderFavorite();
                             } else {
                                 renderContent(key, items, cont);
                             }
+                            startPendingLoad();
                         }
                     });
 
@@ -659,6 +670,9 @@ public final class MainActivity extends HoloActivity {
                             }
                             runOnUiThread(new Runnable() {
                                 public void run() {
+                                    if (!loadState.isCurrent(loadToken, key, currentCategory)) {
+                                        return;
+                                    }
                                     filterTags = tags;
                                     // 弹窗打开时只更新数据、不重建弹窗，避免打断用户正在做的
                                     // 方向键/确认操作；下次打开自然会带上新的筛选维度。
@@ -677,7 +691,11 @@ public final class MainActivity extends HoloActivity {
                     L.e("MainActivity", "加载片库失败：" + ex.getMessage());
                     runOnUiThread(new Runnable() {
                         public void run() {
-                            loading = false;
+                            if (!loadState.isCurrent(loadToken, key, currentCategory)) {
+                                reconcileLoad(loadToken);
+                                return;
+                            }
+                            loadState.finish(loadToken);
                             showError("加载失败：" + ex.reason.title());
                             Ui.error(MainActivity.this, ex, new Ui.Action() {
                                 public void run() {
@@ -689,7 +707,11 @@ public final class MainActivity extends HoloActivity {
                 } catch (final Throwable t) {
                     runOnUiThread(new Runnable() {
                         public void run() {
-                            loading = false;
+                            if (!loadState.isCurrent(loadToken, key, currentCategory)) {
+                                reconcileLoad(loadToken);
+                                return;
+                            }
+                            loadState.finish(loadToken);
                             showError("加载异常");
                             Ui.error(MainActivity.this,
                                     new FnException(FailureReason.UNKNOWN, t.toString()), null);
@@ -698,6 +720,20 @@ public final class MainActivity extends HoloActivity {
                 }
             }
         }, "fntv-library").start();
+    }
+
+    /** Discard a late result and immediately service the most recently selected category. */
+    private void reconcileLoad(int loadToken) {
+        if (loadState.finish(loadToken)) {
+            startPendingLoad();
+        }
+    }
+
+    private void startPendingLoad() {
+        String pending = loadState.takePending();
+        if (pending != null) {
+            loadData(pending);
+        }
     }
 
     private int countType(List<MediaItem> items, String type) {
@@ -764,13 +800,37 @@ public final class MainActivity extends HoloActivity {
             addFilterBar(realCount, spec);
             addPosterGrid(shown);
         }
-        if (!shown.isEmpty() || !cont.isEmpty()) {
-            View first = gridRows.isEmpty() ? contentList.getChildAt(0)
-                    : gridRows.get(0).get(0);
-            if (first != null) {
-                first.requestFocus();
+        focusFirstContentItem();
+    }
+
+    /** Section headers are labels, not focus targets; initial focus goes to the first real control/card. */
+    private void focusFirstContentItem() {
+        contentList.post(new Runnable() {
+            public void run() {
+                if (filterDialog == null) {
+                    requestFirstFocusable(contentList);
+                }
+            }
+        });
+    }
+
+    private boolean requestFirstFocusable(View view) {
+        if (view.getVisibility() != View.VISIBLE || !view.isEnabled()) {
+            return false;
+        }
+        if (view.isFocusable()) {
+            view.requestFocus();
+            return true;
+        }
+        if (view instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup) view;
+            for (int i = 0; i < group.getChildCount(); i++) {
+                if (requestFirstFocusable(group.getChildAt(i))) {
+                    return true;
+                }
             }
         }
+        return false;
     }
 
     private List<MediaItem> filterByCategory(String key, List<MediaItem> items) {
@@ -821,7 +881,6 @@ public final class MainActivity extends HoloActivity {
             moreView.setVisibility(View.VISIBLE);
             if (moreClick != null) {
                 moreView.setOnClickListener(moreClick);
-                FocusEffects.attach(moreView);
             }
         }
         contentList.addView(s);
@@ -868,7 +927,7 @@ public final class MainActivity extends HoloActivity {
         TextView countView = new TextView(this);
         countView.setText(getString(R.string.total_items, count));
         countView.setTextSize(TypedValue.COMPLEX_UNIT_PX, UiScale.fromSp(14));
-        countView.setTextColor(getResources().getColor(R.color.text_muted));
+        countView.setTextColor(HoloWidgets.color(this, R.attr.holoTextSecondary));
         countView.setGravity(Gravity.CENTER_VERTICAL);
         LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(0,
                 LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
@@ -887,7 +946,7 @@ public final class MainActivity extends HoloActivity {
         b.setText(text);
         b.setTag("bar:" + text);
         b.setTextSize(TypedValue.COMPLEX_UNIT_PX, UiScale.fromSp(14));
-        b.setTextColor(getResources().getColor(R.color.web_text));
+        b.setTextColor(HoloWidgets.color(this, R.attr.holoTextSecondary));
         b.setPadding(UiScale.fromDp(20), UiScale.fromDp(10),
                 UiScale.fromDp(20), UiScale.fromDp(10));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
@@ -912,7 +971,7 @@ public final class MainActivity extends HoloActivity {
 
         LinearLayout panel = new LinearLayout(this);
         panel.setOrientation(LinearLayout.VERTICAL);
-        panel.setBackgroundColor(0xFF232323);
+        HoloWidgets.setBackground(panel, R.attr.holoPanelBackground);
         panel.setPadding(UiScale.fromDp(20), UiScale.fromDp(16),
                 UiScale.fromDp(20), UiScale.fromDp(12));
 
@@ -922,7 +981,7 @@ public final class MainActivity extends HoloActivity {
             TextView hint = new TextView(this);
             hint.setText("正在读取可用筛选条件…");
             hint.setTextSize(TypedValue.COMPLEX_UNIT_PX, UiScale.fromSp(14));
-            hint.setTextColor(getResources().getColor(R.color.text_muted));
+            hint.setTextColor(HoloWidgets.color(this, R.attr.holoTextSecondary));
             panel.addView(hint);
         }
         for (int i = 0; i < groups.size(); i++) {
@@ -934,7 +993,7 @@ public final class MainActivity extends HoloActivity {
             TextView label = new TextView(this);
             label.setText(g.label);
             label.setTextSize(TypedValue.COMPLEX_UNIT_PX, UiScale.fromSp(14));
-            label.setTextColor(getResources().getColor(R.color.text_muted));
+            label.setTextColor(HoloWidgets.color(this, R.attr.holoTextSecondary));
             label.setWidth(UiScale.fromDp(130));
             line.addView(label);
 
@@ -956,8 +1015,8 @@ public final class MainActivity extends HoloActivity {
                 b.setText(active ? "✓ " + value : value);
                 b.setTag(g.id + ":" + value);
                 b.setTextSize(TypedValue.COMPLEX_UNIT_PX, UiScale.fromSp(14));
-                b.setTextColor(getResources().getColor(
-                        active ? R.color.web_blue : R.color.web_text));
+                b.setTextColor(HoloWidgets.color(this, R.attr.holoTextSecondary));
+                b.setSelected(active);
                 b.setPadding(UiScale.fromDp(16), UiScale.fromDp(8),
                         UiScale.fromDp(16), UiScale.fromDp(8));
                 attachRemoteFocus(b, new View.OnClickListener() {
@@ -1147,6 +1206,7 @@ public final class MainActivity extends HoloActivity {
 
     private void addLibraryRow() {
         HorizontalScrollView hsv = new HorizontalScrollView(this);
+        hsv.setFocusable(false);
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         if (libraries.isEmpty()) {
@@ -1154,18 +1214,15 @@ public final class MainActivity extends HoloActivity {
             TextView hint = new TextView(this);
             hint.setText("媒体库列表加载失败，点击重试");
             hint.setTextSize(TypedValue.COMPLEX_UNIT_PX, UiScale.fromSp(16));
-            hint.setTextColor(getResources().getColor(R.color.text_muted));
-            hint.setBackgroundResource(R.drawable.filter_btn_selector);
+            hint.setTextColor(HoloWidgets.color(this, R.attr.holoTextSecondary));
             hint.setPadding(UiScale.fromDp(16), UiScale.fromDp(48),
                     UiScale.fromDp(16), UiScale.fromDp(48));
-            hint.setFocusable(true);
-            hint.setClickable(true);
-            hint.setOnClickListener(new View.OnClickListener() {
+            hint.setFocusableInTouchMode(true);
+            attachRemoteFocus(hint, new View.OnClickListener() {
                 public void onClick(View v) {
                     loadData(currentCategory);
                 }
             });
-            FocusEffects.attach(hint);
             row.addView(hint);
         } else {
             // 网页端：每个媒体库一张四宫格拼图卡，新增库即时出现在这里
@@ -1185,12 +1242,12 @@ public final class MainActivity extends HoloActivity {
     private View buildLibraryCard(final Library lib, final String key) {
         View card = LayoutInflater.from(this).inflate(R.layout.card_library, contentList, false);
         card.setFocusable(true);
+        card.setFocusableInTouchMode(true);
         card.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
                 selectCategory(key);
             }
         });
-        FocusEffects.attach(card);
         ImageView[] imgs = {
                 (ImageView) card.findViewById(R.id.lib_img1),
                 (ImageView) card.findViewById(R.id.lib_img2),
@@ -1217,15 +1274,16 @@ public final class MainActivity extends HoloActivity {
 
     private void addContinueRow(List<MediaItem> cont) {
         HorizontalScrollView hsv = new HorizontalScrollView(this);
+        hsv.setFocusable(false);
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         int gap = UiScale.fromDp(ViewRules.GRID_GAP_DP);
-        // 进度条宽度 = 卡片宽度 - 左右各 8dp 内边距
-        int maxPx = Math.max(1, getResources().getDimensionPixelSize(R.dimen.continue_w)
-                - UiScale.fromDp(16));
+        // 进度轨道宽度 = 卡片宽度 - 左右内边距
+        int maxPx = Math.max(1, getResources().getDimensionPixelSize(R.dimen.continue_w) - 24);
         for (int i = 0; i < cont.size(); i++) {
             final MediaItem item = cont.get(i);
             View card = LayoutInflater.from(this).inflate(R.layout.card_continue, contentList, false);
+            card.setFocusableInTouchMode(true);
             ImageView img = (ImageView) card.findViewById(R.id.continue_image);
             imageLoader.load(api.imageUrl(cfg, item.posterPath, 640), img, api.authorizationHeader(cfg));
             String sub = "";
@@ -1248,7 +1306,21 @@ public final class MainActivity extends HoloActivity {
                     openPlayer(item);
                 }
             });
-            FocusEffects.attach(card);
+            card.setOnLongClickListener(new View.OnLongClickListener() {
+                public boolean onLongClick(View v) {
+                    showContinueActions(item);
+                    return true;
+                }
+            });
+            card.setOnKeyListener(new View.OnKeyListener() {
+                public boolean onKey(View v, int keyCode, KeyEvent event) {
+                    if (TvKeys.isMenu(keyCode) && event.getAction() == KeyEvent.ACTION_DOWN) {
+                        showContinueActions(item);
+                        return true;
+                    }
+                    return false;
+                }
+            });
             LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) card.getLayoutParams();
             lp.rightMargin = i + 1 < cont.size() ? gap : 0;
             row.addView(card, lp);
@@ -1257,10 +1329,143 @@ public final class MainActivity extends HoloActivity {
         contentList.addView(hsv);
     }
 
+    /** Remote menu-key equivalent of the former continue-watching long-press menu. */
+    private void showContinueActions(final MediaItem item) {
+        final AlertDialog dialog = new AlertDialog.Builder(UiScale.dialogContext(this))
+                .setView(LayoutInflater.from(UiScale.dialogContext(this))
+                        .inflate(R.layout.dialog_continue_actions, null, false))
+                .create();
+        dialog.show();
+        UiScale.wrapDialog(dialog);
+        ((TextView) dialog.findViewById(R.id.continue_title)).setText(item.displayTitle());
+        ((TextView) dialog.findViewById(R.id.continue_favorite)).setText(
+                item.favorite ? R.string.unfavorite : R.string.favorite);
+        dialog.findViewById(R.id.continue_remove).setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                dialog.dismiss();
+                final String actionCategory = currentCategory;
+                new Thread(new Runnable() {
+                    @Override
+                    public void run() {
+                        try {
+                            api.reportProgress(cfg, item, 0, false);
+                        } catch (Throwable t) {
+                            L.w("Home", "移除继续观看失败：" + t.getMessage());
+                        }
+                        reconcileContinueAction(actionCategory, false, false);
+                    }
+                }, "fntv-remove-continue").start();
+            }
+        });
+        dialog.findViewById(R.id.continue_details).setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                dialog.dismiss();
+                openItem(item);
+            }
+        });
+        dialog.findViewById(R.id.continue_play).setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                dialog.dismiss();
+                MediaItem copy = MediaItem.fromJson(item.toJson());
+                copy.resumeSeconds = 0;
+                copy.playbackPositionSec = 0;
+                openPlayer(copy);
+            }
+        });
+        dialog.findViewById(R.id.continue_watched).setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                dialog.dismiss();
+                final String actionCategory = currentCategory;
+                new Thread(new Runnable() {
+                    @Override
+                    public void run() {
+                        try {
+                            api.setWatched(cfg, item.guid, true);
+                        } catch (Throwable t) {
+                            L.w("Home", "标记已看失败：" + t.getMessage());
+                        }
+                        reconcileContinueAction(actionCategory, true, false);
+                    }
+                }, "fntv-mark-watched").start();
+            }
+        });
+        dialog.findViewById(R.id.continue_favorite).setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                dialog.dismiss();
+                final boolean target = !item.favorite;
+                final String actionCategory = currentCategory;
+                new Thread(new Runnable() {
+                    @Override
+                    public void run() {
+                        boolean succeeded = false;
+                        String error = null;
+                        try {
+                            api.setFavorite(cfg, item.guid, target);
+                            succeeded = true;
+                        } catch (Throwable t) {
+                            error = t.getMessage();
+                            L.w("Home", "更新收藏失败：" + error);
+                        }
+                        final boolean success = succeeded;
+                        final String errorMessage = error;
+                        runOnUiThread(new Runnable() {
+                            @Override
+                            public void run() {
+                                if (isFinishing()) {
+                                    return;
+                                }
+                                if (!success) {
+                                    Ui.toast(MainActivity.this, "收藏失败：" + errorMessage);
+                                    return;
+                                }
+                                item.favorite = target;
+                                Ui.toast(MainActivity.this, target ? "收藏成功" : "已取消收藏");
+                                reconcileContinueAction(actionCategory, false, true);
+                            }
+                        });
+                    }
+                }, "fntv-favorite").start();
+            }
+        });
+        dialog.findViewById(R.id.continue_cancel).setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                dialog.dismiss();
+            }
+        });
+        dialog.findViewById(R.id.continue_remove).requestFocus();
+    }
+
+    /** Reconcile a completed action only with the navigation state that launched it. */
+    private void reconcileContinueAction(final String category, final boolean watched,
+                                         final boolean favorite) {
+        runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                if (isFinishing() || !category.equals(currentCategory)) {
+                    return;
+                }
+                if (watched) {
+                    DetailActivity.watchedChanged = true;
+                }
+                if (favorite) {
+                    DetailActivity.favoriteChanged = true;
+                }
+                selectCategory(category);
+            }
+        });
+    }
+
     // ---------------- 海报行 / 网格 ----------------
 
     private void addPosterRow(List<MediaItem> items) {
         HorizontalScrollView hsv = new HorizontalScrollView(this);
+        hsv.setFocusable(false);
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         // 与横版行共用同一套间距常量（GRID_GAP_DP），竖版海报不再紧贴
@@ -1342,20 +1547,16 @@ public final class MainActivity extends HoloActivity {
     /**
      * 网格方向键焦点链（对齐官方实测）：
      * 行内左右相邻，行尾按右换到下一行首、行首按左回到上一行尾；
-     * 上下行按同列移动；首行向上进筛选栏，末行向下自环。
+     * 上下行按同列移动，首行向上进筛选栏，末行向下保持在本网格内。
      * 这样可避免系统默认搜索在长列表里把焦点甩到别的行、甚至滚出视口。
      */
     private void bindGridFocus() {
         for (int r = 0; r < gridRows.size(); r++) {
             List<View> row = gridRows.get(r);
             for (int i = 0; i < row.size(); i++) {
-                // card_poster 的根布局带 @+id/card_root，多张卡片会共用同一个 id，
-                // 直接把 setId 当成「没 id 才分配」会让焦点链全部指回第一张卡。
                 final View card = row.get(i);
-                card.setId(focusIdCounter++);
                 card.setOnFocusChangeListener(new View.OnFocusChangeListener() {
                     public void onFocusChange(View v, boolean hasFocus) {
-                        FocusEffects.focusScale(v, hasFocus);
                         if (hasFocus) {
                             centerGridFocus(v);
                         }
@@ -1363,51 +1564,11 @@ public final class MainActivity extends HoloActivity {
                 });
             }
         }
-        for (int r = 0; r < gridRows.size(); r++) {
-            List<View> row = gridRows.get(r);
-            for (int i = 0; i < row.size(); i++) {
-                View v = row.get(i);
-                View left;
-                if (i > 0) {
-                    left = row.get(i - 1);
-                } else if (r > 0) {
-                    List<View> prev = gridRows.get(r - 1);
-                    left = prev.get(prev.size() - 1);
-                } else {
-                    left = v;
-                }
-                View right;
-                if (i + 1 < row.size()) {
-                    right = row.get(i + 1);
-                } else if (r + 1 < gridRows.size()) {
-                    right = gridRows.get(r + 1).get(0);
-                } else {
-                    right = v;
-                }
-                v.setNextFocusLeftId(left.getId());
-                v.setNextFocusRightId(right.getId());
-            }
-        }
-        View barFirst = filterBarViews.isEmpty() ? null : filterBarViews.get(0);
-        for (int r = 0; r < gridRows.size(); r++) {
-            List<View> row = gridRows.get(r);
-            List<View> above = r > 0 ? gridRows.get(r - 1) : null;
-            List<View> below = r + 1 < gridRows.size() ? gridRows.get(r + 1) : null;
-            for (int i = 0; i < row.size(); i++) {
-                View v = row.get(i);
-                if (above != null) {
-                    v.setNextFocusUpId(above.get(Math.min(i, above.size() - 1)).getId());
-                } else if (barFirst != null) {
-                    v.setNextFocusUpId(barFirst.getId());
-                }
-                if (below != null) {
-                    v.setNextFocusDownId(below.get(Math.min(i, below.size() - 1)).getId());
-                } else {
-                    v.setNextFocusDownId(v.getId());
-                }
-            }
-        }
-        if (barFirst != null && !gridRows.isEmpty()) {
+        HoloFocus.linkGrid(gridRows,
+                filterBarViews.isEmpty() ? null : filterBarViews.get(0),
+                null,
+                true);
+        if (!filterBarViews.isEmpty() && !gridRows.isEmpty()) {
             int firstId = gridRows.get(0).get(0).getId();
             for (int i = 0; i < filterBarViews.size(); i++) {
                 filterBarViews.get(i).setNextFocusDownId(firstId);
@@ -1456,9 +1617,10 @@ public final class MainActivity extends HoloActivity {
         int h = (int) (imgW * 9f / 16f);
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
-        card.setBackgroundResource(R.drawable.poster_card_selector);
+        HoloWidgets.setBackground(card, R.attr.holoCardBackground);
         card.setPadding(pad, pad, pad, pad);
         card.setFocusable(true);
+        card.setFocusableInTouchMode(true);
         card.setClickable(true);
         ImageView img = new ImageView(this);
         img.setLayoutParams(new LinearLayout.LayoutParams(
@@ -1468,7 +1630,7 @@ public final class MainActivity extends HoloActivity {
         String backdrop = item.backdropPath == null ? "" : item.backdropPath;
         boolean hasBackdrop = backdrop.length() > 0;
         img.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        img.setBackgroundColor(0xFF1A1A1A);
+        HoloWidgets.setBackground(img, R.attr.holoSurfaceRaised);
         img.setContentDescription(hasBackdrop ? "横幅剧照" : "完整封面");
         imageLoader.load(api.imageUrl(cfg, hasBackdrop ? backdrop : item.posterPath, 640),
                 img, api.authorizationHeader(cfg));
@@ -1476,21 +1638,20 @@ public final class MainActivity extends HoloActivity {
                 LinearLayout.LayoutParams.MATCH_PARENT, h));
         TextView title = new TextView(this);
         title.setText(item.title);
-        title.setTextSize(TypedValue.COMPLEX_UNIT_PX, UiScale.fromSp(16));
+        title.setTextAppearance(this, R.style.Holo_Body);
         title.setSingleLine(true);
-        title.setTextColor(getResources().getColor(R.color.text));
+        title.setTextColor(HoloWidgets.color(this, R.attr.holoText));
         card.addView(title);
         TextView sub = new TextView(this);
         sub.setText(posterSubtitle(item));
-        sub.setTextSize(TypedValue.COMPLEX_UNIT_PX, UiScale.fromSp(13));
-        sub.setTextColor(getResources().getColor(R.color.text_muted));
+        sub.setTextAppearance(this, R.style.Holo_Secondary);
+        sub.setTextColor(HoloWidgets.color(this, R.attr.holoTextSecondary));
         card.addView(sub);
         card.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
                 openItem(item);
             }
         });
-        FocusEffects.attach(card);
         return card;
     }
 
@@ -1501,17 +1662,18 @@ public final class MainActivity extends HoloActivity {
         row.setLayoutParams(new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT));
-        row.setBackgroundResource(R.drawable.poster_card_selector);
+        HoloWidgets.setBackground(row, R.attr.holoRowBackground);
         row.setPadding(UiScale.fromDp(12), UiScale.fromDp(8),
                 UiScale.fromDp(12), UiScale.fromDp(8));
         row.setFocusable(true);
+        row.setFocusableInTouchMode(true);
         row.setClickable(true);
         ImageView img = new ImageView(this);
         img.setLayoutParams(new LinearLayout.LayoutParams(
                 UiScale.fromDp(96), UiScale.fromDp(54)));
         // 直播台标多为宽幅图片，适配显示完整台标而不是裁掉上下
         img.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        img.setBackgroundColor(0xFF1A1A1A);
+        HoloWidgets.setBackground(img, R.attr.holoSurfaceRaised);
         img.setContentDescription("完整台标");
         imageLoader.load(api.imageUrl(cfg, item.posterPath, 240), img, api.authorizationHeader(cfg));
         int thumbW = UiScale.fromDp(96);
@@ -1522,13 +1684,12 @@ public final class MainActivity extends HoloActivity {
         text.setPadding(UiScale.fromDp(16), 0, 0, 0);
         TextView title = new TextView(this);
         title.setText(item.title);
-        title.setTextSize(TypedValue.COMPLEX_UNIT_PX, UiScale.fromSp(17));
-        title.setTextColor(getResources().getColor(R.color.text));
+        title.setTextAppearance(this, R.style.Holo_Body);
         text.addView(title);
         TextView sub = new TextView(this);
         sub.setText(posterSubtitle(item));
-        sub.setTextSize(TypedValue.COMPLEX_UNIT_PX, UiScale.fromSp(13));
-        sub.setTextColor(getResources().getColor(R.color.text_muted));
+        sub.setTextAppearance(this, R.style.Holo_Secondary);
+        sub.setTextColor(HoloWidgets.color(this, R.attr.holoTextSecondary));
         text.addView(sub);
         row.addView(text, new LinearLayout.LayoutParams(0,
                 LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
@@ -1537,7 +1698,6 @@ public final class MainActivity extends HoloActivity {
                 openItem(item);
             }
         });
-        FocusEffects.attach(row);
         return row;
     }
 
@@ -1597,9 +1757,10 @@ public final class MainActivity extends HoloActivity {
 
     private View buildPosterCard(final MediaItem item, int widthPx) {
         View card = LayoutInflater.from(this).inflate(R.layout.card_poster, contentList, false);
+        card.setFocusableInTouchMode(true);
         if (widthPx > 0) {
-            // 卡片有 8dp 内边距，海报实际宽度要扣掉；否则 2:3 比例偏大导致轻微裁切
-            int imgW = Math.max(1, widthPx - UiScale.fromDp(16));
+            // 卡片左右各有 12px 内边距，海报实际宽度要扣掉
+            int imgW = Math.max(1, widthPx - 24);
             View frame = (View) ((ImageView) card.findViewById(R.id.card_image)).getParent();
             ViewGroup.LayoutParams fp = frame.getLayoutParams();
             fp.height = (int) (imgW * 3f / 2f);
@@ -1608,7 +1769,7 @@ public final class MainActivity extends HoloActivity {
         ImageView img = (ImageView) card.findViewById(R.id.card_image);
         // 竖版海报按 2:3 完整填充；直播台标等横图也不裁掉左右，居中留深色底
         img.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        img.setBackgroundColor(0xFF1A1A1A);
+        HoloWidgets.setBackground(img, R.attr.holoSurfaceRaised);
         img.setContentDescription("完整竖版封面");
         imageLoader.load(api.imageUrl(cfg, item.posterPath, 400), img, api.authorizationHeader(cfg));
         ((TextView) card.findViewById(R.id.card_title)).setText(item.title);
@@ -1626,7 +1787,6 @@ public final class MainActivity extends HoloActivity {
                 openItem(item);
             }
         });
-        FocusEffects.attach(card);
         return card;
     }
 
@@ -1648,12 +1808,12 @@ public final class MainActivity extends HoloActivity {
         }
         ImageView mark = new ImageView(this);
         mark.setImageResource(R.drawable.ic_watched_filled);
-        mark.setColorFilter(0xFF15171A);
+        mark.setColorFilter(HoloWidgets.color(this, R.attr.holoText));
         mark.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
         android.graphics.drawable.GradientDrawable gd =
                 new android.graphics.drawable.GradientDrawable();
         gd.setShape(android.graphics.drawable.GradientDrawable.OVAL);
-        gd.setColor(0xE6FFFFFF);
+        gd.setColor(HoloWidgets.color(this, R.attr.holoSurfaceRaised));
         mark.setBackground(gd);
         int size = UiScale.fromDp(22);
         FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(size, size);
@@ -1664,12 +1824,7 @@ public final class MainActivity extends HoloActivity {
     }
 
     private View buildEmptyView() {
-        TextView t = new TextView(this);
-        t.setText(R.string.no_data);
-        t.setTextSize(TypedValue.COMPLEX_UNIT_PX, UiScale.fromSp(20));
-        t.setTextColor(getResources().getColor(R.color.text_muted));
-        t.setPadding(0, UiScale.fromDp(80), 0, UiScale.fromDp(80));
-        return t;
+        return HoloWidgets.state(this, android.R.drawable.ic_menu_info_details, R.string.no_data);
     }
 
     // ---------------- 收藏 / 媒体库 ----------------
@@ -1720,16 +1875,14 @@ public final class MainActivity extends HoloActivity {
             t.setPadding(UiScale.fromDp(18), UiScale.fromDp(10),
                     UiScale.fromDp(18), UiScale.fromDp(10));
             boolean active = tab.equals(favoriteTab);
-            t.setTextColor(getResources().getColor(active ? R.color.web_blue : R.color.text_muted));
-            t.setFocusable(true);
-            t.setClickable(true);
-            t.setOnClickListener(new View.OnClickListener() {
+            t.setTextColor(HoloWidgets.color(this, R.attr.holoTextSecondary));
+            attachRemoteFocus(t, new View.OnClickListener() {
                 public void onClick(View v) {
                     favoriteTab = tab;
                     renderFavorite();
                 }
             });
-            FocusEffects.attach(t);
+            t.setSelected(active);
             row.addView(t);
         }
         contentList.addView(row);
@@ -1741,24 +1894,30 @@ public final class MainActivity extends HoloActivity {
 
     // ---------------- 加载 / 错误状态 ----------------
 
-    private void showLoading(String msg) {
+    private void showLoading(String message) {
         contentList.removeAllViews();
-        TextView t = new TextView(this);
-        t.setText(msg);
-        t.setTextSize(TypedValue.COMPLEX_UNIT_PX, UiScale.fromSp(20));
-        t.setTextColor(getResources().getColor(R.color.accent));
-        t.setPadding(0, UiScale.fromDp(100), 0, 0);
-        contentList.addView(t);
+        View state = HoloWidgets.state(this, android.R.drawable.ic_menu_rotate, R.string.loading);
+        ((TextView) state.findViewById(R.id.state_text)).setText(message);
+        int height = contentScroll.getHeight() > 0 ? contentScroll.getHeight() : UiScale.DESIGN_HEIGHT;
+        contentList.addView(state, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, height));
     }
 
-    private void showError(String msg) {
+    private void showError(String message) {
         contentList.removeAllViews();
-        TextView t = new TextView(this);
-        t.setText(msg);
-        t.setTextSize(TypedValue.COMPLEX_UNIT_PX, UiScale.fromSp(20));
-        t.setTextColor(getResources().getColor(R.color.danger));
-        t.setPadding(0, UiScale.fromDp(100), 0, 0);
-        contentList.addView(t);
+        final View state = HoloWidgets.state(this, android.R.drawable.ic_dialog_alert, R.string.load_failed);
+        ((TextView) state.findViewById(R.id.state_text)).setText(message);
+        state.findViewById(R.id.state_action).setVisibility(View.VISIBLE);
+        ((TextView) state.findViewById(R.id.state_action)).setText(R.string.dialog_retry);
+        state.findViewById(R.id.state_action).setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                renderHomeOrList(currentCategory);
+            }
+        });
+        int height = contentScroll.getHeight() > 0 ? contentScroll.getHeight() : UiScale.DESIGN_HEIGHT;
+        contentList.addView(state, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, height));
     }
 
     // ---------------- 跳转 ----------------
@@ -1825,6 +1984,7 @@ public final class MainActivity extends HoloActivity {
     }
 
     protected void onDestroy() {
+        loadState.invalidate();
         super.onDestroy();
     }
 }

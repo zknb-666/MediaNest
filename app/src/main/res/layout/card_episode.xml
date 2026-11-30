@@ -4,8 +4,9 @@
     android:layout_width="400px"
     android:layout_height="wrap_content"
     android:orientation="vertical"
-    android:background="@drawable/poster_card_selector"
+    android:background="?attr/holoCardBackground"
     android:focusable="true"
+    android:focusableInTouchMode="true"
     android:clickable="true"
     android:padding="12px">
 
@@ -17,15 +18,15 @@
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:scaleType="centerCrop"
-            android:src="@drawable/poster_normal" />
+            android:background="?attr/holoSurfaceRaised" />
         <TextView
             android:id="@+id/ep_rating"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_gravity="top|left"
             android:layout_margin="8px"
-            android:background="@drawable/rating_badge"
-            android:textColor="#FF222222"
+            android:background="?attr/holoButtonBackground"
+            android:textColor="?attr/holoText"
             android:textSize="24px"
             android:textStyle="bold"
             android:visibility="gone" />
@@ -33,12 +34,11 @@
 
     <TextView
         android:id="@+id/ep_title"
+        style="@style/Holo.Body"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginTop="12px"
         android:gravity="center_horizontal"
         android:maxLines="2"
-        android:ellipsize="end"
-        android:textColor="@color/text"
-        android:textSize="28px" />
+        android:ellipsize="end" />
 </LinearLayout>

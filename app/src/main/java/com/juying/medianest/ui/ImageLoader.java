@@ -29,6 +29,7 @@ import java.util.Map;
 public final class ImageLoader {
 
     private static final int MAX_CACHE = 48;
+    private static final int DEFAULT_PLACEHOLDER = -1;
     private final Activity activity;
     private final Handler main;
     private final Map<String, Bitmap> cache;
@@ -52,13 +53,14 @@ public final class ImageLoader {
 
     /** 异步把 url 的图片加载到 iv；失败保留占位色块。 */
     public void load(final String url, final ImageView iv, final String token) {
-        load(url, iv, token, 0);
+        load(url, iv, token, DEFAULT_PLACEHOLDER);
     }
 
-    /** 官方主题可指定原包占位素材；默认主题仍走原有色块，不改变现有表现。 */
+    /** 官方主题可指定原包占位素材；0 表示清空图片并露出 View 自身主题背景。 */
     public void load(final String url, final ImageView iv, final String token,
                      final int placeholderRes) {
         if (url == null || url.length() == 0) {
+            iv.setTag(null);
             setPlaceholder(iv, placeholderRes);
             return;
         }
@@ -82,7 +84,7 @@ public final class ImageLoader {
                     public void run() {
                         // 视图已被复用指向另一张图时，丢弃这次结果
                         Object tag = iv.getTag();
-                        if (tag instanceof String && url.equals(tag)) {
+                        if (isCurrentLoad(tag, url)) {
                             iv.setImageBitmap(bm);
                         }
                     }
@@ -91,11 +93,23 @@ public final class ImageLoader {
         }, "fntv-img").start();
     }
 
+    /** 清除复用 View 的请求身份和图片，避免旧异步回包覆盖新占位状态。 */
+    public void clear(final ImageView iv) {
+        iv.setTag(null);
+        iv.setImageDrawable(null);
+    }
+
+    static boolean isCurrentLoad(Object tag, String url) {
+        return url != null && url.equals(tag);
+    }
+
     private void setPlaceholder(ImageView iv, int placeholderRes) {
-        if (placeholderRes != 0) {
+        if (placeholderRes == DEFAULT_PLACEHOLDER) {
+            iv.setImageBitmap(placeholder);
+        } else if (placeholderRes != 0) {
             iv.setImageResource(placeholderRes);
         } else {
-            iv.setImageBitmap(placeholder);
+            iv.setImageDrawable(null);
         }
     }
 

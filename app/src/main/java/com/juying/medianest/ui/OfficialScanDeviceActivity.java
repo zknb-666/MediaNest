@@ -5,15 +5,13 @@ import com.juying.medianest.app.R;
 import com.juying.medianest.app.App;
 
 import android.content.Intent;
-import android.graphics.Canvas;
-import android.graphics.Paint;
-import android.graphics.Path;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.KeyEvent;
+import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.FrameLayout;
@@ -32,28 +30,20 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * 官方飞牛 TV 1.5.1「选择影视服务器」页复刻（账号页 / 登录页的「切换服务器」入口）。
- *
- * 181 实机几何：logo [0,60][501,145]，标题「选择影视服务器」[96,195][460,265]，
- * 网格起点 (96,315)，卡片 320×440、间距 32；卡片含「手动添加」角标、服务器图标、
- * 名称、账号/地址。聚焦时同账号页一样以中心放大到 352×484。
+ * Holo「选择影视服务器」页（账号页 / 登录页的「切换服务器」入口）。
  *
  * 数据来源：本地已登录账号（Manual）+ 配置里的探测记录 + 当前服务器；
  * 点击服务器卡切换（有账号直接切换，无账号进登录页），长按手动添加的服务器可移除。
  */
-public final class OfficialScanDeviceActivity extends ScaledActivity {
+public final class OfficialScanDeviceActivity extends HoloActivity {
 
     private static final int COLOR_TEXT = 0xFFFFFFFF;
-    private static final int COLOR_MUTED = 0xFF9A9B9E;
-    private static final int COLOR_CARD = 0xFF24252A;
-    private static final int COLOR_CARD_BORDER = 0x1FFFFFFF;
-    private static final int COLOR_BLUE = 0xFF4B7EF7;
 
     private static final int CARD_W = 320;
     private static final int CARD_H = 440;
     private static final int CARD_GAP = 32;
     private static final int GRID_LEFT = 96;
-    /** 网格相对内容区（内容区从 y=285 开始），绝对 315。 */
+    /** 网格相对滚动内容区（内容区从 y=104 开始），绝对 134。 */
     private static final int GRID_TOP_INNER = 30;
     private static final int COL_COUNT = 5;
 
@@ -69,6 +59,9 @@ public final class OfficialScanDeviceActivity extends ScaledActivity {
     private ProgressBar scanSpinner;
     private TextView scanStatus;
     private ScrollView contentScroll;
+    private FrameLayout grid;
+    private View addCard;
+    private final List<View> serverCards = new ArrayList<View>();
     private DiscoveryService discovery;
 
     private static final class Entry {
@@ -92,6 +85,9 @@ public final class OfficialScanDeviceActivity extends ScaledActivity {
             accounts.add(0, cfg);
         }
         setContentView(build());
+        enableActionBar(true);
+        installActionBarInset();
+        getActionBar().setTitle("选择影视服务器");
         final View pf = pendingFocus;
         if (pf != null) {
             rootView.post(new Runnable() {
@@ -169,72 +165,56 @@ public final class OfficialScanDeviceActivity extends ScaledActivity {
     // ---------------- UI ----------------
 
     private View build() {
-        FrameLayout root = new FrameLayout(this);
+        serverCards.clear();
+        addCard = null;
+        grid = null;
+        pendingFocus = null;
+
+        DesignCanvasLayout root = new DesignCanvasLayout(this);
         rootView = root;
-        // 官方该页背景为进入前首页的模糊快照（比账号页略暗），此处复用同一张快照并加暗色蒙层
-        root.setBackgroundResource(R.drawable.official_account_bg);
-        View dim = new View(this);
-        dim.setBackgroundColor(0x24000000);
-        root.addView(dim, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-
-        ImageView logo = new ImageView(this);
-        logo.setImageResource(R.drawable.ic_logo);
-        logo.setScaleType(ImageView.ScaleType.FIT_START);
-        put(root, logo, 80, 60, 501, 85);
-
-        TextView title = new TextView(this);
-        title.setText("选择影视服务器");
-        title.setTextSize(TypedValue.COMPLEX_UNIT_PX, sf(44));
-        title.setTextColor(COLOR_TEXT);
-        title.setTypeface(Typeface.DEFAULT_BOLD);
-        title.setGravity(Gravity.CENTER_VERTICAL);
-        put(root, title, 96, 195, 364, 70);
+        root.setBackgroundColor(HoloWidgets.color(this, R.attr.holoBackground));
 
         scanSpinner = new ProgressBar(this, null, android.R.attr.progressBarStyleSmall);
         scanSpinner.setIndeterminate(true);
-        put(root, scanSpinner, 472, 202, 56, 56);
+        put(root, scanSpinner, 48, 24, 48, 48);
 
-        scanStatus = text("正在搜索局域网服务器…", 26, COLOR_MUTED, Gravity.CENTER_VERTICAL);
-        put(root, scanStatus, 548, 202, 980, 56);
+        scanStatus = text("正在搜索局域网服务器…", 30,
+                HoloWidgets.color(this, R.attr.holoTextSecondary), Gravity.CENTER_VERTICAL);
+        put(root, scanStatus, 112, 24, 1200, 48);
 
-        // 内容区 [0,285][1920,1080]
         contentScroll = new ScrollView(this);
         contentScroll.setClipChildren(false);
         FrameLayout.LayoutParams svLp = new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, s(1080 - 285));
-        svLp.topMargin = s(285);
+                ViewGroup.LayoutParams.MATCH_PARENT, s(1080 - 104));
+        svLp.topMargin = s(104);
         root.addView(contentScroll, svLp);
 
         List<Entry> entries = collect();
-        int cards = entries.size() + 1;
-        int rows = (cards + COL_COUNT - 1) / COL_COUNT;
-        int innerH = Math.max(1080 - 285, GRID_TOP_INNER + rows * (CARD_H + CARD_GAP));
-
-        FrameLayout grid = new FrameLayout(this);
+        grid = new FrameLayout(this);
         grid.setClipChildren(false);
-        contentScroll.addView(grid, new ViewGroup.LayoutParams(s(1920), s(innerH)));
+        contentScroll.addView(grid, new ViewGroup.LayoutParams(s(1920), s(1080 - 104)));
+        updateGridHeight(entries.size() + 1);
 
-        View addCard = addServerCard(grid, null, 0, 0);
-        View firstServer = null;
-        View prev = addCard;
-        int col = 1, row = 0;
-        for (Entry e : entries) {
-            if (col >= COL_COUNT) { col = 0; row++; }
-            View card = addServerCard(grid, e, col, row);
-            if (firstServer == null) firstServer = card;
-            linkCards(prev, card);
-            prev = card;
-            col++;
+        addCard = addServerCard(grid, null, 0, 0);
+        for (int i = 0; i < entries.size(); i++) {
+            int position = i + 1;
+            serverCards.add(addServerCard(grid, entries.get(i),
+                    position % COL_COUNT, position / COL_COUNT));
         }
-        // 官方默认焦点在「添加服务器」卡，不在已有服务器上
+        configureCardFocus();
+        // 官方默认焦点在「添加服务器」卡，不在已有服务器上。
         pendingFocus = addCard;
         return root;
     }
 
-    private void linkCards(View left, View right) {
-        left.setNextFocusRightId(right.getId());
-        right.setNextFocusLeftId(left.getId());
+    private void updateGridHeight(int cardCount) {
+        int height = GridMetrics.height(cardCount, COL_COUNT, CARD_H, CARD_GAP,
+                GRID_TOP_INNER, 1080 - 104);
+        ViewGroup.LayoutParams lp = grid.getLayoutParams();
+        if (lp.height != s(height)) {
+            lp.height = s(height);
+            grid.setLayoutParams(lp);
+        }
     }
 
     private void put(FrameLayout root, View v, int left, int top, int w, int h) {
@@ -244,186 +224,120 @@ public final class OfficialScanDeviceActivity extends ScaledActivity {
         root.addView(v, lp);
     }
 
-    /**
-     * 添加卡（entry=null）或服务器卡。卡片内部元素使用基础坐标系，
-     * 聚焦时整卡以中心放大并让内容跟随平移（官方服务器卡聚焦态未单独测量）。
-     */
+    /** 添加卡（entry=null）或服务器卡，统一使用 Holo 卡片布局。 */
     private View addServerCard(FrameLayout grid, final Entry entry, int col, int row) {
         final boolean add = entry == null;
         final int left = GRID_LEFT + col * (CARD_W + CARD_GAP);
         final int top = GRID_TOP_INNER + row * (CARD_H + CARD_GAP);
 
-        final FrameLayout box = new FrameLayout(this);
-        box.setClipChildren(false);
+        View card = LayoutInflater.from(this).inflate(R.layout.item_server_card, grid, false);
         FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(s(CARD_W), s(CARD_H));
         lp.leftMargin = s(left);
         lp.topMargin = s(top);
-        grid.addView(box, lp);
-        box.setId(nextViewId++);
-        box.setTag(entry);
-        box.setFocusable(true);
-        box.setClickable(true);
-        box.setBackground(cardBg(false));
-
-        final List<View> parts = new ArrayList<View>();
-        final List<int[]> rects = new ArrayList<int[]>();
-        final TextView addLabel;
+        card.setId(nextViewId++);
+        card.setTag(entry);
+        HoloWidgets.makeFocusable(card);
+        grid.addView(card, lp);
+        bindServerCard(card, entry);
 
         if (add) {
-            TextView plus = new TextView(this);
-            plus.setText("+");
-            plus.setTextSize(TypedValue.COMPLEX_UNIT_PX, sf(86));
-            plus.setTextColor(0xFFD7D8DB);
-            plus.setGravity(Gravity.CENTER);
-            GradientDrawable circle = new GradientDrawable();
-            circle.setShape(GradientDrawable.OVAL);
-            circle.setColor(0xFF3A3B40);
-            plus.setBackground(circle);
-            addPart(box, parts, rects, plus, 89, 96, 143, 143);
-
-            // 官方聚焦时该文案放大（181 实测 168×57 → 230×63，字号约 32→44，仍居中于卡片）
-            addLabel = text("添加服务器", 32, 0xFFC9CACC, Gravity.CENTER);
-            addLabel.setSingleLine(true);
-            addPart(box, parts, rects, addLabel, 76, 287, 168, 57);
-            box.setOnClickListener(new View.OnClickListener() {
+            card.setOnClickListener(new View.OnClickListener() {
                 public void onClick(View v) {
                     startActivityForResult(new Intent(OfficialScanDeviceActivity.this,
                             OfficialAddServerActivity.class), 1);
                 }
             });
-        } else {
-            addLabel = null;
-            if (entry.manual) {
-                TextView tag = text("手动", 22, 0xFFC9CACC, Gravity.CENTER);
-                GradientDrawable tg = new GradientDrawable();
-                tg.setColor(0xFF32333A);
-                tg.setCornerRadius(sf(22));
-                tag.setBackground(tg);
-                addPart(box, parts, rects, tag, 10, 4, 76, 44);
-            }
-            TextView typeTag = text(typeLabel(entry.mode), 22, 0xFFC9CACC, Gravity.CENTER);
-            GradientDrawable typeBg = new GradientDrawable();
-            typeBg.setColor("JELLYFIN".equalsIgnoreCase(entry.mode) ? 0xFF4B2C63 : 0xFF233A66);
-            typeBg.setCornerRadius(sf(22));
-            typeTag.setBackground(typeBg);
-            addPart(box, parts, rects, typeTag, entry.manual ? 96 : 158, 4,
-                    entry.manual ? 214 : 154, 44);
-            addPart(box, parts, rects, serverIcon(entry.mode), 95, 86, 130, 130);
-            addPart(box, parts, rects, text(entry.name, 40, COLOR_TEXT, Gravity.CENTER), 24, 248, 272, 57);
-            addPart(box, parts, rects, text(entry.sub, 28, COLOR_MUTED, Gravity.CENTER), 0, 309, 320, 46);
+        }
+        return card;
+    }
 
-            box.setOnClickListener(new View.OnClickListener() {
-                public void onClick(View v) { openEntry(entry); }
-            });
-            box.setOnLongClickListener(new View.OnLongClickListener() {
-                public boolean onLongClick(View v) {
-                    if (entry.account != null) {
-                        showRemoveDialog(entry);
-                    } else {
-                        Ui.toast(OfficialScanDeviceActivity.this, "仅支持移除手动添加的服务器");
+    private void bindServerCard(View card, final Entry entry) {
+        TextView kind = (TextView) card.findViewById(R.id.server_kind);
+        ImageView icon = (ImageView) card.findViewById(R.id.server_icon);
+        TextView name = (TextView) card.findViewById(R.id.server_name);
+        TextView meta = (TextView) card.findViewById(R.id.server_meta);
+        if (entry == null) {
+            kind.setText("");
+            icon.setImageResource(android.R.drawable.ic_input_add);
+            name.setText("添加服务器");
+            meta.setText("");
+            meta.setVisibility(View.GONE);
+            return;
+        }
+        card.setTag(entry);
+        kind.setText((entry.manual ? "手动 · " : "") + typeLabel(entry.mode));
+        icon.setImageResource("JELLYFIN".equalsIgnoreCase(entry.mode)
+                ? android.R.drawable.ic_media_play : android.R.drawable.ic_menu_myplaces);
+        name.setText(entry.name);
+        meta.setText(entry.sub);
+        meta.setVisibility(entry.sub.length() == 0 ? View.GONE : View.VISIBLE);
+        card.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) { openEntry(entry); }
+        });
+        card.setOnLongClickListener(new View.OnLongClickListener() {
+            public boolean onLongClick(View v) {
+                if (entry.account != null) {
+                    showRemoveDialog(entry);
+                } else {
+                    Ui.toast(OfficialScanDeviceActivity.this, "仅支持移除手动添加的服务器");
+                }
+                return true;
+            }
+        });
+    }
+
+    private boolean focusCard(int position) {
+        if (position == 0) {
+            return addCard != null && addCard.requestFocus();
+        }
+        int index = position - 1;
+        return index >= 0 && index < serverCards.size() && serverCards.get(index).requestFocus();
+    }
+
+    private void configureCardFocus() {
+        int count = serverCards.size() + 1;
+        for (int position = 0; position < count; position++) {
+            final int cardPosition = position;
+            View card = position == 0 ? addCard : serverCards.get(position - 1);
+            int row = position / COL_COUNT;
+            int col = position % COL_COUNT;
+            int left = col == 0 ? position : position - 1;
+            int right = col == COL_COUNT - 1 || position == count - 1 ? position : position + 1;
+            int up = row == 0 ? position : position - COL_COUNT;
+            int down = position + COL_COUNT < count ? position + COL_COUNT : position;
+            card.setNextFocusLeftId(focusId(position, left));
+            card.setNextFocusRightId(focusId(position, right));
+            card.setNextFocusUpId(row == 0 ? android.R.id.home : focusId(position, up));
+            card.setNextFocusDownId(focusId(position, down));
+            card.setOnKeyListener(new View.OnKeyListener() {
+                public boolean onKey(View v, int keyCode, KeyEvent event) {
+                    if (event.getAction() != KeyEvent.ACTION_DOWN) {
+                        return false;
+                    }
+                    int direction = HoloFocus.direction(keyCode);
+                    if (direction < 0) {
+                        return false;
+                    }
+                    int next = GridNavigation.moveWithoutRowWrap(cardPosition,
+                            serverCards.size() + 1, COL_COUNT, direction);
+                    if (next >= 0) {
+                        return focusCard(next);
+                    }
+                    if (direction == GridNavigation.UP && cardPosition < COL_COUNT) {
+                        View actionBarTarget = v.focusSearch(View.FOCUS_UP);
+                        return actionBarTarget == null || actionBarTarget.requestFocus();
                     }
                     return true;
                 }
             });
         }
-
-        box.setOnFocusChangeListener(new View.OnFocusChangeListener() {
-            public void onFocusChange(View v, boolean hasFocus) {
-                FrameLayout.LayoutParams flp = (FrameLayout.LayoutParams) v.getLayoutParams();
-                flp.width = s(hasFocus ? CARD_W + 32 : CARD_W);
-                flp.height = s(hasFocus ? CARD_H + 44 : CARD_H);
-                flp.leftMargin = s(left + (hasFocus ? -16 : 0));
-                flp.topMargin = s(top + (hasFocus ? -22 : 0));
-                v.setLayoutParams(flp);
-                v.setBackground(cardBg(hasFocus));
-                for (int i = 0; i < parts.size(); i++) {
-                    int[] r = rects.get(i);
-                    FrameLayout.LayoutParams plp =
-                            (FrameLayout.LayoutParams) parts.get(i).getLayoutParams();
-                    plp.leftMargin = s(r[0] + (hasFocus ? 16 : 0));
-                    plp.topMargin = s(r[1] + (hasFocus ? 22 : 0));
-                    parts.get(i).setLayoutParams(plp);
-                }
-                if (addLabel != null) {
-                    FrameLayout.LayoutParams plp =
-                            (FrameLayout.LayoutParams) addLabel.getLayoutParams();
-                    plp.width = s(hasFocus ? 230 : 168);
-                    plp.height = s(hasFocus ? 63 : 57);
-                    plp.leftMargin = s(hasFocus ? 61 : 76);
-                    plp.topMargin = s(hasFocus ? 309 : 287);
-                    addLabel.setLayoutParams(plp);
-                    addLabel.setTextSize(TypedValue.COMPLEX_UNIT_PX, sf(hasFocus ? 44 : 32));
-                }
-            }
-        });
-        applyParts(box, parts, rects);
-        return box;
     }
 
-    private void addPart(FrameLayout parent, List<View> parts, List<int[]> rects,
-                         View v, int l, int t, int w, int h) {
-        parent.addView(v, new FrameLayout.LayoutParams(s(w), s(h)));
-        parts.add(v);
-        rects.add(new int[]{l, t, w, h});
-    }
-
-    private void applyParts(FrameLayout parent, List<View> parts, List<int[]> rects) {
-        for (int i = 0; i < parts.size(); i++) {
-            int[] r = rects.get(i);
-            FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) parts.get(i).getLayoutParams();
-            lp.width = s(r[2]);
-            lp.height = s(r[3]);
-            lp.leftMargin = s(r[0]);
-            lp.topMargin = s(r[1]);
-            parts.get(i).setLayoutParams(lp);
+    private int focusId(int position, int target) {
+        if (target == position) {
+            return position == 0 ? addCard.getId() : serverCards.get(position - 1).getId();
         }
-    }
-
-    /** 官方蓝色三层服务器图标（APK 内为图片资源，这里用矢量近似）。 */
-    private View serverIcon(String mode) {
-        if ("JELLYFIN".equalsIgnoreCase(mode)) {
-            return new View(this) {
-                private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-
-                protected void onDraw(Canvas canvas) {
-                    float w = getWidth();
-                    float h = getHeight();
-                    float radius = Math.min(w, h) / 2f;
-                    paint.setColor(0xFFAA5CC3);
-                    canvas.drawCircle(w / 2f, h / 2f, radius, paint);
-                    Path triangle = new Path();
-                    triangle.moveTo(w * 0.40f, h * 0.32f);
-                    triangle.lineTo(w * 0.72f, h * 0.50f);
-                    triangle.lineTo(w * 0.40f, h * 0.68f);
-                    triangle.close();
-                    paint.setColor(0xFFFFFFFF);
-                    canvas.drawPath(triangle, paint);
-                }
-            };
-        }
-        FrameLayout icon = new FrameLayout(this);
-        for (int i = 0; i < 3; i++) {
-            View bar = new View(this);
-            GradientDrawable g = new GradientDrawable();
-            g.setColor(COLOR_BLUE);
-            g.setCornerRadius(sf(6));
-            bar.setBackground(g);
-            FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(s(104), s(30));
-            lp.leftMargin = s(13);
-            lp.topMargin = s(12 + i * 38);
-            icon.addView(bar, lp);
-
-            View dot = new View(this);
-            GradientDrawable dg = new GradientDrawable();
-            dg.setShape(GradientDrawable.OVAL);
-            dg.setColor(0xFF1B2B55);
-            dot.setBackground(dg);
-            FrameLayout.LayoutParams dlp = new FrameLayout.LayoutParams(s(10), s(10));
-            dlp.leftMargin = s(96);
-            dlp.topMargin = s(22 + i * 38);
-            icon.addView(dot, dlp);
-        }
-        return icon;
+        return target == 0 ? addCard.getId() : serverCards.get(target - 1).getId();
     }
 
     private static String typeLabel(String mode) {
@@ -437,14 +351,6 @@ public final class OfficialScanDeviceActivity extends ScaledActivity {
         v.setTextColor(color);
         v.setGravity(gravity);
         return v;
-    }
-
-    private GradientDrawable cardBg(boolean focused) {
-        GradientDrawable g = new GradientDrawable();
-        g.setColor(COLOR_CARD);
-        g.setCornerRadius(sf(12));
-        g.setStroke(focused ? s(2) : s(1), focused ? 0xFFFFFFFF : COLOR_CARD_BORDER);
-        return g;
     }
 
     private void startDiscovery() {
@@ -499,13 +405,52 @@ public final class OfficialScanDeviceActivity extends ScaledActivity {
         if (focused != null && focused.getTag() instanceof Entry) {
             keep = ((Entry) focused.getTag()).baseUrl;
         }
+        final View keepFocus = focused;
         final String target = keep;
         int scrollY = contentScroll == null ? 0 : contentScroll.getScrollY();
-        setContentView(build());
+
+        List<Entry> entries = collect();
+        List<View> previous = new ArrayList<View>(serverCards);
+        serverCards.clear();
+        for (int i = 0; i < entries.size(); i++) {
+            Entry entry = entries.get(i);
+            View card = null;
+            for (int j = 0; j < previous.size(); j++) {
+                Entry old = (Entry) previous.get(j).getTag();
+                if (norm(old.baseUrl).equals(norm(entry.baseUrl))) {
+                    card = previous.remove(j);
+                    break;
+                }
+            }
+            if (card == null) {
+                int position = i + 1;
+                card = addServerCard(grid, entry,
+                        position % COL_COUNT, position / COL_COUNT);
+            }
+            serverCards.add(card);
+        }
+        for (View removed : previous) {
+            grid.removeView(removed);
+        }
+        for (int i = 0; i < entries.size(); i++) {
+            View card = serverCards.get(i);
+            bindServerCard(card, entries.get(i));
+            int position = i + 1;
+            FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) card.getLayoutParams();
+            lp.leftMargin = s(GRID_LEFT + (position % COL_COUNT) * (CARD_W + CARD_GAP));
+            lp.topMargin = s(GRID_TOP_INNER + (position / COL_COUNT) * (CARD_H + CARD_GAP));
+            card.setLayoutParams(lp);
+        }
+        updateGridHeight(entries.size() + 1);
+        configureCardFocus();
         rootView.post(new Runnable() {
             public void run() {
-                View focus = target == null ? pendingFocus : findCard(target);
-                if (focus != null) focus.requestFocus();
+                if (keepFocus != null && keepFocus.getParent() != null) {
+                    keepFocus.requestFocus();
+                } else {
+                    View focus = target == null ? pendingFocus : findCard(target);
+                    if (focus != null) focus.requestFocus();
+                }
                 if (contentScroll != null) contentScroll.scrollTo(0, scrollY);
             }
         });
@@ -627,8 +572,7 @@ public final class OfficialScanDeviceActivity extends ScaledActivity {
             cfg.userId = "";
             store.save(bundle);
         }
-        setContentView(build());
-        if (pendingFocus != null) pendingFocus.requestFocus();
+        refreshCards(null);
     }
 
     private void dismissDialog() {

@@ -11,6 +11,12 @@
         <attr name="holoSelected" format="color" />
         <attr name="holoFocused" format="color" />
         <attr name="holoDisabled" format="color" />
+        <attr name="holoDetailScrimStart" format="color" />
+        <attr name="holoDetailScrimMiddle" format="color" />
+        <attr name="holoDetailScrimSoft" format="color" />
+        <attr name="holoDetailScrimEnd" format="color" />
+        <attr name="holoDetailScrimSolid" format="color" />
+        <attr name="holoDetailScrimSolidStrong" format="color" />
         <attr name="holoButtonBackground" format="reference" />
         <attr name="holoImageButtonBackground" format="reference" />
         <attr name="holoCardBackground" format="reference" />

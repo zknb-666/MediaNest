@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="320px"
+    android:layout_height="440px"
+    android:background="?attr/holoCardBackground"
+    android:clickable="true"
+    android:focusable="true"
+    android:focusableInTouchMode="true"
+    android:gravity="center"
+    android:orientation="vertical"
+    android:padding="24px">
+    <ImageView
+        android:layout_width="128px"
+        android:layout_height="128px"
+        android:src="@android:drawable/ic_menu_myplaces" />
+    <TextView
+        android:id="@+id/account_name"
+        style="@style/Holo.Body"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="32px"
+        android:ellipsize="end"
+        android:gravity="center"
+        android:maxLines="2" />
+    <TextView
+        android:id="@+id/account_state"
+        style="@style/Holo.Secondary"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="16px"
+        android:gravity="center" />
+</LinearLayout>

@@ -8,7 +8,6 @@ import com.juying.medianest.core.util.L;
 import android.content.Context;
 import android.content.Intent;
 import android.graphics.Typeface;
-import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
 import android.util.TypedValue;
 import android.view.Gravity;
@@ -42,12 +41,7 @@ import java.util.Locale;
  * <p>人物接口：GET /person/{guid} 补简介与原名，POST /person/item/list 取作品；
  * NAS 的 person/item/list 不返回逐条职务，因此分节标题取入口带过来的 job。
  */
-public final class PersonDetailActivity extends ScaledActivity {
-
-    private static final int C_TEXT = 0xFFFFFFFF;
-    private static final int C_SUB = 0xCCFFFFFF;
-    private static final int C_MUTED = 0xA6FFFFFF;
-    private static final int C_DARK_TEXT = 0xFF17181B;
+public final class PersonDetailActivity extends HoloActivity {
 
     private ServerConfig cfg;
     private MediaUseCases api;
@@ -79,18 +73,29 @@ public final class PersonDetailActivity extends ScaledActivity {
         loadData();
     }
 
+    @Override
+    public boolean onOptionsItemSelected(android.view.MenuItem item) {
+        if (item.getItemId() == android.R.id.home) {
+            finish();
+            return true;
+        }
+        return super.onOptionsItemSelected(item);
+    }
+
     private void buildUi() {
         ScrollView scroll = new ScrollView(this);
-        scroll.setBackgroundColor(getResources().getColor(R.color.bg));
+        scroll.setBackgroundColor(HoloWidgets.color(this, R.attr.holoBackground));
         scroll.setFillViewport(true);
         scroll.setVerticalScrollBarEnabled(false);
 
         LinearLayout content = new LinearLayout(this);
         content.setOrientation(LinearLayout.VERTICAL);
-        content.setPadding(px(80), px(80), px(80), px(80));
+        content.setPadding(px(80), 0, px(80), px(80));
         scroll.addView(content, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         setContentView(scroll);
+        enableActionBar(true);
+        installActionBarInset();
         root = content;
 
         LinearLayout header = new LinearLayout(this);
@@ -98,7 +103,7 @@ public final class PersonDetailActivity extends ScaledActivity {
         content.addView(header, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        RoundedClipLayout clip = new RoundedClipLayout(this, px(16));
+        RoundedClipLayout clip = new RoundedClipLayout(this, px(8));
         poster = new ImageView(this);
         poster.setScaleType(ImageView.ScaleType.CENTER_CROP);
         poster.setImageResource(R.drawable.people_placeholder);
@@ -114,19 +119,20 @@ public final class PersonDetailActivity extends ScaledActivity {
         infoLp.rightMargin = px(104);
         header.addView(info, infoLp);
 
-        nameText = text("", 40, C_TEXT, true);
+        nameText = text("", 40, true, true);
         info.addView(nameText, lp(ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 0, 0));
-        originalText = text("", 24, C_TEXT, false);
+        originalText = text("", 24, false, false);
         info.addView(originalText, lp(ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 0, px(4)));
-        bioText = text("", 26, C_SUB, false);
+        bioText = text("", 26, false, false);
         bioText.setLineSpacing(px(8), 1f);
         info.addView(bioText, lp(ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 0, px(16)));
     }
 
     private void applyPerson() {
+        getActionBar().setTitle(person.name);
         nameText.setText(person.name == null ? "" : person.name);
         // 原名与姓名相同时官方不重复显示
         String original = person.originalName == null ? "" : person.originalName;
@@ -193,7 +199,7 @@ public final class PersonDetailActivity extends ScaledActivity {
         root.addView(section, lp(ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 0, px(56)));
 
-        section.addView(text(person.sectionTitle(), 32, C_SUB, false), lp(
+        section.addView(text(person.sectionTitle(), 32, false, false), lp(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, 0, 0));
 
         android.widget.HorizontalScrollView scroll =
@@ -224,6 +230,11 @@ public final class PersonDetailActivity extends ScaledActivity {
         card.setClickable(true);
         card.setClipChildren(false);
         card.setClipToPadding(false);
+        HoloWidgets.setBackground(card, R.attr.holoCardBackground);
+        int padding = px(12);
+        card.setPadding(padding, padding, padding, padding);
+        int posterWidth = px(252) - 2 * padding;
+        int posterHeight = px(378) - 2 * padding;
 
         RoundedClipLayout clip = new RoundedClipLayout(this, px(8));
         clip.setClipChildren(false);
@@ -235,35 +246,23 @@ public final class PersonDetailActivity extends ScaledActivity {
             imageLoader.load(api.imageUrl(cfg, work.posterPath, 500), cover, api.authorizationHeader(cfg));
         }
 
-        final View border = new View(this);
-        border.setBackground(stroked(0x00000000, px(3), px(10)));
-        border.setVisibility(View.GONE);
-        clip.addView(border, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        card.addView(clip, new LinearLayout.LayoutParams(px(252), px(378)));
+        card.addView(clip, new LinearLayout.LayoutParams(posterWidth, posterHeight));
 
         String title = work.title == null ? "" : work.title;
         if (work.subtitle != null && work.subtitle.length() > 0) {
             title = work.subtitle + " · " + title;
         }
-        TextView titleView = text(title, 28, C_TEXT, false);
+        TextView titleView = text(title, 28, true, false);
         titleView.setSingleLine(true);
         titleView.setEllipsize(android.text.TextUtils.TruncateAt.END);
         card.addView(titleView, lp(ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 0, px(13)));
-        TextView metaView = text(workMeta(work), 24, C_MUTED, false);
+        TextView metaView = text(workMeta(work), 24, false, false);
         metaView.setSingleLine(true);
         metaView.setEllipsize(android.text.TextUtils.TruncateAt.END);
         card.addView(metaView, lp(ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 0, px(6)));
 
-        card.setOnFocusChangeListener(new View.OnFocusChangeListener() {
-            public void onFocusChange(View v, boolean hasFocus) {
-                card.animate().scaleX(hasFocus ? 1.05f : 1f).scaleY(hasFocus ? 1.05f : 1f)
-                        .setDuration(150).start();
-                border.setVisibility(hasFocus ? View.VISIBLE : View.GONE);
-            }
-        });
         card.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
                 Intent i = new Intent(PersonDetailActivity.this, DetailActivity.class);
@@ -294,11 +293,12 @@ public final class PersonDetailActivity extends ScaledActivity {
         return design;
     }
 
-    private TextView text(String value, int size, int color, boolean bold) {
+    private TextView text(String value, int size, boolean primary, boolean bold) {
         TextView v = new TextView(this);
         v.setText(value);
         v.setTextSize(TypedValue.COMPLEX_UNIT_PX, px(size));
-        v.setTextColor(color);
+        v.setTextColor(HoloWidgets.color(this,
+                primary ? R.attr.holoText : R.attr.holoTextSecondary));
         v.setIncludeFontPadding(false);
         if (bold) {
             v.setTypeface(Typeface.DEFAULT_BOLD);
@@ -311,13 +311,5 @@ public final class PersonDetailActivity extends ScaledActivity {
         p.leftMargin = left;
         p.topMargin = top;
         return p;
-    }
-
-    private static GradientDrawable stroked(int color, int stroke, float radius) {
-        GradientDrawable d = new GradientDrawable();
-        d.setColor(color);
-        d.setCornerRadius(radius);
-        d.setStroke(stroke, 0xFFFFFFFF);
-        return d;
     }
 }

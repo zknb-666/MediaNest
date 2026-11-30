@@ -62,14 +62,16 @@ public final class HoloWidgetsResourceTest {
                     ? "@color/holo_light_text_secondary" : "@color/holo_disabled";
             String divider = "@color/" + prefix + "divider";
             NodeList card = items(drawable("holo_card_selector" + suffix(theme)));
-            assertEquals(5, card.getLength());
+            assertEquals(6, card.getLength());
             assertEquals(disabled, attribute(card.item(0), "drawable"));
-            assertShape(card.item(1), raised,
+            assertShape(card.item(1), "@color/" + prefix + "selected",
                     "@color/holo_accent", 4, 8);
-            assertEquals("@color/" + prefix + "selected", attribute(card.item(2), "drawable"));
-            assertShape(card.item(3), "@color/" + prefix + "selected",
+            assertShape(card.item(2), raised,
+                    "@color/holo_accent", 4, 8);
+            assertEquals("@color/" + prefix + "selected", attribute(card.item(3), "drawable"));
+            assertShape(card.item(4), "@color/" + prefix + "selected",
                     "@color/holo_accent", 2, 8);
-            assertShape(card.item(4), "@color/" + prefix + "surface", divider, 2, 8);
+            assertShape(card.item(5), "@color/" + prefix + "surface", divider, 2, 8);
 
             NodeList input = items(drawable("holo_input_selector" + suffix(theme)));
             assertEquals(5, input.getLength());
@@ -116,6 +118,33 @@ public final class HoloWidgetsResourceTest {
                     }
                 }
             }
+        }
+    }
+
+    @Test
+    public void cardSelectorKeepsSelectedFillWhenFocused() throws Exception {
+        for (String theme : new String[] {"dark", "light"}) {
+            NodeList card = items(drawable("holo_card_selector" + suffix(theme)));
+            for (boolean enabled : new boolean[] {false, true}) {
+                for (boolean selected : new boolean[] {false, true}) {
+                    for (boolean focused : new boolean[] {false, true}) {
+                        for (boolean pressed : new boolean[] {false, true}) {
+                            int expected = !enabled ? 0 : focused && selected ? 1
+                                    : focused ? 2 : pressed ? 3 : selected ? 4 : 5;
+                            assertEquals(theme + " card state match: enabled=" + enabled
+                                            + ", selected=" + selected + ", focused=" + focused
+                                            + ", pressed=" + pressed,
+                                    expected, firstMatchingItem(card, enabled, selected, focused, pressed));
+                        }
+                    }
+                }
+            }
+            assertShape(card.item(1), "@color/" + ("light".equals(theme)
+                            ? "holo_light_" : "holo_") + "selected",
+                    "@color/holo_accent", 4, 8);
+            assertShape(card.item(4), "@color/" + ("light".equals(theme)
+                            ? "holo_light_" : "holo_") + "selected",
+                    "@color/holo_accent", 2, 8);
         }
     }
 
@@ -214,10 +243,12 @@ public final class HoloWidgetsResourceTest {
                     continue;
                 }
                 String source = new String(Files.readAllBytes(layout), StandardCharsets.UTF_8);
-                assertFalse(layout + " uses a fixed Holo content color", source.contains(
-                        "@color/holo_text") || source.contains("@color/holo_text_secondary")
-                        || source.contains("@color/holo_surface")
-                        || source.contains("@color/holo_divider"));
+                // Match complete color tokens: Task 6 explicitly uses holo_surface_raised
+                // for poster placeholders, which must not be mistaken for holo_surface.
+                boolean fixedContentColor = java.util.regex.Pattern.compile(
+                        "@color/holo_(?:text|text_secondary|surface|divider)(?![A-Za-z0-9_])")
+                        .matcher(source).find();
+                assertFalse(layout + " uses a fixed Holo content color", fixedContentColor);
             }
         }
     }

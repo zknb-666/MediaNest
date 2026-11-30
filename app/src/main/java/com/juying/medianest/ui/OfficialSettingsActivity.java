@@ -5,22 +5,23 @@ import com.juying.medianest.app.R;
 import com.juying.medianest.app.App;
 import com.juying.medianest.core.util.L;
 
-import android.content.Context;
 import android.content.SharedPreferences;
-import android.graphics.Canvas;
-import android.graphics.Paint;
-import android.graphics.RectF;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.KeyEvent;
+import android.view.MenuItem;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.RadioButton;
+import android.widget.RadioGroup;
+import android.widget.ScrollView;
+import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -38,15 +39,14 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * 官方飞牛 TV 1.5.1「设置」页复刻：左侧「播放偏好 / 外观」，
- * 右侧按官方 1920×1080 实测坐标渲染两个面板（FN Connect 相关设置已按需求移除）。
+ * Holo「设置」页。
  *
- * 焦点：左栏项聚焦时放大 1.04 变白色胶囊；选项行聚焦时变白、上下各扩 2px、文本左移。
  * 选项先写 SharedPreferences("official_settings") 作为本地缓存，再回写服务端：
  * 首选语言走 GET/POST /user/info 的 lan、audio_lan，卡片显示项走 /user/getData|setData 的
  * list:card:setting。进入页面时以服务端为准回读；服务端不可达则沿用本地值。
+ * 界面主题只保存在 ThemePrefs，不参与服务端同步。
  */
-public final class OfficialSettingsActivity extends ScaledActivity {
+public final class OfficialSettingsActivity extends HoloActivity {
 
     private static final String PREFS = "official_settings";
     /** 设置变更后置位，首页 onResume 据此重建卡片（如「已观看」标记）。 */
@@ -62,46 +62,38 @@ public final class OfficialSettingsActivity extends ScaledActivity {
     /** 语言选项索引 0/1/2 对应的服务端取值；空串即「任意语言」。 */
     private static final String[] LANG_CODES = {"", "zh-CN", "en"};
 
-    private static final int COLOR_BG = 0xFF15171A;
-    private static final int COLOR_CARD = 0xFF1E1F24;
-    private static final int COLOR_TEXT = 0xFFFFFFFF;
-    private static final int COLOR_ICON = 0xFFC9CACC;
-    private static final int COLOR_MUTED = 0xFF8E8F92;
-    private static final int COLOR_FOCUS_TEXT = 0xFF15171A;
-
-    private Typeface icons;
     private SharedPreferences prefs;
     private ConfigRepository store;
     private int nextViewId = 0x30000;
+    private View initialFocus;
+    private boolean updatingFromServer;
 
     /** 开关与它联动显示的行内标记，回读服务端后原地刷新。 */
-    private final Map<String, ToggleView> switchViews = new HashMap<String, ToggleView>();
+    private final Map<String, Switch> switchViews = new HashMap<String, Switch>();
     private final Map<String, View[]> switchLinked = new HashMap<String, View[]>();
+    private final Map<String, RadioGroup> languageGroups =
+            new HashMap<String, RadioGroup>();
     /** 本次进入页面后被用户改过的键：回包晚到时不能覆盖这些刚改的值。 */
     private final Set<String> userTouched = new HashSet<String>();
 
-    private final View[] panels = new View[2];
-    private final View[] railItems = new View[2];
-    private final TextView[] railIcons = new TextView[2];
-    private final TextView[] railTitles = new TextView[2];
-
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        icons = Typeface.createFromAsset(getAssets(), "official_icons.ttf");
         prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
         store = App.from(this).config();
         setContentView(build());
-        selectTab(0);
-        railItems[0].requestFocus();
+        enableActionBar(true);
+        installActionBarInset();
+        if (getActionBar() != null) {
+            getActionBar().setTitle(R.string.title_settings);
+        }
+        if (initialFocus != null) {
+            initialFocus.post(new Runnable() {
+                public void run() {
+                    initialFocus.requestFocus();
+                }
+            });
+        }
         syncFromServer();
-    }
-
-    private int s(int designPx) {
-        return designPx;
-    }
-
-    private float sf(int designPx) {
-        return designPx;
     }
 
     private int newId() {
@@ -109,161 +101,104 @@ public final class OfficialSettingsActivity extends ScaledActivity {
     }
 
     private View build() {
-        FrameLayout root = new FrameLayout(this);
-        root.setBackgroundColor(COLOR_BG);
-        root.setClipChildren(false);
+        DesignCanvasLayout root = new DesignCanvasLayout(this);
+        root.setBackgroundColor(HoloWidgets.color(this, R.attr.holoBackground));
 
-        TextView title = text("设置", 60, COLOR_TEXT);
-        title.setTypeface(Typeface.DEFAULT_BOLD);
-        FrameLayout.LayoutParams titleLp = new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        titleLp.leftMargin = s(60);
-        titleLp.topMargin = s(80);
-        root.addView(title, titleLp);
+        ScrollView scroll = new ScrollView(this);
+        scroll.setFillViewport(true);
+        scroll.setVerticalScrollBarEnabled(false);
+        root.addView(scroll, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-        buildRail(root);
+        LinearLayout content = new LinearLayout(this);
+        content.setOrientation(LinearLayout.VERTICAL);
+        content.setPadding(100, 64, 100, 100);
+        scroll.addView(content, new ScrollView.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        FrameLayout content = new FrameLayout(this);
-        content.setClipChildren(false);
-        FrameLayout.LayoutParams contentLp = new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
-        contentLp.leftMargin = s(610);
-        contentLp.rightMargin = s(80);
-        root.addView(content, contentLp);
-
-        panels[0] = buildPlaybackPanel();
-        panels[1] = buildAppearancePanel();
-        for (int i = 0; i < panels.length; i++) {
-            content.addView(panels[i], new FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.MATCH_PARENT));
-            panels[i].setVisibility(View.GONE);
-        }
+        content.addView(buildPlaybackPanel());
+        LinearLayout.LayoutParams appearanceLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        appearanceLp.topMargin = 72;
+        content.addView(buildAppearancePanel(), appearanceLp);
         return root;
-    }
-
-    private void buildRail(FrameLayout root) {
-        String[] glyphs = {"\uEA85", "\uE8CD"};
-        String[] labels = {"播放偏好", "外观"};
-        int[] tops = {213, 313};
-        for (int i = 0; i < 2; i++) {
-            final int index = i;
-            LinearLayout item = new LinearLayout(this);
-            item.setOrientation(LinearLayout.HORIZONTAL);
-            item.setGravity(Gravity.CENTER_VERTICAL);
-            item.setPadding(s(36), 0, s(36), 0);
-            item.setFocusable(true);
-            item.setClickable(true);
-            item.setBackground(railBackground(false));
-
-            TextView icon = text(glyphs[i], 52, COLOR_ICON);
-            icon.setTypeface(icons);
-            icon.setIncludeFontPadding(false);
-            icon.setGravity(Gravity.CENTER);
-            item.addView(icon, new LinearLayout.LayoutParams(s(52), s(52)));
-
-            TextView label = text(labels[i], 36, COLOR_TEXT);
-            LinearLayout.LayoutParams labelLp = new LinearLayout.LayoutParams(
-                    s(296), ViewGroup.LayoutParams.WRAP_CONTENT);
-            labelLp.leftMargin = s(20);
-            label.setMaxLines(2);
-            item.addView(label, labelLp);
-
-            item.setOnClickListener(new View.OnClickListener() {
-                public void onClick(View v) {
-                    selectTab(index);
-                }
-            });
-            item.setOnFocusChangeListener(new View.OnFocusChangeListener() {
-                public void onFocusChange(View v, boolean hasFocus) {
-                    FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) v.getLayoutParams();
-                    lp.leftMargin = s(hasFocus ? 51 : 60);
-                    lp.topMargin = s(tops[index] + (hasFocus ? -2 : 0));
-                    lp.width = s(hasFocus ? 458 : 440);
-                    lp.height = s(hasFocus ? 84 : 80);
-                    v.setLayoutParams(lp);
-                    v.setBackground(railBackground(hasFocus));
-                    railIcons[index].setTextColor(hasFocus ? COLOR_FOCUS_TEXT : COLOR_ICON);
-                    railTitles[index].setTextColor(hasFocus ? COLOR_FOCUS_TEXT : COLOR_TEXT);
-                }
-            });
-
-            FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(s(440), s(80));
-            lp.leftMargin = s(60);
-            lp.topMargin = s(tops[i]);
-            root.addView(item, lp);
-
-            railItems[i] = item;
-            railIcons[i] = icon;
-            railTitles[i] = label;
-        }
-    }
-
-    private GradientDrawable railBackground(boolean focused) {
-        GradientDrawable bg = new GradientDrawable();
-        bg.setColor(focused ? 0xFFFFFFFF : COLOR_CARD);
-        bg.setCornerRadius(sf(8));
-        return bg;
-    }
-
-    private void selectTab(int tab) {
-        for (int i = 0; i < panels.length; i++) {
-            panels[i].setVisibility(i == tab ? View.VISIBLE : View.GONE);
-        }
     }
 
     // ---------------- 播放偏好 ----------------
 
     private View buildPlaybackPanel() {
-        return panel(new PanelBuilder() {
-            void fill(FrameLayout p) {
-                int subtitle = prefs.getInt(KEY_SUBTITLE_LANG, 1);
-                int audio = prefs.getInt(KEY_AUDIO_LANG, 1);
+        LinearLayout panel = new LinearLayout(this);
+        panel.setOrientation(LinearLayout.VERTICAL);
 
-                p.addView(heading("首选字幕语言"), at(0, 80));
-                p.addView(description("优先下载及使用首选语言的字幕，播放时可切换至其他语言。"),
-                        atFixed(0, 145, 1230));
-                addLanguageRows(p, 207, KEY_SUBTITLE_LANG, subtitle);
-
-                p.addView(heading("首选音频语言"), at(0, 607));
-                p.addView(description("优先使用首选语言的音频，播放时可切换至其他语言。"),
-                        atFixed(0, 672, 1230));
-                addLanguageRows(p, 734, KEY_AUDIO_LANG, audio);
-            }
-        });
+        panel.addView(heading("播放偏好"));
+        panel.addView(description("优先下载及使用首选语言的字幕，播放时可切换至其他语言。"),
+                verticalMargins(16, 32));
+        panel.addView(subheading("首选字幕语言"));
+        panel.addView(buildLanguageGroup(KEY_SUBTITLE_LANG,
+                prefs.getInt(KEY_SUBTITLE_LANG, 1)), verticalMargins(16, 40));
+        panel.addView(subheading("首选音频语言"));
+        panel.addView(buildLanguageGroup(KEY_AUDIO_LANG,
+                prefs.getInt(KEY_AUDIO_LANG, 1)), verticalMargins(16, 0));
+        return panel;
     }
 
-    private void addLanguageRows(FrameLayout panel, int top, final String key, int selected) {
+    private RadioGroup buildLanguageGroup(final String key, int selected) {
+        final RadioGroup group = new RadioGroup(this);
+        group.setOrientation(RadioGroup.VERTICAL);
         String[] values = {"任意语言", "简体中文", "English"};
+        int checkedId = View.NO_ID;
         for (int i = 0; i < values.length; i++) {
             final int value = i;
-            View row = optionRow(values[i], selected == i, key, value);
-            row.setOnClickListener(new View.OnClickListener() {
-                public void onClick(View v) {
-                    prefs.edit().putInt(key, value).commit();
-                    refreshCheckRows((ViewGroup) v.getParent(), key);
-                    userTouched.add(key);
-                    syncLanguageToServer();
-                }
-            });
-            FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(s(1230), s(100));
-            lp.topMargin = s(top + i * 120);
-            panel.addView(row, lp);
-        }
-    }
-
-    private void refreshCheckRows(ViewGroup panel, String key) {
-        int selected = prefs.getInt(key, 1);
-        for (int i = 0; i < panel.getChildCount(); i++) {
-            Object tag = panel.getChildAt(i).getTag();
-            if (tag instanceof OptionTag) {
-                OptionTag option = (OptionTag) tag;
-                if (key.equals(option.key)) {
-                    option.check.setVisibility(option.value == selected
-                            ? View.VISIBLE : View.INVISIBLE);
-                }
+            RadioButton button = new RadioButton(this);
+            button.setId(newId());
+            button.setText(values[i]);
+            button.setTextSize(TypedValue.COMPLEX_UNIT_PX, 36);
+            button.setTextColor(HoloWidgets.color(this, R.attr.holoText));
+            button.setPadding(32, 16, 32, 16);
+            HoloWidgets.setBackground(button, R.attr.holoRowBackground);
+            button.setTag(new OptionTag(key, value));
+            if (initialFocus == null && KEY_SUBTITLE_LANG.equals(key) && i == 0) {
+                initialFocus = button;
+            }
+            group.addView(button, new RadioGroup.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, 112));
+            if (selected == i) {
+                checkedId = button.getId();
             }
         }
+        languageGroups.put(key, group);
+        group.check(checkedId);
+        group.setOnCheckedChangeListener(new RadioGroup.OnCheckedChangeListener() {
+            @Override
+            public void onCheckedChanged(RadioGroup buttons, int checkedId) {
+                if (updatingFromServer || checkedId == View.NO_ID) {
+                    return;
+                }
+                RadioButton selectedButton = (RadioButton) buttons.findViewById(checkedId);
+                OptionTag option = (OptionTag) selectedButton.getTag();
+                prefs.edit().putInt(key, option.value).commit();
+                userTouched.add(key);
+                syncLanguageToServer();
+            }
+        });
+        return group;
+    }
+
+    private void refreshCheckRows(String key) {
+        final RadioGroup group = languageGroups.get(key);
+        if (group == null) {
+            return;
+        }
+        int selected = prefs.getInt(key, 1);
+        updatingFromServer = true;
+        for (int i = 0; i < group.getChildCount(); i++) {
+            OptionTag option = (OptionTag) group.getChildAt(i).getTag();
+            if (option.value == selected) {
+                group.check(group.getChildAt(i).getId());
+                break;
+            }
+        }
+        updatingFromServer = false;
     }
 
     // ---------------- 服务端同步 ----------------
@@ -336,8 +271,8 @@ public final class OfficialSettingsActivity extends ScaledActivity {
             languageChanged = true;
         }
         if (languageChanged) {
-            refreshCheckRows((ViewGroup) panels[0], KEY_SUBTITLE_LANG);
-            refreshCheckRows((ViewGroup) panels[0], KEY_AUDIO_LANG);
+            refreshCheckRows(KEY_SUBTITLE_LANG);
+            refreshCheckRows(KEY_AUDIO_LANG);
         }
         if (cardJson != null && cardJson.length() > 0) {
             Map<String, Object> card;
@@ -363,7 +298,7 @@ public final class OfficialSettingsActivity extends ScaledActivity {
 
     /** 把服务端开关值落到本地并刷新联动标记；返回本地值是否变化。 */
     private boolean applyToggle(String key, boolean value) {
-        ToggleView toggle = switchViews.get(key);
+        Switch toggle = switchViews.get(key);
         if (toggle == null || userTouched.contains(key)) {
             return false;
         }
@@ -467,105 +402,117 @@ public final class OfficialSettingsActivity extends ScaledActivity {
     // ---------------- 外观 ----------------
 
     private View buildAppearancePanel() {
-        return panel(new PanelBuilder() {
-            void fill(FrameLayout p) {
-                p.addView(heading("卡片样式"), at(0, 80));
+        LinearLayout panel = new LinearLayout(this);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        panel.addView(heading(getString(R.string.theme_title)), verticalMargins(0, 16));
 
-                FrameLayout preview = new FrameLayout(OfficialSettingsActivity.this);
-                preview.setBackground(roundRect(0xFF23242B, 8));
-                preview.setClipChildren(true);
-                ImageView poster = new ImageView(OfficialSettingsActivity.this);
-                poster.setImageResource(R.drawable.official_video_placeholder);
-                poster.setScaleType(ImageView.ScaleType.CENTER_CROP);
-                preview.addView(poster, new FrameLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-
-                final TextView score = text("8.8", 26, 0xFF1A1A1A);
-                score.setTypeface(Typeface.DEFAULT_BOLD);
-                score.setGravity(Gravity.CENTER);
-                score.setBackground(roundRect(0xFFFFB800, 4));
-                score.setVisibility(prefs.getBoolean(KEY_SCORE, true)
-                        ? View.VISIBLE : View.INVISIBLE);
-                FrameLayout.LayoutParams scoreLp = new FrameLayout.LayoutParams(s(56), s(40));
-                scoreLp.leftMargin = s(12);
-                scoreLp.topMargin = s(12);
-                preview.addView(score, scoreLp);
-
-                final TextView fourK = qualityBadge("4K");
-                FrameLayout.LayoutParams kLp = new FrameLayout.LayoutParams(s(52), s(30));
-                kLp.leftMargin = s(132);
-                kLp.topMargin = s(348);
-                preview.addView(fourK, kLp);
-                final TextView hd = qualityBadge("1080");
-                FrameLayout.LayoutParams hdLp = new FrameLayout.LayoutParams(s(68), s(30));
-                hdLp.leftMargin = s(188);
-                hdLp.topMargin = s(348);
-                preview.addView(hd, hdLp);
-                if (!prefs.getBoolean(KEY_RESOLUTION, true)) {
-                    fourK.setVisibility(View.INVISIBLE);
-                    hd.setVisibility(View.INVISIBLE);
-                }
-
-                // 官方预览卡左下角的「已观看」图标，随开关实时显示/隐藏
-                final View watched = watchedMark();
-                watched.setVisibility(prefs.getBoolean(KEY_WATCHED, false)
-                        ? View.VISIBLE : View.GONE);
-                FrameLayout.LayoutParams wLp = new FrameLayout.LayoutParams(s(36), s(36));
-                wLp.leftMargin = s(16);
-                wLp.topMargin = s(345);
-                preview.addView(watched, wLp);
-
-                FrameLayout.LayoutParams previewLp = new FrameLayout.LayoutParams(s(260), s(390));
-                previewLp.topMargin = s(157);
-                p.addView(preview, previewLp);
-
-                addSwitchRow(p, 178, "评分", KEY_SCORE, true, score);
-                addSwitchRow(p, 302, "“已观看”标记", KEY_WATCHED, false, watched);
-                addSwitchRow(p, 426, "分辨率", KEY_RESOLUTION, true, fourK, hd);
+        final RadioGroup themes = new RadioGroup(this);
+        themes.setOrientation(RadioGroup.HORIZONTAL);
+        RadioButton dark = new RadioButton(this);
+        dark.setId(R.id.theme_dark);
+        dark.setText(R.string.theme_dark);
+        RadioButton light = new RadioButton(this);
+        light.setId(R.id.theme_light);
+        light.setText(R.string.theme_light);
+        themes.addView(dark);
+        themes.addView(light);
+        themes.check(ThemePrefs.get(this) == ThemeChoice.DARK ? R.id.theme_dark : R.id.theme_light);
+        themes.setOnCheckedChangeListener(new RadioGroup.OnCheckedChangeListener() {
+            @Override
+            public void onCheckedChanged(RadioGroup group, int checkedId) {
+                ThemeChoice choice = checkedId == R.id.theme_light ? ThemeChoice.LIGHT : ThemeChoice.DARK;
+                ThemePrefs.set(OfficialSettingsActivity.this, choice);
+                Toast.makeText(OfficialSettingsActivity.this,
+                        R.string.theme_restart_required, Toast.LENGTH_LONG).show();
+                HoloTheme.restart(OfficialSettingsActivity.this);
             }
         });
+        panel.addView(themes);
+
+        panel.addView(heading("卡片样式"), verticalMargins(64, 24));
+
+        FrameLayout preview = new FrameLayout(this);
+        preview.setBackground(roundRect(HoloWidgets.color(this, R.attr.holoSurfaceRaised), 8));
+        preview.setClipChildren(true);
+        ImageView poster = new ImageView(this);
+        poster.setImageResource(R.drawable.official_video_placeholder);
+        poster.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        preview.addView(poster, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        final TextView score = text("8.8", 26);
+        score.setTypeface(Typeface.DEFAULT_BOLD);
+        score.setGravity(Gravity.CENTER);
+        score.setBackground(roundRect(HoloWidgets.color(this, R.attr.holoAccent), 4));
+        score.setVisibility(prefs.getBoolean(KEY_SCORE, true)
+                ? View.VISIBLE : View.INVISIBLE);
+        FrameLayout.LayoutParams scoreLp = new FrameLayout.LayoutParams(56, 40);
+        scoreLp.leftMargin = 12;
+        scoreLp.topMargin = 12;
+        preview.addView(score, scoreLp);
+
+        final TextView fourK = qualityBadge("4K");
+        FrameLayout.LayoutParams kLp = new FrameLayout.LayoutParams(64, 36);
+        kLp.leftMargin = 132;
+        kLp.topMargin = 348;
+        preview.addView(fourK, kLp);
+        final TextView hd = qualityBadge("1080");
+        FrameLayout.LayoutParams hdLp = new FrameLayout.LayoutParams(80, 36);
+        hdLp.leftMargin = 204;
+        hdLp.topMargin = 348;
+        preview.addView(hd, hdLp);
+        if (!prefs.getBoolean(KEY_RESOLUTION, true)) {
+            fourK.setVisibility(View.INVISIBLE);
+            hd.setVisibility(View.INVISIBLE);
+        }
+
+        final View watched = watchedMark();
+        watched.setVisibility(prefs.getBoolean(KEY_WATCHED, false)
+                ? View.VISIBLE : View.GONE);
+        FrameLayout.LayoutParams wLp = new FrameLayout.LayoutParams(36, 36);
+        wLp.leftMargin = 16;
+        wLp.topMargin = 345;
+        preview.addView(watched, wLp);
+
+        LinearLayout.LayoutParams previewLp = new LinearLayout.LayoutParams(260, 390);
+        panel.addView(preview, previewLp);
+
+        addSwitchRow(panel, "评分", KEY_SCORE, true, score);
+        addSwitchRow(panel, "“已观看”标记", KEY_WATCHED, false, watched);
+        addSwitchRow(panel, "分辨率", KEY_RESOLUTION, true, fourK, hd);
+        return panel;
     }
 
-    /** 官方预览卡左下角的「已观看」图标：白色圆底 + ic_watched_filled 深色对勾（181 实测 36×37，left 16 / top 345）。 */
     private ImageView watchedMark() {
         ImageView mark = new ImageView(this);
         mark.setImageResource(R.drawable.ic_watched_filled);
-        mark.setColorFilter(0xFF15171A);
+        mark.setColorFilter(HoloWidgets.color(this, R.attr.holoText));
         mark.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
         GradientDrawable circle = new GradientDrawable();
         circle.setShape(GradientDrawable.OVAL);
-        circle.setColor(0xE6FFFFFF);
+        circle.setColor(HoloWidgets.color(this, R.attr.holoSurface));
         mark.setBackground(circle);
         return mark;
     }
 
-    /** 与首页角标同一套样式：4K/8K 白底黑字，其余黑底白字并带白描边。 */
     private TextView qualityBadge(String value) {
-        boolean inverted = com.juying.medianest.core.policy.QualityBadges.inverted(value);
-        TextView badge = text(value, 20, inverted ? 0xFF15171A : COLOR_TEXT);
+        TextView badge = text(value, 22);
         badge.setGravity(Gravity.CENTER);
-        GradientDrawable bg = new GradientDrawable();
-        bg.setColor(inverted ? 0xEEFFFFFF : 0x99101113);
-        bg.setCornerRadius(sf(3));
-        bg.setStroke(Math.max(1, s(1)), inverted ? 0xEEFFFFFF : 0xCCFFFFFF);
-        badge.setBackground(bg);
+        badge.setPadding(8, 0, 8, 0);
+        HoloWidgets.setBackground(badge, R.attr.holoButtonBackground);
         return badge;
     }
 
-    private void addSwitchRow(FrameLayout panel, int top, String label,
-                              final String key, boolean def) {
-        addSwitchRow(panel, top, label, key, def, new View[0]);
-    }
-
-    /** linked 不为空时随开关切换显示（预览卡上的评分 / 已观看 / 分辨率标记）。 */
-    private void addSwitchRow(FrameLayout panel, int top, String label,
+    private void addSwitchRow(LinearLayout panel, String label,
                               final String key, boolean def, final View... linked) {
-        final ToggleView toggle = new ToggleView(this);
+        final Switch toggle = new Switch(this);
         toggle.setChecked(prefs.getBoolean(key, def));
+        toggle.setFocusable(false);
+        toggle.setClickable(false);
         switchViews.put(key, toggle);
         switchLinked.put(key, linked);
 
-        final View row = switchRow(label, toggle, 56, 36);
+        final View row = switchRow(label, toggle);
         row.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
                 boolean next = !toggle.isChecked();
@@ -574,187 +521,88 @@ public final class OfficialSettingsActivity extends ScaledActivity {
                 settingsChanged = true;
                 userTouched.add(key);
                 for (View view : linked) {
-                    // 预览卡上的标记用 INVISIBLE 隐藏，保持原有占位与排版
                     view.setVisibility(next ? View.VISIBLE : View.INVISIBLE);
                 }
                 syncListSettingToServer();
             }
         });
-        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(s(930), s(100));
-        lp.leftMargin = s(300);
-        lp.topMargin = s(top);
-        panel.addView(row, lp);
+        panel.addView(row, verticalMargins(24, 0));
     }
 
     // ---------------- 公共控件 ----------------
 
-    private abstract class PanelBuilder {
-        abstract void fill(FrameLayout panel);
+    private View switchRow(String value, Switch toggle) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(40, 0, 40, 0);
+        row.setFocusable(true);
+        row.setClickable(true);
+        HoloWidgets.setBackground(row, R.attr.holoRowBackground);
+
+        TextView label = text(value, 40);
+        row.addView(label, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        row.addView(toggle, new LinearLayout.LayoutParams(112, 56));
+        return row;
     }
 
-    private FrameLayout panel(PanelBuilder builder) {
-        FrameLayout panel = new FrameLayout(this);
-        panel.setClipChildren(false);
-        builder.fill(panel);
-        return panel;
-    }
-
-    private FrameLayout.LayoutParams at(int left, int top) {
-        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.leftMargin = s(left);
-        lp.topMargin = s(top);
-        return lp;
-    }
-
-    private FrameLayout.LayoutParams atFixed(int left, int top, int width) {
-        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
-                s(width), ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.leftMargin = s(left);
-        lp.topMargin = s(top);
+    private LinearLayout.LayoutParams verticalMargins(int top, int bottom) {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = top;
+        lp.bottomMargin = bottom;
         return lp;
     }
 
     private TextView heading(String value) {
-        return text(value, 42, COLOR_TEXT);
-    }
-
-    private TextView description(String value) {
-        TextView view = text(value, 30, COLOR_MUTED);
-        view.setLineSpacing(s(4), 1f);
+        TextView view = text(value, 48);
+        view.setTypeface(Typeface.DEFAULT_BOLD);
         return view;
     }
 
-    private View optionRow(String value, boolean selected, String key, int index) {
-        LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(s(56), 0, s(36), 0);
-        row.setFocusable(true);
-        row.setClickable(true);
-        row.setBackground(rowBackground(false));
-
-        TextView label = text(value, 40, COLOR_TEXT);
-        row.addView(label, new LinearLayout.LayoutParams(0,
-                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
-        TextView check = text("\uEAC5", 52, COLOR_TEXT);
-        check.setTypeface(icons);
-        check.setIncludeFontPadding(false);
-        check.setGravity(Gravity.CENTER);
-        check.setVisibility(selected ? View.VISIBLE : View.INVISIBLE);
-        row.addView(check, new LinearLayout.LayoutParams(s(52), s(52)));
-
-        row.setTag(new OptionTag(key, index, check));
-        attachRowFocus(row, label, check, 56, 36);
-        return row;
+    private TextView subheading(String value) {
+        return text(value, 40);
     }
 
-    private View switchRow(String value, ToggleView toggle, int left, int right) {
-        LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(s(left), 0, s(right), 0);
-        row.setFocusable(true);
-        row.setClickable(true);
-        row.setBackground(rowBackground(false));
-
-        TextView label = text(value, 40, COLOR_TEXT);
-        row.addView(label, new LinearLayout.LayoutParams(0,
-                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        row.addView(toggle, new LinearLayout.LayoutParams(s(96), s(48)));
-
-        attachRowFocus(row, label, null, left, right);
-        return row;
+    private TextView description(String value) {
+        TextView view = text(value, 30);
+        view.setTextColor(HoloWidgets.color(this, R.attr.holoTextSecondary));
+        view.setLineSpacing(4, 1f);
+        return view;
     }
 
-    private void attachRowFocus(final View row, final TextView label, final TextView check,
-                                final int baseLeft, final int baseRight) {
-        row.setOnFocusChangeListener(new View.OnFocusChangeListener() {
-            public void onFocusChange(View v, boolean hasFocus) {
-                ViewGroup.LayoutParams lp = v.getLayoutParams();
-                int delta = Math.max(1, s(2));
-                ((FrameLayout.LayoutParams) lp).topMargin += hasFocus ? -delta : delta;
-                lp.height = s(hasFocus ? 104 : 100);
-                v.setLayoutParams(lp);
-                v.setBackground(rowBackground(hasFocus));
-                v.setPadding(s(hasFocus ? baseLeft - 22 : baseLeft), 0, s(baseRight), 0);
-                label.setTextColor(hasFocus ? COLOR_FOCUS_TEXT : COLOR_TEXT);
-                if (check != null) {
-                    check.setTextColor(hasFocus ? COLOR_FOCUS_TEXT : COLOR_TEXT);
-                }
-            }
-        });
-    }
-
-    private GradientDrawable rowBackground(boolean focused) {
-        GradientDrawable bg = new GradientDrawable();
-        bg.setColor(focused ? 0xFFFFFFFF : COLOR_CARD);
-        bg.setCornerRadius(sf(8));
-        return bg;
-    }
-
-    private GradientDrawable roundRect(int color, int radiusDp) {
+    private GradientDrawable roundRect(int color, int radius) {
         GradientDrawable bg = new GradientDrawable();
         bg.setColor(color);
-        bg.setCornerRadius(sf(radiusDp));
+        bg.setCornerRadius(radius);
         return bg;
     }
 
-    private TextView text(String value, int size, int color) {
+    private TextView text(String value, int size) {
         TextView view = new TextView(this);
         view.setText(value);
-        view.setTextSize(TypedValue.COMPLEX_UNIT_PX, sf(size));
-        view.setTextColor(color);
+        view.setTextSize(TypedValue.COMPLEX_UNIT_PX, size);
+        view.setTextColor(HoloWidgets.color(this, R.attr.holoText));
         return view;
     }
 
     private static final class OptionTag {
         final String key;
         final int value;
-        final TextView check;
 
-        OptionTag(String key, int value, TextView check) {
+        OptionTag(String key, int value) {
             this.key = key;
             this.value = value;
-            this.check = check;
         }
     }
 
-    /** 官方开关：96×48 圆角轨道 + 白色圆点，开启蓝色、关闭灰色。 */
-    private static final class ToggleView extends View {
-        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final RectF rect = new RectF();
-        private boolean checked;
-
-        ToggleView(Context context) {
-            super(context);
-            setFocusable(false);
-            setClickable(false);
+    public boolean onOptionsItemSelected(MenuItem item) {
+        if (item.getItemId() == android.R.id.home) {
+            finish();
+            return true;
         }
-
-        boolean isChecked() {
-            return checked;
-        }
-
-        void setChecked(boolean value) {
-            checked = value;
-            invalidate();
-        }
-
-        protected void onDraw(Canvas canvas) {
-            float w = getWidth();
-            float h = getHeight();
-            float radius = h / 2f;
-            paint.setColor(checked ? 0xFF2C6BF0 : 0xFF46474E);
-            rect.set(0, 0, w, h);
-            canvas.drawRoundRect(rect, radius, radius, paint);
-
-            float knob = h - 8;
-            float left = checked ? w - knob - 4 : 4;
-            paint.setColor(0xFFFFFFFF);
-            canvas.drawCircle(left + knob / 2f, h / 2f, knob / 2f, paint);
-        }
+        return super.onOptionsItemSelected(item);
     }
 
     public boolean onKeyDown(int keyCode, KeyEvent event) {
