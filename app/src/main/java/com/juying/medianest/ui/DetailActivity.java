@@ -9,8 +9,11 @@ import android.app.ActionBar;
 import android.app.AlertDialog;
 import android.content.DialogInterface;
 import android.content.Intent;
+import android.graphics.Rect;
 import android.graphics.Typeface;
+import android.graphics.drawable.Drawable;
 import android.os.Bundle;
+import android.util.DisplayMetrics;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.LayoutInflater;
@@ -34,6 +37,7 @@ import com.juying.medianest.core.model.ConfigCodec;
 import com.juying.medianest.core.util.Json;
 import com.juying.medianest.core.model.MediaItem;
 import com.juying.medianest.core.policy.QualityBadges;
+import com.juying.medianest.core.policy.ViewRules;
 import com.juying.medianest.core.model.ServerConfig;
 import com.juying.medianest.core.model.SubtitleTrack;
 import com.juying.medianest.domain.usecase.MediaUseCases;
@@ -82,6 +86,9 @@ public final class DetailActivity extends PlatformActivity {
     private MediaItem currentEpisode;
     private int currentEpNumber = 0;
     private int episodeViewMode = 0;
+    /** 选集按钮表格每行集数：15 集换行。 */
+    private static final int EPISODE_BUTTON_COLUMNS = 15;
+    private int activatedBackgroundRes = 0;
     private long lastOpenAt = 0L;
 
     /** 收藏状态变化标记：返回首页时收藏页需要重新拉 item/list 才能看到新收藏。 */
@@ -181,11 +188,19 @@ public final class DetailActivity extends PlatformActivity {
         episodeGrid = (GridView) findViewById(R.id.detail_episodes);
         episodeGrid.setOnItemClickListener(new AdapterView.OnItemClickListener() {
             public void onItemClick(AdapterView<?> parent, View view, int position, long id) {
-                if (parent.getAdapter() instanceof EpisodeAdapter) {
+                if (parent.getAdapter() instanceof EpisodeAdapter
+                        || parent.getAdapter() instanceof EpisodeButtonAdapter) {
                     openEpisode((MediaItem) parent.getAdapter().getItem(position));
                 } else if (parent.getAdapter() instanceof SeasonAdapter) {
                     openDetail((MediaItem) parent.getAdapter().getItem(position));
                 }
+            }
+        });
+        episodeGrid.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
+                revealGridSelection(episodeGrid);
+            }
+            public void onNothingSelected(AdapterView<?> parent) {
             }
         });
         enableActionBar(true);
@@ -624,11 +639,26 @@ public final class DetailActivity extends PlatformActivity {
         label.setVisibility(View.VISIBLE);
         label.setText(item.seasonCount > 0
                 ? getString(R.string.seasons_label, item.seasonCount) : "");
+        int columns = ViewRules.columnsFor(gridContentWidthDp(episodeGrid),
+                ViewRules.VIEW_VERTICAL, ViewRules.COLUMNS_AUTO);
+        episodeGrid.setNumColumns(columns);
+        episodeGrid.setColumnWidth(getResources().getDimensionPixelSize(R.dimen.native_card_w));
+        episodeGrid.setStretchMode(GridView.NO_STRETCH);
         episodeGrid.setChoiceMode(GridView.CHOICE_MODE_NONE);
-        episodeGrid.setNumColumns(3);
         episodeGrid.setAdapter(new SeasonAdapter(seasons));
         episodeGrid.setVisibility(View.VISIBLE);
-        configureGridHeight(episodeGrid, 3);
+        configureGridHeight(episodeGrid, columns);
+    }
+
+    /** 网格内容区可用宽度（dp）：优先原生测量宽度，首帧退回屏幕宽度减去页面留白。 */
+    private int gridContentWidthDp(GridView grid) {
+        DisplayMetrics dm = getResources().getDisplayMetrics();
+        int width = grid.getWidth();
+        if (width <= 0) {
+            width = dm.widthPixels
+                    - 2 * getResources().getDimensionPixelSize(R.dimen.native_page_padding);
+        }
+        return Math.max(0, Math.round(width / dm.density));
     }
 
     // ---------------- 季：选集 ----------------
@@ -687,21 +717,26 @@ public final class DetailActivity extends PlatformActivity {
     }
 
     private void renderEpisodeCards(List<MediaItem> values) {
-        episodeGrid.setNumColumns(episodeViewMode == 0 ? 3 : 1);
+        boolean listMode = episodeViewMode == 1;
+        episodeGrid.setNumColumns(listMode ? 1 : EPISODE_BUTTON_COLUMNS);
+        episodeGrid.setStretchMode(GridView.STRETCH_COLUMN_WIDTH);
         episodeGrid.setChoiceMode(GridView.CHOICE_MODE_SINGLE);
-        episodeGrid.setAdapter(new EpisodeAdapter(values, episodeViewMode == 1));
+        episodeGrid.setAdapter(listMode
+                ? new EpisodeAdapter(values)
+                : new EpisodeButtonAdapter(values));
         syncEpisodeChoice();
-        configureGridHeight(episodeGrid, episodeViewMode == 0 ? 3 : 1);
+        configureGridHeight(episodeGrid, listMode ? 1 : EPISODE_BUTTON_COLUMNS);
     }
 
     private void syncEpisodeChoice() {
-        if (!(episodeGrid.getAdapter() instanceof EpisodeAdapter)) {
+        if (!(episodeGrid.getAdapter() instanceof EpisodeAdapter)
+                && !(episodeGrid.getAdapter() instanceof EpisodeButtonAdapter)) {
             return;
         }
-        EpisodeAdapter adapter = (EpisodeAdapter) episodeGrid.getAdapter();
+        BaseAdapter adapter = (BaseAdapter) episodeGrid.getAdapter();
         int selected = -1;
         for (int i = 0; i < adapter.getCount(); i++) {
-            if (DetailState.episodeNumber(adapter.items.get(i), i) == currentEpNumber) {
+            if (DetailState.episodeNumber((MediaItem) adapter.getItem(i), i) == currentEpNumber) {
                 selected = i;
                 break;
             }
@@ -711,6 +746,24 @@ public final class DetailActivity extends PlatformActivity {
         } else if (episodeGrid.getCheckedItemPosition() >= 0) {
             episodeGrid.setItemChecked(episodeGrid.getCheckedItemPosition(), false);
         }
+        adapter.notifyDataSetChanged();
+    }
+
+    /** 网格被撑到整页高后自身无法滚动：选中项移动时由外层 ScrollView 跟随，保证后续集可见。 */
+    private void revealGridSelection(GridView grid) {
+        if (grid == null || !grid.hasFocus()) {
+            return;
+        }
+        int position = grid.getSelectedItemPosition();
+        if (position == AdapterView.INVALID_POSITION) {
+            return;
+        }
+        View selected = grid.getChildAt(position - grid.getFirstVisiblePosition());
+        if (selected == null) {
+            return;
+        }
+        Rect rect = new Rect(0, selected.getTop(), grid.getWidth(), selected.getBottom());
+        grid.requestRectangleOnScreen(rect, false);
     }
 
     private void configureGridHeight(final GridView grid, final int columns) {
@@ -744,22 +797,27 @@ public final class DetailActivity extends PlatformActivity {
                 });
     }
 
+    /** 选集行格式「第N集:集标题」：只用集标题，不再拼 displayTitle 的剧名副标题。 */
+    private String episodeTitleText(MediaItem episode, int number) {
+        String title = episode.title == null ? "" : episode.title;
+        return title.length() > 0
+                ? getString(R.string.episode_title_label, number, title)
+                : getString(R.string.episode_label, number);
+    }
+
+    /** 查看详情列表：缩略图 + 「第N集:集标题」行。 */
     private final class EpisodeAdapter extends BaseAdapter {
         private final List<MediaItem> items;
-        private final boolean listMode;
-        EpisodeAdapter(List<MediaItem> items, boolean listMode) {
+        EpisodeAdapter(List<MediaItem> items) {
             this.items = items;
-            this.listMode = listMode;
         }
         public int getCount() { return items.size(); }
         public Object getItem(int position) { return items.get(position); }
         public long getItemId(int position) { return position; }
-        public int getViewTypeCount() { return 2; }
-        public int getItemViewType(int position) { return listMode ? 1 : 0; }
         public View getView(int position, View convertView, ViewGroup parent) {
-            int layout = listMode ? R.layout.item_episode_list : R.layout.item_episode;
             View row = convertView == null
-                    ? LayoutInflater.from(DetailActivity.this).inflate(layout, parent, false)
+                    ? LayoutInflater.from(DetailActivity.this)
+                            .inflate(R.layout.item_episode_list, parent, false)
                     : convertView;
             final MediaItem episode = items.get(position);
             ImageView image = (ImageView) row.findViewById(R.id.ep_image);
@@ -767,14 +825,58 @@ public final class DetailActivity extends PlatformActivity {
             imageLoader.load(api.imageUrl(cfg, episode.posterPath, 400), image,
                     api.authorizationHeader(cfg));
             int number = DetailState.episodeNumber(episode, position);
-            String title = getString(R.string.episode_label, number) + " · " + episode.displayTitle();
-            ((TextView) row.findViewById(R.id.ep_title)).setText(title);
+            ((TextView) row.findViewById(R.id.ep_title)).setText(episodeTitleText(episode, number));
             TextView rating = (TextView) row.findViewById(R.id.ep_rating);
             rating.setVisibility(episode.voteAverage > 0 ? View.VISIBLE : View.INVISIBLE);
             rating.setText(episode.voteAverage > 0
                     ? String.format(java.util.Locale.US, "%.1f", episode.voteAverage) : "");
             row.setActivated(episodeGrid.isItemChecked(position));
             return row;
+        }
+    }
+
+    /** Holo Button 背景无 activated 态：解析主题的 activatedBackgroundIndicator 供当前集着色。 */
+    private int activatedBackgroundIndicator() {
+        if (activatedBackgroundRes == 0) {
+            TypedValue value = new TypedValue();
+            getTheme().resolveAttribute(
+                    android.R.attr.activatedBackgroundIndicator, value, true);
+            activatedBackgroundRes = value.resourceId;
+        }
+        return activatedBackgroundRes;
+    }
+
+    /** 选集按钮表格：每行 15 个纯数字按钮，焦点在按钮上由行内点击直接起播。 */
+    private final class EpisodeButtonAdapter extends BaseAdapter {
+        private final List<MediaItem> items;
+        EpisodeButtonAdapter(List<MediaItem> items) {
+            this.items = items;
+        }
+        public int getCount() { return items.size(); }
+        public Object getItem(int position) { return items.get(position); }
+        public long getItemId(int position) { return position; }
+        public View getView(int position, View convertView, ViewGroup parent) {
+            Button button = convertView == null
+                    ? (Button) LayoutInflater.from(DetailActivity.this)
+                            .inflate(R.layout.item_episode_button, parent, false)
+                    : (Button) convertView;
+            if (button.getTag() == null) {
+                button.setTag(button.getBackground());
+            }
+            final MediaItem episode = items.get(position);
+            boolean checked = episodeGrid.isItemChecked(position);
+            button.setText(String.valueOf(DetailState.episodeNumber(episode, position)));
+            button.setActivated(checked);
+            button.setTypeface(null, checked ? Typeface.BOLD : Typeface.NORMAL);
+            if (checked) {
+                button.setBackgroundResource(activatedBackgroundIndicator());
+            } else {
+                button.setBackground((Drawable) button.getTag());
+            }
+            button.setOnClickListener(new View.OnClickListener() {
+                public void onClick(View v) { openEpisode(episode); }
+            });
+            return button;
         }
     }
 
@@ -786,20 +888,24 @@ public final class DetailActivity extends PlatformActivity {
         public long getItemId(int position) { return position; }
         public View getView(int position, View convertView, ViewGroup parent) {
             View row = convertView == null
-                    ? LayoutInflater.from(DetailActivity.this).inflate(R.layout.item_episode, parent, false)
+                    ? LayoutInflater.from(DetailActivity.this).inflate(R.layout.item_media_grid, parent, false)
                     : convertView;
             final MediaItem season = items.get(position);
-            ImageView image = (ImageView) row.findViewById(R.id.ep_image);
+            ImageView image = (ImageView) row.findViewById(R.id.card_image);
             imageLoader.clear(image);
             imageLoader.load(api.imageUrl(cfg, season.posterPath, 400), image,
                     api.authorizationHeader(cfg));
             String title = season.seasonCount > 0
                     ? getString(R.string.season_label, season.seasonCount) : season.displayTitle();
-            ((TextView) row.findViewById(R.id.ep_title)).setText(title);
-            TextView rating = (TextView) row.findViewById(R.id.ep_rating);
+            ((TextView) row.findViewById(R.id.card_title)).setText(title);
+            row.findViewById(R.id.card_subtitle).setVisibility(View.GONE);
+            TextView rating = (TextView) row.findViewById(R.id.card_rating);
             rating.setVisibility(season.voteAverage > 0 ? View.VISIBLE : View.INVISIBLE);
             rating.setText(season.voteAverage > 0
                     ? String.format(java.util.Locale.US, "%.1f", season.voteAverage) : "");
+            row.setOnClickListener(new View.OnClickListener() {
+                public void onClick(View v) { openDetail(season); }
+            });
             return row;
         }
     }

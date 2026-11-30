@@ -7,12 +7,37 @@
     android:focusableInTouchMode="true"
     android:clickable="true"
     android:orientation="vertical">
-    <ImageView
-        android:id="@+id/card_image"
+    <FrameLayout
         android:layout_width="match_parent"
         android:layout_height="0dp"
-        android:layout_weight="1"
-        android:scaleType="fitCenter" />
+        android:layout_weight="1">
+        <ImageView
+            android:id="@+id/card_image"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:scaleType="centerCrop" />
+        <TextView
+            android:id="@+id/card_rating"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="top|start"
+            android:layout_margin="6dp"
+            android:background="#B3000000"
+            android:paddingLeft="6dp"
+            android:paddingRight="6dp"
+            android:paddingTop="1dp"
+            android:paddingBottom="1dp"
+            android:textColor="#FFFFFFFF"
+            android:textSize="12sp"
+            android:visibility="gone" />
+        <LinearLayout
+            android:id="@+id/quality_badges"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="bottom|end"
+            android:layout_margin="6dp"
+            android:orientation="horizontal" />
+    </FrameLayout>
     <TextView
         android:id="@+id/card_title"
         android:layout_width="match_parent"
@@ -29,13 +54,6 @@
         android:gravity="center"
         android:maxLines="1"
         android:textSize="12sp" />
-    <TextView
-        android:id="@+id/card_rating"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:layout_gravity="start"
-        android:textSize="12sp"
-        android:visibility="gone" />
     <ImageView
         android:id="@+id/card_watched"
         android:layout_width="24dp"
@@ -43,10 +61,4 @@
         android:layout_gravity="start"
         android:src="@android:drawable/checkbox_on_background"
         android:visibility="gone" />
-    <LinearLayout
-        android:id="@+id/quality_badges"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:layout_gravity="end"
-        android:orientation="horizontal" />
 </LinearLayout>

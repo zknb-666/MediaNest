@@ -54,7 +54,7 @@ public final class DetailHoloRegressionTest {
     public void episodeListUsesCompactLayoutAndMeasuredRows() throws Exception {
         String source = detail();
         String render = method(source, "private void renderEpisodeCards(");
-        assertTrue(render.contains("new EpisodeAdapter(values, episodeViewMode == 1)"));
+        assertTrue(render.contains("new EpisodeAdapter(values)"));
         assertFalse(render.contains("episodeViewMode == 0 ? 176 : 96"));
 
         String sizing = method(source, "private void configureGridHeight(");
@@ -62,7 +62,7 @@ public final class DetailHoloRegressionTest {
         assertTrue(sizing.contains("grid.getVerticalSpacing()"));
         assertFalse(sizing.contains("rowHeightDp"));
         assertFalse(source.contains("configureGridHeight(castGrid, 4);"));
-        assertTrue(source.contains("configureGridHeight(episodeGrid, 3);"));
+        assertTrue(source.contains("configureGridHeight(episodeGrid, listMode ? 1 : EPISODE_BUTTON_COLUMNS);"));
 
         Document list = xml(projectRoot().resolve("app/src/main/res/layout/item_episode_list.xml"));
         assertEquals("LinearLayout", list.getDocumentElement().getTagName());
@@ -72,16 +72,26 @@ public final class DetailHoloRegressionTest {
         assertEquals("90dp", named(list, "ImageView", "ep_image").getAttribute("android:layout_height"));
         assertEquals("1", named(list, "TextView", "ep_title").getAttribute("android:lines"));
 
-        Document card = xml(projectRoot().resolve("app/src/main/res/layout/item_episode.xml"));
-        assertEquals("2", named(card, "TextView", "ep_title").getAttribute("android:lines"));
-        assertEquals("@dimen/native_ep_card_h",
-                named(card, "ImageView", "ep_image").getAttribute("android:layout_height"));
         assertTrue(source.contains("episode.voteAverage > 0 ? View.VISIBLE : View.INVISIBLE"));
         assertTrue(source.contains("season.voteAverage > 0 ? View.VISIBLE : View.INVISIBLE"));
 
         assertFalse(Files.exists(projectRoot().resolve("app/src/main/res/layout/item_person.xml")));
         assertFalse(Files.exists(projectRoot().resolve(
                 "app/src/main/java/com/juying/medianest/ui/PersonDetailActivity.java")));
+    }
+
+    @Test
+    public void episodeRowsUseNumberColonTitleFormat() throws Exception {
+        String source = detail();
+        String adapter = method(source, "private final class EpisodeAdapter");
+        assertTrue(adapter.contains("episodeTitleText(episode, number)"));
+        assertFalse(adapter.contains("episode.displayTitle()"));
+        String helper = method(source, "private String episodeTitleText(");
+        assertTrue(helper.contains("R.string.episode_title_label"));
+        assertTrue(helper.contains("R.string.episode_label"));
+        assertTrue(helper.contains("episode.title"));
+        assertTrue(source(projectRoot().resolve("app/src/main/res/values/strings.xml"))
+                .contains("\"episode_title_label\">第%1$d集:%2$s<"));
     }
 
     @Test
@@ -97,11 +107,91 @@ public final class DetailHoloRegressionTest {
                 .contains("episodeGrid.setChoiceMode(GridView.CHOICE_MODE_NONE);"));
         assertFalse(method(source, "public View getView(").contains("row.setOnClickListener"));
 
-        for (String name : new String[] {"item_episode.xml", "item_episode_list.xml"}) {
-            Document layout = xml(projectRoot().resolve("app/src/main/res/layout/" + name));
-            assertEquals("?android:attr/activatedBackgroundIndicator",
-                    layout.getDocumentElement().getAttribute("android:background"));
-        }
+        Document list = xml(projectRoot().resolve("app/src/main/res/layout/item_episode_list.xml"));
+        assertEquals("?android:attr/activatedBackgroundIndicator",
+                list.getDocumentElement().getAttribute("android:background"));
+    }
+
+    @Test
+    public void episodeSelectionUsesFifteenColumnButtonTable() throws Exception {
+        String source = detail();
+        assertTrue(source.contains("EPISODE_BUTTON_COLUMNS = 15"));
+        String render = method(source, "private void renderEpisodeCards(");
+        assertTrue(render.contains("episodeGrid.setNumColumns(listMode ? 1 : EPISODE_BUTTON_COLUMNS);"));
+        assertTrue(render.contains("boolean listMode = episodeViewMode == 1;"));
+
+        String adapter = method(source, "private final class EpisodeButtonAdapter");
+        assertTrue(adapter.contains("R.layout.item_episode_button"));
+        assertFalse(adapter.contains("R.string.episode_label"));
+        assertTrue(adapter.contains("String.valueOf(DetailState.episodeNumber(episode, position))"));
+        assertTrue(adapter.contains("button.setOnClickListener"));
+        assertTrue(adapter.contains("openEpisode(episode)"));
+        assertTrue(adapter.contains("button.setActivated(checked);"));
+        assertTrue(adapter.contains("button.setTag(button.getBackground())"));
+        assertTrue(adapter.contains("button.setBackgroundResource(activatedBackgroundIndicator());"));
+        assertTrue(adapter.contains("button.setBackground((Drawable) button.getTag());"));
+        String indicator = method(source, "private int activatedBackgroundIndicator(");
+        assertTrue(indicator.contains("android.R.attr.activatedBackgroundIndicator"));
+
+        assertFalse(Files.exists(projectRoot().resolve("app/src/main/res/layout/item_episode.xml")));
+
+        Document cell = xml(projectRoot().resolve("app/src/main/res/layout/item_episode_button.xml"));
+        assertEquals("Button", cell.getDocumentElement().getTagName());
+        assertEquals("ep_button", cell.getDocumentElement().getAttribute("android:id")
+                .replace("@+id/", ""));
+        assertEquals("true", cell.getDocumentElement().getAttribute("android:singleLine"));
+        assertEquals("44dp", cell.getDocumentElement().getAttribute("android:layout_height"));
+        assertEquals("14sp", cell.getDocumentElement().getAttribute("android:textSize"));
+    }
+
+    @Test
+    public void seasonSelectionUsesVerticalPosterCards() throws Exception {
+        String source = detail();
+        String adapter = method(source, "private final class SeasonAdapter");
+        assertTrue(adapter.contains("R.layout.item_media_grid"));
+        assertFalse(adapter.contains("R.layout.item_episode"));
+        assertTrue(adapter.contains("R.id.card_image"));
+        assertTrue(adapter.contains("R.id.card_title"));
+        assertTrue(adapter.contains("R.id.card_rating"));
+        assertTrue(adapter.contains("row.setOnClickListener"));
+        assertTrue(adapter.contains("openDetail(season)"));
+
+        String render = method(source, "private void renderSeasonGrid(");
+        assertTrue(render.contains("ViewRules.columnsFor(gridContentWidthDp(episodeGrid)"));
+        assertTrue(render.contains("ViewRules.VIEW_VERTICAL"));
+        assertTrue(render.contains("episodeGrid.setColumnWidth("));
+        assertTrue(render.contains("R.dimen.native_card_w"));
+        assertTrue(render.contains("episodeGrid.setStretchMode(GridView.NO_STRETCH);"));
+        assertTrue(render.contains("episodeGrid.setChoiceMode(GridView.CHOICE_MODE_NONE);"));
+        assertTrue(render.contains("configureGridHeight(episodeGrid, columns);"));
+
+        assertTrue(method(source, "private void renderEpisodeCards(")
+                .contains("episodeGrid.setStretchMode(GridView.STRETCH_COLUMN_WIDTH);"));
+    }
+
+    @Test
+    public void overviewSitsRightOfThePoster() throws Exception {
+        Document layout = xml(projectRoot().resolve("app/src/main/res/layout/activity_detail_native.xml"));
+        Element overview = named(layout, "TextView", "detail_overview");
+        assertNotNull(overview);
+        Element column = (Element) overview.getParentNode();
+        assertEquals("LinearLayout", column.getTagName());
+        assertEquals("vertical", column.getAttribute("android:orientation"));
+        assertNotNull(namedIn(column, "TextView", "detail_title"));
+        Element row = (Element) column.getParentNode();
+        assertEquals("LinearLayout", row.getTagName());
+        assertEquals("horizontal", row.getAttribute("android:orientation"));
+        assertNotNull(namedIn(row, "ImageView", "detail_poster"));
+    }
+
+    @Test
+    public void episodeGridSelectionScrollsOuterPage() throws Exception {
+        String source = detail();
+        assertTrue(source.contains("episodeGrid.setOnItemSelectedListener("));
+        String reveal = method(source, "private void revealGridSelection(");
+        assertTrue(reveal.contains("!grid.hasFocus()"));
+        assertTrue(reveal.contains("grid.getSelectedItemPosition()"));
+        assertTrue(reveal.contains("grid.requestRectangleOnScreen("));
     }
 
     @Test
@@ -149,7 +239,14 @@ public final class DetailHoloRegressionTest {
     }
 
     private static Element named(Document document, String tag, String name) {
-        NodeList elements = document.getElementsByTagName(tag);
+        return find(document.getElementsByTagName(tag), name);
+    }
+
+    private static Element namedIn(Element scope, String tag, String name) {
+        return find(scope.getElementsByTagName(tag), name);
+    }
+
+    private static Element find(NodeList elements, String name) {
         for (int i = 0; i < elements.getLength(); i++) {
             Element element = (Element) elements.item(i);
             if (name.equals(element.getAttribute("android:id").replace("@+id/", ""))

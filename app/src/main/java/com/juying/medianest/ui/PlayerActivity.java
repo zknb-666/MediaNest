@@ -114,6 +114,7 @@ public final class PlayerActivity extends PlatformActivity implements SurfaceHol
 
     private SurfaceView surface;
     private TextView osdNotice;
+    private TextView osdTitle;
     private TextView loading;
     private View loadingIndicator;
     private View seekIndicator;
@@ -278,6 +279,9 @@ public final class PlayerActivity extends PlatformActivity implements SurfaceHol
             if (!inlineShowing) {
                 inlineShowing = true;
                 setVisibility(VISIBLE);
+                if (osdTitle != null) {
+                    osdTitle.setVisibility(VISIBLE);
+                }
                 // 平台 show() 在悬浮模式下才刷新进度与图标；内嵌模式在这里补齐数据。
                 setMediaPlayer(mediaControl);
                 refreshProgress();
@@ -295,6 +299,9 @@ public final class PlayerActivity extends PlatformActivity implements SurfaceHol
             removeCallbacks(autoHide);
             removeCallbacks(progressTick);
             setVisibility(GONE);
+            if (osdTitle != null) {
+                osdTitle.setVisibility(GONE);
+            }
             if (surface != null) surface.requestFocus();
         }
 
@@ -652,7 +659,7 @@ public final class PlayerActivity extends PlatformActivity implements SurfaceHol
         bindPlayerChrome();
         // 多集片源：异步读兄弟集，读到后选集菜单可用
         loadEpisodeContext();
-        showNotice(item.displayTitle());
+        showNotice(osdTitleText());
         clearSubtitleLayer();
         loading.setText("正在准备播放方案…");
         showLoading();
@@ -1902,6 +1909,8 @@ public final class PlayerActivity extends PlatformActivity implements SurfaceHol
         seekIndicator = findViewById(R.id.player_seek_indicator);
         seekText = (TextView) findViewById(R.id.player_seek_indicator);
         osdNotice = (TextView) findViewById(R.id.osd_notice);
+        osdTitle = (TextView) findViewById(R.id.player_osd_title);
+        osdTitle.setText(osdTitleText());
         playerSubtitle = (FrameLayout) findViewById(R.id.player_subtitle);
         subtitleImage = new ImageView(this);
         playerSubtitle.addView(subtitleImage, new FrameLayout.LayoutParams(
@@ -2847,7 +2856,7 @@ public final class PlayerActivity extends PlatformActivity implements SurfaceHol
         String[] labels = new String[siblingEpisodes.size()];
         for (int i = 0; i < siblingEpisodes.size(); i++) {
             MediaItem ep = siblingEpisodes.get(i);
-            labels[i] = ep.episodeCount > 0 ? "第 " + ep.episodeCount + " 集" : ep.displayTitle();
+            labels[i] = episodeTitleText(ep, i + 1);
         }
         showMenu(new AlertDialog.Builder(this)
                 .setTitle("选集")
@@ -3400,6 +3409,27 @@ public final class PlayerActivity extends PlatformActivity implements SurfaceHol
         osdNotice.bringToFront();
         ui.removeCallbacks(noticeClear);
         ui.postDelayed(noticeClear, 2500L);
+    }
+
+    /** OSD 左上标题：集有编号时用「第N集:集标题」，电影等回退完整标题。 */
+    private String osdTitleText() {
+        if (item == null) {
+            return "";
+        }
+        if (item.episodeCount > 0) {
+            return episodeTitleText(item, item.episodeCount);
+        }
+        return item.displayTitle();
+    }
+
+    /** 选集条目与 OSD 共用的集标题格式；集标题为空时只显示集号。 */
+    private String episodeTitleText(MediaItem ep, int fallbackNumber) {
+        int number = ep.episodeCount > 0 ? ep.episodeCount : fallbackNumber;
+        String title = ep.title == null ? "" : ep.title;
+        if (title.length() > 0) {
+            return getString(R.string.episode_title_label, number, title);
+        }
+        return number > 0 ? getString(R.string.episode_label, number) : ep.displayTitle();
     }
 
     private void showSeekIndicator(final int seconds) {

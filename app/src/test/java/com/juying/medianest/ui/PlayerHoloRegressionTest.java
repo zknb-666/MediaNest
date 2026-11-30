@@ -72,6 +72,31 @@ public final class PlayerHoloRegressionTest {
     }
 
     @Test
+    public void osdShowsNumberColonEpisodeTitle() throws Exception {
+        String source = player();
+        assertTrue(source.contains("R.id.player_osd_title"));
+        String inline = method(source,
+                "private final class InlineMediaController extends MediaController");
+        String show = method(inline, "public void show(int timeout)");
+        assertTrue("OSD title must appear together with the controller",
+                show.contains("osdTitle.setVisibility(VISIBLE)"));
+        assertTrue("OSD title must hide with the controller",
+                method(inline, "public void hide()").contains("osdTitle.setVisibility(GONE)"));
+        String osd = method(source, "private String osdTitleText(");
+        assertTrue(osd.contains("episodeTitleText("));
+        String helper = method(source, "private String episodeTitleText(");
+        assertTrue(helper.contains("R.string.episode_title_label"));
+        assertTrue(method(source, "private void showEpisodesMenu(")
+                .contains("episodeTitleText(ep, i + 1)"));
+
+        Document layout = xml("app/src/main/res/layout/activity_player_native.xml");
+        Element title = byId(layout, "@+id/player_osd_title");
+        assertNotNull(title);
+        assertEquals("top|start", title.getAttribute("android:layout_gravity"));
+        assertEquals("gone", title.getAttribute("android:visibility"));
+    }
+
+    @Test
     public void osdButtonsExposeHoloFocusAndKeepSeekBarOutOfFocus() throws Exception {
         String inline = method(player(),
                 "private final class InlineMediaController extends MediaController");

@@ -179,6 +179,59 @@ public final class MainActivityRegressionTest {
     }
 
     @Test
+    public void verticalPosterOverlaysRatingAndQualityBadgesOnArtwork() throws Exception {
+        Path root = projectRoot();
+        Document card = xml(root.resolve("app/src/main/res/layout/item_media_grid.xml"));
+        Element image = named(card, "ImageView", "card_image");
+        assertNotNull(image);
+        Element overlay = (Element) image.getParentNode();
+        assertEquals("FrameLayout", overlay.getTagName());
+
+        Element rating = namedIn(overlay, "TextView", "card_rating");
+        assertNotNull("Rating must overlay the artwork", rating);
+        assertEquals("top|start", rating.getAttribute("android:layout_gravity"));
+        assertEquals("#B3000000", rating.getAttribute("android:background"));
+        assertEquals("#FFFFFFFF", rating.getAttribute("android:textColor"));
+        assertEquals("gone", rating.getAttribute("android:visibility"));
+
+        Element badges = namedIn(overlay, "LinearLayout", "quality_badges");
+        assertNotNull("Quality badges must overlay the artwork", badges);
+        assertEquals("bottom|end", badges.getAttribute("android:layout_gravity"));
+
+        NodeList all = card.getDocumentElement().getElementsByTagName("*");
+        int ratingCount = 0;
+        int badgesCount = 0;
+        for (int i = 0; i < all.getLength(); i++) {
+            Element element = (Element) all.item(i);
+            if ("card_rating".equals(idOf(element))) ratingCount++;
+            if ("quality_badges".equals(idOf(element))) badgesCount++;
+        }
+        assertEquals("card_rating must exist once inside the artwork overlay", 1, ratingCount);
+        assertEquals("quality_badges must exist once inside the artwork overlay", 1, badgesCount);
+
+        String source = source(root.resolve(
+                "app/src/main/java/com/juying/medianest/ui/MainActivity.java"));
+        assertTrue("Score toggle must keep controlling the poster rating",
+                source.contains("displayPref(\"score\", true)"));
+        assertTrue(source.contains("addQualityBadges((LinearLayout) row.findViewById("
+                + "R.id.quality_badges), media, view == ViewRules.VIEW_VERTICAL)"));
+        String badgesMethod = method(source, "private void addQualityBadges(");
+        assertTrue(badgesMethod.contains("displayPref(\"resolution\", true)"));
+        assertTrue("Vertical badges must reuse the web inverted rule",
+                badgesMethod.contains("QualityBadges.inverted(label)"));
+        assertTrue(badgesMethod.contains("b.setTextColor("));
+        assertTrue(badgesMethod.contains("b.setBackgroundColor("));
+    }
+
+    @Test
+    public void verticalPosterArtworkCropsToFillTheCard() throws Exception {
+        Document card = xml(projectRoot().resolve("app/src/main/res/layout/item_media_grid.xml"));
+        Element image = named(card, "ImageView", "card_image");
+        assertNotNull(image);
+        assertEquals("centerCrop", image.getAttribute("android:scaleType"));
+    }
+
+    @Test
     public void tvPosterGridUsesFiveLargeColumnsAndDropsPersonUi() throws Exception {
         assertEquals(240, ViewRules.cardWidthDp(ViewRules.VIEW_VERTICAL));
         assertEquals(400, ViewRules.cardWidthDp(ViewRules.VIEW_HORIZONTAL));
@@ -395,6 +448,28 @@ public final class MainActivityRegressionTest {
             }
         }
         throw new AssertionError(bucket + " missing " + name);
+    }
+
+    private static Element named(Document document, String tag, String name) {
+        return find(document.getElementsByTagName(tag), name);
+    }
+
+    private static Element namedIn(Element scope, String tag, String name) {
+        return find(scope.getElementsByTagName(tag), name);
+    }
+
+    private static Element find(NodeList elements, String name) {
+        for (int i = 0; i < elements.getLength(); i++) {
+            Element element = (Element) elements.item(i);
+            if (name.equals(idOf(element))) {
+                return element;
+            }
+        }
+        return null;
+    }
+
+    private static String idOf(Element element) {
+        return element.getAttribute("android:id").replace("@+id/", "");
     }
 
     private static String source(Path path) throws Exception {

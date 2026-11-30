@@ -1132,7 +1132,7 @@ public final class MainActivity extends PlatformActivity {
                 watched.setVisibility(media.watched && displayPref("watched", false)
                         ? View.VISIBLE : View.GONE);
             }
-            addQualityBadges((LinearLayout) row.findViewById(R.id.quality_badges), media);
+            addQualityBadges((LinearLayout) row.findViewById(R.id.quality_badges), media, view == ViewRules.VIEW_VERTICAL);
             row.setOnClickListener(new View.OnClickListener() {
                 public void onClick(View v) { openItem(media); }
             });
@@ -1231,8 +1231,8 @@ public final class MainActivity extends PlatformActivity {
         }
     }
 
-    /** 按网页端规则在封面右下角渲染最多 2 个清晰度角标；设置里关掉分辨率时不画。 */
-    private void addQualityBadges(LinearLayout box, MediaItem item) {
+    /** 按网页端规则在封面右下角渲染最多 2 个清晰度角标；竖版海报叠在封面上，用底色保证可读。 */
+    private void addQualityBadges(LinearLayout box, MediaItem item, boolean overlay) {
         box.removeAllViews();
         if (!displayPref("resolution", true)) {
             box.setVisibility(View.GONE);
@@ -1244,7 +1244,14 @@ public final class MainActivity extends PlatformActivity {
             TextView b = new TextView(this);
             b.setText(label);
             b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
-            b.setPadding(dp(4), 0, dp(4), 0);
+            if (overlay) {
+                boolean inverted = QualityBadges.inverted(label);
+                b.setTextColor(inverted ? 0xFF000000 : 0xFFFFFFFF);
+                b.setBackgroundColor(inverted ? 0xF2FFFFFF : 0xCC000000);
+                b.setPadding(dp(5), dp(1), dp(5), dp(1));
+            } else {
+                b.setPadding(dp(4), 0, dp(4), 0);
+            }
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.WRAP_CONTENT,
                     LinearLayout.LayoutParams.WRAP_CONTENT);

@@ -59,4 +59,15 @@
         android:padding="8dp"
         android:textSize="15sp"
         android:visibility="gone" />
+    <TextView
+        android:id="@+id/player_osd_title"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="top|start"
+        android:layout_marginLeft="24dp"
+        android:layout_marginTop="24dp"
+        android:padding="8dp"
+        android:textColor="#FFFFFFFF"
+        android:textSize="16sp"
+        android:visibility="gone" />
 </FrameLayout>
