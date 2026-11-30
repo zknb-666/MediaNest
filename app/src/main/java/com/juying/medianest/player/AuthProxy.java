@@ -106,6 +106,7 @@ public final class AuthProxy {
     private final String upstreamBase;
     /** 当前使用的 token。播放中允许被重新登录刷新，不能是 final 快照。 */
     private volatile String token;
+    private volatile Map<String, String> requestHeaders = new java.util.HashMap<String, String>();
     private volatile TokenSource tokens;
     /** 串行化续登，避免 8 个 worker 同时触发 /login 风暴。 */
     private final Object authLock = new Object();
@@ -314,6 +315,21 @@ public final class AuthProxy {
         this.token = value == null ? "" : value;
     }
 
+    public void setRequestHeaders(Map<String, String> headers) {
+        Map<String, String> copy = new java.util.HashMap<String, String>();
+        if (headers != null) {
+            for (Map.Entry<String, String> entry : headers.entrySet()) {
+                String key = entry.getKey() == null ? "" : entry.getKey();
+                String lower = key.toLowerCase(java.util.Locale.US);
+                if (entry.getValue() != null && !"authorization".equals(lower) && !"host".equals(lower)
+                        && !"content-length".equals(lower) && !"connection".equals(lower)) {
+                    copy.put(key, entry.getValue());
+                }
+            }
+        }
+        requestHeaders = copy;
+    }
+
     /** 注册续登器（由 PlayerActivity 在生成播放方案时调用）。 */
     public void setTokenSource(TokenSource source) {
         this.tokens = source;
@@ -348,6 +364,11 @@ public final class AuthProxy {
         return "http://127.0.0.1:" + port;
     }
 
+    /** Explicit ownership check; a loopback upstream server is not this proxy. */
+    public boolean ownsUrl(String url) {
+        return running && sameOrigin(url, baseUrl());
+    }
+
     /** 把 NAS 的绝对 URL 改写成回环代理 URL；占位符/非 http 地址原样返回。 */
     public String rewrite(String url) {
         if (!running || url == null) {
@@ -357,7 +378,7 @@ public final class AuthProxy {
             return url;
         }
         // 直播源是第三方 m3u8 直链，不能改写成回环代理（否则域名丢失，必然 404）
-        if (upstreamBase != null && !url.startsWith(upstreamBase)) {
+        if (!sameOrigin(url, upstreamBase)) {
             return url;
         }
         int scheme = url.indexOf("://") + 3;
@@ -371,6 +392,20 @@ public final class AuthProxy {
             path = withoutQueryParameter(path, "ApiKey");
         }
         return baseUrl() + path;
+    }
+
+    private static boolean sameOrigin(String first, String second) {
+        try {
+            java.net.URI a = new java.net.URI(first);
+            java.net.URI b = new java.net.URI(second);
+            String ah = a.getHost() == null ? "" : a.getHost();
+            String bh = b.getHost() == null ? "" : b.getHost();
+            int ap = a.getPort() >= 0 ? a.getPort() : ("https".equalsIgnoreCase(a.getScheme()) ? 443 : 80);
+            int bp = b.getPort() >= 0 ? b.getPort() : ("https".equalsIgnoreCase(b.getScheme()) ? 443 : 80);
+            return a.getScheme().equalsIgnoreCase(b.getScheme()) && ah.equalsIgnoreCase(bh) && ap == bp;
+        } catch (Exception e) {
+            return false;
+        }
     }
 
     private static String withoutQueryParameter(String path, String name) {
@@ -1740,6 +1775,10 @@ public final class AuthProxy {
         conn.setInstanceFollowRedirects(true);
         conn.setRequestProperty("Authorization", tokenValue == null ? "" : tokenValue);
         conn.setRequestProperty("Connection", "close");
+        Map<String, String> extras = requestHeaders;
+        for (Map.Entry<String, String> entry : extras.entrySet()) {
+            conn.setRequestProperty(entry.getKey(), entry.getValue());
+        }
         if (range != null && range.length() > 0) {
             conn.setRequestProperty("Range", range);
         }

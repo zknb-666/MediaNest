@@ -44,6 +44,9 @@ public interface PlayerEngine {
 
     void setVideoSurfaceHolder(SurfaceHolder holder);
 
+    /** 内核是否能为 HLS 子分片请求携带默认请求头。 */
+    boolean supportsHeadersOnSegments();
+
     /**
      * 建链并起播。
      *

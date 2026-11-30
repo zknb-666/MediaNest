@@ -32,6 +32,10 @@ android {
         disable 'ExpiredTargetSdkVersion', 'OldTargetApi', 'UnusedAttribute', 'HardcodedText'
     }
 
+    testOptions {
+        unitTests.returnDefaultValues = true
+    }
+
     // 两套内核（MediaPlayer / ExoPlayer 2.19.1），运行时按 SDK_INT 选择：
     //   API 16+ → ExoPlayer 2.19.1
     // MediaPlayer 为保底内核（151 无 media.codec 时只能走它）。
@@ -67,17 +71,15 @@ android {
 }
 
 dependencies {
-    // 纯 Java、Java 5 字节码，兼容 minSdk 9
     implementation 'com.eclipsesource.minimal-json:minimal-json:0.9.5'
-
-    // API 16+ 可用的最新 Conscrypt Android 版本；AAR 自带各 ABI 原生库。
     implementation 'org.conscrypt:conscrypt-android:2.5.3'
-
-    // API 16+：ExoPlayer 2.19.1 —— 2.x 最后一个稳定版（官方已宣告 legacy 项目停止发布）。
-    // 后继 AndroidX Media3（最新 1.11.x）把 minSdk 提到 21，与本项目 minSdk 16 冲突，
-    // 因此 2.19.1 已是 minSdk 16 下可用的最高版本，无需 overrideLibrary。
     implementation 'com.google.android.exoplayer:exoplayer-core:2.19.1'
     implementation 'com.google.android.exoplayer:exoplayer-hls:2.19.1'
+    implementation 'com.squareup.okhttp3:okhttp:3.12.13'
+    implementation 'com.squareup.okio:okio:1.15.0'
+
+    testImplementation 'junit:junit:4.13.2'
+    testImplementation 'com.squareup.okhttp3:mockwebserver:3.12.13'
 }
 
 // Guava 版本锁定：强制 31.1-android（ExoPlayer 2.19.1 声明的原版本）。

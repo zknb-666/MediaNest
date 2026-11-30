@@ -34,6 +34,7 @@ app/src/main/jni/libass-build/install/
 # Local diagnostics
 .tmp-*
 tmp-*.png
+.superpowers/
 
 # AOCI agent host integration (machine-bound; do not commit)
 .aoci/

@@ -1,0 +1,158 @@
+package com.juying.medianest.data.provider.jellyfin;
+
+import com.juying.medianest.core.model.FailureReason;
+import com.juying.medianest.core.model.FnException;
+import com.juying.medianest.core.model.ServerConfig;
+import okhttp3.mockwebserver.Dispatcher;
+import okhttp3.mockwebserver.MockResponse;
+import okhttp3.mockwebserver.MockWebServer;
+import okhttp3.mockwebserver.RecordedRequest;
+
+import org.junit.After;
+import org.junit.Before;
+import org.junit.Test;
+
+import java.io.IOException;
+import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertTrue;
+import static org.junit.Assert.fail;
+
+public class JellyfinApiTest {
+    private MockWebServer server;
+    private final List<RecordedRequest> requests = new CopyOnWriteArrayList<RecordedRequest>();
+
+    @Before
+    public void start() throws IOException {
+        server = new MockWebServer();
+        server.setDispatcher(new Dispatcher() {
+            @Override
+            public MockResponse dispatch(RecordedRequest request) {
+                requests.add(request);
+                String path = request.getPath();
+                if (path.startsWith("/Users/AuthenticateByName")) {
+                    return new MockResponse().setBody("{\"AccessToken\":\"new-token\",\"User\":{\"Id\":\"user-1\"}}");
+                }
+                if (path.startsWith("/UserViews")) {
+                    String auth = request.getHeader("Authorization");
+                    if ("MediaBrowser Token=\"old-token\"".equals(auth)) {
+                        return new MockResponse().setResponseCode(401).setBody("unauthorized");
+                    }
+                    return new MockResponse().setBody("{\"Items\":[]}");
+                }
+                return new MockResponse().setResponseCode(404);
+            }
+        });
+        server.start();
+    }
+
+    @After
+    public void stop() throws IOException {
+        server.shutdown();
+    }
+
+    @Test
+    public void unauthorizedRequestReloginsAndReplaysOnce() throws Exception {
+        ServerConfig cfg = config();
+        cfg.token = "old-token";
+        cfg.userId = "user-1";
+        new JellyfinApi().listLibraries(cfg);
+        assertEquals("new-token", cfg.token);
+        assertEquals(2, countPath("/UserViews"));
+        assertEquals(1, countPath("/Users/AuthenticateByName"));
+        RecordedRequest replay = requests.get(2);
+        assertEquals("MediaBrowser Token=\"new-token\"", replay.getHeader("Authorization"));
+        RecordedRequest login = requests.get(1);
+        assertTrue(login.getHeader("Authorization").contains("DeviceId="));
+        assertFalse(login.getHeader("Authorization").contains("new-token"));
+    }
+
+    @Test
+    public void secondUnauthorizedResponseIsNotRetriedAgain() throws Exception {
+        server.setDispatcher(new Dispatcher() {
+            @Override
+            public MockResponse dispatch(RecordedRequest request) {
+                requests.add(request);
+                if (request.getPath().startsWith("/Users/AuthenticateByName")) {
+                    return new MockResponse().setBody("{\"AccessToken\":\"new-token\",\"User\":{\"Id\":\"user-1\"}}");
+                }
+                return new MockResponse().setResponseCode(401);
+            }
+        });
+        ServerConfig cfg = config();
+        cfg.token = "old-token";
+        cfg.userId = "user-1";
+        try {
+            new JellyfinApi().listLibraries(cfg);
+            fail("expected FnException");
+        } catch (FnException expected) {
+            assertEquals(401, expected.httpCode);
+        }
+        assertEquals(1, countPath("/Users/AuthenticateByName"));
+        assertEquals(2, countPath("/UserViews"));
+    }
+
+    @Test
+    public void malformedSubtitleUrlIsSanitized() throws Exception {
+        String guid = "http://[ malformed-host ]/Videos/item/private-source/Subtitles/0/"
+                + "Stream.srt?token=subtitle-secret";
+        try {
+            new JellyfinApi().subtitleContent(config(), guid, "srt");
+            fail("expected FnException");
+        } catch (FnException expected) {
+            assertEquals(FailureReason.CONNECTION_FAILED, expected.reason);
+            assertEquals("请求地址无效", expected.detail);
+            assertFalse(expected.getMessage().contains("malformed-host"));
+            assertFalse(expected.getMessage().contains("subtitle-secret"));
+            assertFalse(expected.userMessage().contains("malformed-host"));
+            assertFalse(expected.userMessage().contains("subtitle-secret"));
+            assertNull(expected.getCause());
+        }
+    }
+
+    @Test
+    public void subtitleHttpErrorDoesNotExposeUrl() throws Exception {
+        String guid = server.url("/Videos/item/private-source/Subtitles/0/Stream.srt")
+                .newBuilder().addQueryParameter("token", "subtitle-secret").build().toString();
+        try {
+            new JellyfinApi().subtitleContent(config(), guid, "srt");
+            fail("expected FnException");
+        } catch (FnException expected) {
+            assertEquals(404, expected.httpCode);
+            assertEquals(FailureReason.SERVER_ERROR, expected.reason);
+            assertFalse(expected.detail.contains("127.0.0.1"));
+            assertFalse(expected.detail.contains("private-source"));
+            assertFalse(expected.detail.contains("subtitle-secret"));
+            assertFalse(expected.getMessage().contains("127.0.0.1"));
+            assertFalse(expected.getMessage().contains("private-source"));
+            assertFalse(expected.getMessage().contains("subtitle-secret"));
+            assertFalse(expected.userMessage().contains("127.0.0.1"));
+            assertFalse(expected.userMessage().contains("private-source"));
+            assertFalse(expected.userMessage().contains("subtitle-secret"));
+        }
+    }
+
+    private ServerConfig config() {
+        ServerConfig cfg = new ServerConfig();
+        cfg.apiMode = "JELLYFIN";
+        cfg.baseUrl = server.url("/").toString();
+        cfg.username = "test-user";
+        cfg.password = "test-password";
+        cfg.deviceId = "test-device";
+        cfg.connectTimeoutMs = 3000;
+        cfg.readTimeoutMs = 3000;
+        return cfg;
+    }
+
+    private int countPath(String prefix) {
+        int n = 0;
+        for (RecordedRequest request : requests) {
+            if (request.getPath().startsWith(prefix)) n++;
+        }
+        return n;
+    }
+}

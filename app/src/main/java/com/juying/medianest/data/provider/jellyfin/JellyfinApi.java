@@ -1,6 +1,6 @@
 package com.juying.medianest.data.provider.jellyfin;
 
-import com.juying.medianest.data.api.HttpStack;
+import com.juying.medianest.data.api.JellyfinHttpStack;
 import com.juying.medianest.data.api.HttpStack.Response;
 import com.juying.medianest.core.util.L;
 import com.juying.medianest.domain.port.MediaApi;
@@ -46,6 +46,8 @@ public final class JellyfinApi implements MediaApi {
             + "UserData,ParentId,AncestorIds";
     private static final int EPISODE_PAGE_SIZE = 25;
     private static final int ENRICH_LIMIT = 12;
+    private static final String SUBTITLE_CONTENT_PATH =
+            "/Videos/{itemId}/{mediaSourceId}/Subtitles/{index}/Stream.{format}";
 
     public ConfigCodec.ServerInfo verify(ServerConfig cfg) throws FnException {
         if (cfg.baseUrl == null || cfg.baseUrl.length() == 0) {
@@ -439,27 +441,33 @@ public final class JellyfinApi implements MediaApi {
             Map<String, Object> source = Json.map(sources.get(i));
             String sourceId = Json.str(source, "Id", item.guid);
             String container = Json.str(source, "Container", "mp4");
+            boolean live = "Live".equalsIgnoreCase(Json.str(source, "Protocol", ""))
+                    || "LiveChannel".equalsIgnoreCase(item.mediaType);
+            String liveStreamId = Json.str(source, "LiveStreamId", "");
+            if (live && Json.bool(source, "RequiresOpening", false) && liveStreamId.length() == 0) {
+                throw new FnException(FailureReason.SERVER_ERROR,
+                        "Jellyfin 直播源需要打开但未返回 LiveStreamId");
+            }
             MediaItem sourceItem = MediaItem.fromJson(item.toJson());
             sourceItem.mediaGuid = sourceId;
             fillStreamInfo(sourceItem, source);
-            if (i == 0) {
-                item.mediaGuid = sourceId;
-            }
+            if (i == 0) item.mediaGuid = sourceId;
+
             StreamCandidate original = StreamCandidate.original(
-                    NetUtil.join(cfg.baseUrl, "/Videos/" + enc(item.guid) + "/stream."
-                            + enc(container) + "?static=true&mediaSourceId=" + enc(sourceId)), sourceItem);
-            original.id = ("Live".equalsIgnoreCase(Json.str(source, "Protocol", ""))
-                    || "LiveChannel".equalsIgnoreCase(item.mediaType) ? "live:" : "")
-                    + "jellyfin:" + sourceId + ":original";
+                    sourceStreamUrl(cfg, item, source, container, liveStreamId), sourceItem);
+            original.id = (live ? "live:" : "") + "jellyfin:" + sourceId + ":original";
             original.label = "Jellyfin 原始流 · " + item.title;
             original.protocol = "http";
+            original.requestHeaders.putAll(requiredHeaders(source));
+            original.directPlayback = true;
             out.add(original);
 
             if (Json.bool(source, "SupportsDirectStream", false)
                     && !"mp4".equalsIgnoreCase(container)) {
                 StreamCandidate remux = original.copy();
                 remux.id = "jellyfin:" + sourceId + ":remux";
-                remux.url = NetUtil.join(cfg.baseUrl, "/Videos/" + enc(item.guid)
+                String videoId = liveStreamId.length() > 0 ? liveStreamId : item.guid;
+                remux.url = NetUtil.join(cfg.baseUrl, "/Videos/" + enc(videoId)
                         + "/stream.mp4?static=true&mediaSourceId=" + enc(sourceId));
                 remux.container = "mp4";
                 remux.label = "Jellyfin 重封装 · MP4";
@@ -470,8 +478,7 @@ public final class JellyfinApi implements MediaApi {
             if (transcodeUrl.length() > 0) {
                 StreamCandidate transcode = new StreamCandidate();
                 transcode.id = "jellyfin:" + sourceId + ":transcode";
-                transcode.url = transcodeUrl.startsWith("http://") || transcodeUrl.startsWith("https://")
-                        ? transcodeUrl : NetUtil.join(cfg.baseUrl, transcodeUrl);
+                transcode.url = absoluteUrl(cfg.baseUrl, transcodeUrl);
                 transcode.session = playbackSession(transcode.url);
                 transcode.source = com.juying.medianest.core.model.StreamSource.NAS_TRANSCODE;
                 transcode.label = "Jellyfin 官方转码流";
@@ -492,8 +499,35 @@ public final class JellyfinApi implements MediaApi {
                         : (cfg.transcodeBitrateBps > 0 ? cfg.transcodeBitrateBps : 12000000)) / 1000;
                 transcode.bitDepth = 8;
                 transcode.hdr = false;
+                transcode.requestHeaders.putAll(requiredHeaders(source));
+                transcode.directPlayback = true;
+                transcode.officialPlaybackUrl = true;
                 out.add(transcode);
             }
+        }
+        return out;
+    }
+
+    private static String sourceStreamUrl(ServerConfig cfg, MediaItem item,
+                                          Map<String, Object> source, String container,
+                                          String liveStreamId) {
+        String videoId = liveStreamId.length() > 0 ? liveStreamId : item.guid;
+        return NetUtil.join(cfg.baseUrl, "/Videos/" + enc(videoId) + "/stream."
+                + enc(container) + "?static=true&mediaSourceId=" + enc(Json.str(source, "Id", item.guid)));
+    }
+
+    static Map<String, String> requiredHeaders(Map<String, Object> source) {
+        Map<String, String> out = new LinkedHashMap<String, String>();
+        Map<String, Object> values = Json.map(source.get("RequiredHttpHeaders"));
+        for (Map.Entry<String, Object> entry : values.entrySet()) {
+            String key = entry.getKey() == null ? "" : entry.getKey();
+            String lower = key.toLowerCase(java.util.Locale.US);
+            if (key.length() == 0 || entry.getValue() == null || "authorization".equals(lower) || "host".equals(lower)
+                    || "content-length".equals(lower) || "transfer-encoding".equals(lower)
+                    || "connection".equals(lower) || "cookie".equals(lower)) {
+                continue;
+            }
+            out.put(key, String.valueOf(entry.getValue()));
         }
         return out;
     }
@@ -530,11 +564,11 @@ public final class JellyfinApi implements MediaApi {
         if (guid == null || guid.length() == 0) {
             throw new FnException(FailureReason.NO_ORIGINAL_STREAM, "字幕地址为空");
         }
-        Response response = HttpStack.request("GET", guid,
+        Response response = JellyfinHttpStack.request("GET", guid,
                 Collections.singletonMap("Authorization", authorizationHeader(cfg)), null,
                 cfg.connectTimeoutMs, cfg.readTimeoutMs);
         if (!response.ok()) {
-            throw FnException.fromHttp(response.status, guid);
+            throw FnException.fromHttp(response.status, SUBTITLE_CONTENT_PATH);
         }
         return response.body;
     }
@@ -661,6 +695,9 @@ public final class JellyfinApi implements MediaApi {
     public String resolveTranscodeUrl(ServerConfig cfg, MediaItem item, StreamCandidate tx,
                                       PlaybackRequest request) throws FnException {
         if (request != null) cfg = request.applyTo(cfg);
+        if (tx.officialPlaybackUrl && tx.url.length() > 0) {
+            return tx.url;
+        }
         if (cfg.transcodeResolution != null && cfg.transcodeResolution.length() > 0) {
             tx.width = targetWidth(cfg.transcodeResolution, tx.width);
             tx.height = targetHeight(cfg.transcodeResolution, tx.height);
@@ -784,7 +821,7 @@ public final class JellyfinApi implements MediaApi {
         if (baseUrl == null || baseUrl.length() == 0) {
             return null;
         }
-        Response response = HttpStack.probe(NetUtil.join(baseUrl, "/System/Info/Public"), 2500);
+        Response response = JellyfinHttpStack.probe(NetUtil.join(baseUrl, "/System/Info/Public"), 2500);
         if (!response.ok()) {
             return null;
         }
@@ -900,20 +937,23 @@ public final class JellyfinApi implements MediaApi {
         return out;
     }
 
-    private static Map<String, Object> playbackInfo(ServerConfig cfg, MediaItem item)
+    private Map<String, Object> playbackInfo(ServerConfig cfg, MediaItem item)
             throws FnException {
-        Object data = new JellyfinApi().requestAuthenticated(cfg, "GET", "/Items/" + enc(item.guid)
-                + "/PlaybackInfo", baseParams(cfg), null);
+        Object data = requestAuthenticated(cfg, "GET", playbackInfoPath(item), baseParams(cfg), null);
         return Json.map(data);
     }
 
-    private static Map<String, Object> postedPlaybackInfo(ServerConfig cfg, MediaItem item)
+    private static String playbackInfoPath(MediaItem item) {
+        return "/Items/" + enc(item.guid) + "/PlaybackInfo";
+    }
+
+    private Map<String, Object> postedPlaybackInfo(ServerConfig cfg, MediaItem item)
             throws FnException {
         return postedPlaybackInfo(cfg, item, null);
     }
 
-    private static Map<String, Object> postedPlaybackInfo(ServerConfig cfg, MediaItem item,
-                                                          PlaybackRequest request)
+    private Map<String, Object> postedPlaybackInfo(ServerConfig cfg, MediaItem item,
+                                                  PlaybackRequest request)
             throws FnException {
         int bitrate = request != null ? request.bitrateBps
                 : (cfg.transcodeBitrateBps > 0 ? cfg.transcodeBitrateBps : 12000000);
@@ -1016,8 +1056,10 @@ public final class JellyfinApi implements MediaApi {
         body.put("StartTimeTicks", Long.valueOf(Math.max(0, position) * 10000000L));
         body.put("MediaSourceId", item.mediaGuid.length() > 0 ? item.mediaGuid : item.guid);
         body.put("DeviceProfile", deviceProfile);
-        Object data = new JellyfinApi().requestAuthenticated(cfg, "POST", "/Items/" + enc(item.guid)
-                + "/PlaybackInfo", baseParams(cfg), body);
+        if ("LiveChannel".equalsIgnoreCase(item.mediaType)) {
+            body.put("AutoOpenLiveStream", Boolean.TRUE);
+        }
+        Object data = requestAuthenticated(cfg, "POST", playbackInfoPath(item), baseParams(cfg), body);
         return Json.map(data);
     }
 
@@ -1058,13 +1100,13 @@ public final class JellyfinApi implements MediaApi {
         return 0;
     }
 
-    private static void resolveLibraries(ServerConfig cfg, List<MediaItem> items) {
+    private void resolveLibraries(ServerConfig cfg, List<MediaItem> items) {
         Map<String, MediaItem> byId = new LinkedHashMap<String, MediaItem>();
         for (int i = 0; i < items.size(); i++) {
             byId.put(items.get(i).guid, items.get(i));
         }
         try {
-            List<Library> libraries = new JellyfinApi().listLibraries(cfg);
+            List<Library> libraries = listLibraries(cfg);
             for (int i = 0; i < libraries.size(); i++) {
                 Library library = libraries.get(i);
                 if ("IPTV".equalsIgnoreCase(library.category)) {
@@ -1076,7 +1118,7 @@ public final class JellyfinApi implements MediaApi {
                 params.put("IncludeItemTypes", "Movie,Series");
                 params.put("Limit", "200");
                 try {
-                    Object data = new JellyfinApi().requestAuthenticated(cfg, "GET", "/Items",
+                    Object data = requestAuthenticated(cfg, "GET", "/Items",
                             params, null);
                     List<Object> values = Json.list(Json.map(data).get("Items"));
                     for (int k = 0; k < values.size(); k++) {
@@ -1100,9 +1142,9 @@ public final class JellyfinApi implements MediaApi {
         }
     }
 
-    private static void resolveLibrary(ServerConfig cfg, MediaItem item) {
+    private void resolveLibrary(ServerConfig cfg, MediaItem item) {
         try {
-            Object data = new JellyfinApi().requestAuthenticated(cfg, "GET", "/Items/"
+            Object data = requestAuthenticated(cfg, "GET", "/Items/"
                     + enc(item.guid) + "/Ancestors", baseParams(cfg), null);
             List<Object> ancestors = Json.list(data);
             for (int i = 0; i < ancestors.size(); i++) {
@@ -1187,8 +1229,8 @@ public final class JellyfinApi implements MediaApi {
             headers.put("Authorization", authorization);
         }
         String json = body == null ? null : Json.stringify(body);
-        Response response = HttpStack.request(method, buildUrl(cfg.baseUrl, path, params), headers,
-                json, cfg.connectTimeoutMs, cfg.readTimeoutMs);
+        Response response = JellyfinHttpStack.request(method, buildUrl(cfg.baseUrl, path, params),
+                headers, json, cfg.connectTimeoutMs, cfg.readTimeoutMs);
         if (!response.ok()) {
             if (authenticated && response.status == 401) {
                 return response;

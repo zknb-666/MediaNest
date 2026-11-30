@@ -4,6 +4,7 @@ import android.content.Context;
 import android.view.SurfaceHolder;
 
 import com.juying.medianest.core.util.L;
+import com.juying.medianest.core.util.Sensitive;
 import com.juying.medianest.core.model.FailureReason;
 import com.google.android.exoplayer2.C;
 import com.google.android.exoplayer2.DefaultRenderersFactory;
@@ -84,6 +85,11 @@ public final class Exo2Engine implements PlayerEngine {
         if (player != null && h != null) {
             player.setVideoSurfaceHolder(h);
         }
+    }
+
+    @Override
+    public boolean supportsHeadersOnSegments() {
+        return true;
     }
 
     @Override
@@ -203,7 +209,7 @@ public final class Exo2Engine implements PlayerEngine {
         p.setMediaSource(source, Math.max(0L, startPositionMs));
         p.setPlayWhenReady(true);
         p.prepare();
-        L.i("Player", "exoplayer2 prepare url=" + url + " start=" + startPositionMs + "ms");
+        L.i("Player", "exoplayer2 prepare path=" + Sensitive.safeUrl(url) + " start=" + startPositionMs + "ms");
     }
 
     private static FailureReason mapError(PlaybackException e) {

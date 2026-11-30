@@ -4,6 +4,7 @@ import com.juying.medianest.core.util.L;
 import com.juying.medianest.core.model.FailureReason;
 import com.juying.medianest.core.model.FnException;
 import com.juying.medianest.core.util.NetUtil;
+import com.juying.medianest.core.util.Sensitive;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -18,6 +19,7 @@ import java.net.URL;
 import java.net.UnknownHostException;
 import java.nio.charset.Charset;
 import java.util.LinkedHashMap;
+import java.util.Locale;
 import java.util.Map;
 
 import javax.net.ssl.SSLSocket;
@@ -197,15 +199,11 @@ public final class HttpStack {
         } catch (SocketTimeoutException ex) {
             throw new FnException(FailureReason.TIMEOUT, "请求超时 " + shortUrl(url));
         } catch (UnknownHostException ex) {
-            throw new FnException(FailureReason.DNS_FAILED, "无法解析 " + NetUtil.hostOf(url));
+            throw new FnException(FailureReason.DNS_FAILED, "无法解析服务器地址");
         } catch (ConnectException ex) {
-            throw new FnException(FailureReason.CONNECTION_FAILED, "端口未开放或主机不可达 " + shortUrl(url), 0, 0, ex);
+            throw new FnException(FailureReason.CONNECTION_FAILED, "端口未开放或主机不可达 " + shortUrl(url));
         } catch (IOException ex) {
-            String msg = ex.getMessage() == null ? ex.getClass().getSimpleName() : ex.getMessage();
-            if (msg.indexOf("SSL") >= 0 || msg.indexOf("handshake") >= 0 || msg.indexOf("certificate") >= 0) {
-                throw new FnException(FailureReason.CONNECTION_FAILED, "HTTPS 握手失败（老设备可能不支持 TLS 1.2）：" + msg);
-            }
-            throw new FnException(FailureReason.CONNECTION_FAILED, msg + " @ " + shortUrl(url), 0, 0, ex);
+            throw connectionFailure(ex, url);
         } catch (Throwable t) {
             throw new FnException(FailureReason.UNKNOWN, t.getClass().getName() + " @ " + shortUrl(url));
         } finally {
@@ -301,13 +299,12 @@ public final class HttpStack {
         } catch (SocketTimeoutException ex) {
             throw new FnException(FailureReason.TIMEOUT, "请求超时 " + shortUrl(url));
         } catch (UnknownHostException ex) {
-            throw new FnException(FailureReason.DNS_FAILED, "无法解析 " + NetUtil.hostOf(url));
+            throw new FnException(FailureReason.DNS_FAILED, "无法解析服务器地址");
         } catch (ConnectException ex) {
             throw new FnException(FailureReason.CONNECTION_FAILED,
-                    "端口未开放或主机不可达 " + shortUrl(url), 0, 0, ex);
+                    "端口未开放或主机不可达 " + shortUrl(url));
         } catch (IOException ex) {
-            String msg = ex.getMessage() == null ? ex.getClass().getSimpleName() : ex.getMessage();
-            throw new FnException(FailureReason.CONNECTION_FAILED, msg + " @ " + shortUrl(url), 0, 0, ex);
+            throw connectionFailure(ex, url);
         } catch (FnException ex) {
             throw ex;
         } catch (Throwable t) {
@@ -411,8 +408,20 @@ public final class HttpStack {
         return NetUtil.decodeText(out.toByteArray());
     }
 
+    /** Sanitize before details become user-visible FnException text; never retain the raw cause. */
+    static FnException connectionFailure(IOException error, String url) {
+        String raw = error.getMessage() == null ? error.getClass().getSimpleName() : error.getMessage();
+        String message = Sensitive.sanitize(raw);
+        String lower = message.toLowerCase(Locale.ROOT);
+        if (lower.contains("ssl") || lower.contains("handshake") || lower.contains("certificate")) {
+            return new FnException(FailureReason.CONNECTION_FAILED,
+                    "HTTPS 握手失败（老设备可能不支持 TLS 1.2）：" + message);
+        }
+        return new FnException(FailureReason.CONNECTION_FAILED,
+                message + " @ " + shortUrl(url));
+    }
+
     private static String shortUrl(String url) {
-        int q = url.indexOf('?');
-        return q > 0 ? url.substring(0, q) : url;
+        return Sensitive.safeUrl(url);
     }
 }

@@ -7,6 +7,7 @@ import android.os.Handler;
 import android.widget.ImageView;
 
 import com.juying.medianest.core.util.L;
+import com.juying.medianest.data.api.ProviderImageHttp;
 
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
@@ -28,15 +29,43 @@ import java.util.Map;
  */
 public final class ImageLoader {
 
+    public interface ImageFetch {
+        byte[] fetch(String url, String token) throws Exception;
+    }
+
+    public static final ImageFetch HTTP_URL_CONNECTION = new ImageFetch() {
+        @Override
+        public byte[] fetch(String url, String token) throws Exception {
+            return fetchLegacy(url, token);
+        }
+    };
+
+    public static final ImageFetch JELLYFIN_OKHTTP = new ImageFetch() {
+        @Override
+        public byte[] fetch(String url, String token) throws Exception {
+            return ProviderImageHttp.fetch(url, token, 2 * 1024 * 1024, 6000, 10000);
+        }
+    };
+
+    public static ImageFetch forProvider(String apiMode) {
+        return "JELLYFIN".equalsIgnoreCase(apiMode) ? JELLYFIN_OKHTTP : HTTP_URL_CONNECTION;
+    }
+
     private static final int MAX_CACHE = 48;
     private final Activity activity;
     private final Handler main;
+    private final ImageFetch imageFetch;
     private final Map<String, Bitmap> cache;
     private final Bitmap placeholder;
 
     public ImageLoader(Activity activity) {
+        this(activity, HTTP_URL_CONNECTION);
+    }
+
+    public ImageLoader(Activity activity, ImageFetch imageFetch) {
         this.activity = activity;
         this.main = new Handler(activity.getMainLooper());
+        this.imageFetch = imageFetch;
         // 访问序 LinkedHashMap 的 get() 会改结构，必须整体加锁；
         // 旧实现只在 put 上加锁，UI 线程 get 与下载线程 put 并发时可能破坏链表。
         this.cache = Collections.synchronizedMap(
@@ -71,10 +100,15 @@ public final class ImageLoader {
         setPlaceholder(iv, placeholderRes);
         new Thread(new Runnable() {
             public void run() {
-                final Bitmap bm = fetch(url, token);
-                if (bm == null) {
+                final Bitmap bm;
+                try {
+                    byte[] bytes = imageFetch.fetch(url, token);
+                    bm = BitmapFactory.decodeByteArray(bytes, 0, bytes.length);
+                } catch (Throwable t) {
+                    L.w("ImageLoader", "加载图片失败：" + t.getClass().getSimpleName());
                     return;
                 }
+                if (bm == null) return;
                 synchronized (cache) {
                     cache.put(url, bm);
                 }
@@ -99,7 +133,7 @@ public final class ImageLoader {
         }
     }
 
-    private static Bitmap fetch(String url, String token) {
+    private static byte[] fetchLegacy(String url, String token) throws Exception {
         HttpURLConnection conn = null;
         try {
             conn = (HttpURLConnection) new URL(url).openConnection();
@@ -131,8 +165,8 @@ public final class ImageLoader {
             } finally {
                 in.close();
             }
-            Bitmap bm = BitmapFactory.decodeByteArray(out.toByteArray(), 0, total);
-            return bm;
+            byte[] bytes = out.toByteArray();
+            return java.util.Arrays.copyOf(bytes, total);
         } catch (Throwable t) {
             L.w("ImageLoader", "加载图片失败：" + t.getClass().getSimpleName());
             return null;

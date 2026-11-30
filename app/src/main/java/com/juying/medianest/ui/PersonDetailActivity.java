@@ -71,7 +71,7 @@ public final class PersonDetailActivity extends ScaledActivity {
         ConfigRepository store = App.from(this).config();
         cfg = store.load().server;
         api = App.from(this).useCases(cfg);
-        imageLoader = new ImageLoader(this);
+        imageLoader = new ImageLoader(this, ImageLoader.forProvider(cfg.apiMode));
         person = Person.fromJson(Json.parseObject(getIntent().getStringExtra("person")));
 
         buildUi();

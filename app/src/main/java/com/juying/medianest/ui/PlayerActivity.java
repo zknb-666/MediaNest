@@ -43,6 +43,9 @@ import com.juying.medianest.core.model.Capability;
 import com.juying.medianest.core.model.FsEntry;
 import com.juying.medianest.ui.ImageLoader;
 import com.juying.medianest.player.AuthProxy;
+import com.juying.medianest.player.JellyfinDirectRoute;
+import com.juying.medianest.player.PlaybackHeaders;
+import com.juying.medianest.player.PlaybackStartupPolicy;
 import com.juying.medianest.player.HlsClock;
 import com.juying.medianest.player.HlsVtt;
 import com.juying.medianest.player.LiveProxy;
@@ -328,6 +331,8 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
     private PlayerEngine player;
     /** 每次 startPlayback 递增：旧内核的异步结果据此丢弃。 */
     private volatile int prepareGeneration = 0;
+    private final JellyfinDirectRoute jellyfinRoute = new JellyfinDirectRoute();
+    private final Map<String, Integer> directFailures = new HashMap<String, Integer>();
     private long prepareStartedAt = 0L;
     /** 当前本地鉴权代理，供 prepare 看门狗读取「NAS 是否还在出片」。 */
     private AuthProxy authProxy;
@@ -524,6 +529,8 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
         directLinkTipShown = false;
         planReady = false;
         final int generation = ++planGeneration;
+        jellyfinRoute.reset();
+        directFailures.clear();
         final PlaybackPlan previous = plan;
         new Thread(new Runnable() {
             public void run() {
@@ -638,29 +645,28 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
                                 endPlanSessions(p, null);
                                 return;
                             }
-                            // 飞牛私有流只认 Authorization 请求头（真机实测 URL/Cookie 均无效）。
-                            // 统一改写成带鉴权头的本地回环代理地址，内部 MediaPlayer 与
-                            // 外部播放器就都能拿到真实 m3u8 / ts 分片。
-                            AuthProxy px = App.from(PlayerActivity.this).proxy(cfg.baseUrl, api.authorizationHeader(cfg));
-                            if (px != null) {
-                                authProxy = px;
-                                // 分片预缓存按影片隔离：同一部片的会话续期只换 hash，
-                                // 缓存目录不变，已预取的首段可以继续用。
-                                px.setCacheNamespace(item.guid);
-                                px.setStartPositionMs(toPlayerPositionMs(playbackRequest.startPositionMs));
-                                // 真机实测 /v/media/<hash>/ 会话约 60 秒后统一 410 Gone，
-                                // 且持续拉分片不会续命。给代理绑定当前会话目录 + 续期器，
-                                // 它会在 40 秒时重新 POST /play/play 换 hash，并把后续
-                                // 旧 hash 分片请求透明重映射到新目录，播放不中断。
-                                px.setSessionKeeper(sessionKeeper);
-                                // 媒体流鉴权失败时由代理触发重新登录，token 在代理内部更新，
-                                // 端口不变，在播的播放器不会因换代理而断流。
-                                px.setTokenSource(sessionKeeper);
-                                for (int i = 0; i < p.candidates.size(); i++) {
-                                    StreamCandidate c = p.candidates.get(i);
-                                    c.url = px.rewrite(c.url);
+                            boolean jellyfin = "JELLYFIN".equalsIgnoreCase(cfg.apiMode);
+                            for (int i = 0; i < p.candidates.size(); i++) {
+                                StreamCandidate c = p.candidates.get(i);
+                                if (jellyfin) {
+                                    String authorization = api.authorizationHeader(cfg);
+                                    if (authorization.length() > 0) {
+                                        c.requestHeaders.put("Authorization", authorization);
+                                    }
+                                    c.directPlayback = true;
+                                } else {
+                                    AuthProxy fnProxy = App.from(PlayerActivity.this).proxy(
+                                            cfg.baseUrl, api.authorizationHeader(cfg),
+                                            java.util.Collections.<String, String>emptyMap());
+                                    if (fnProxy != null) {
+                                        authProxy = fnProxy;
+                                        fnProxy.setCacheNamespace(item.guid);
+                                        fnProxy.setStartPositionMs(toPlayerPositionMs(playbackRequest.startPositionMs));
+                                        fnProxy.setSessionKeeper(sessionKeeper);
+                                        fnProxy.setTokenSource(sessionKeeper);
+                                        c.url = fnProxy.rewrite(c.url);
+                                    }
                                 }
-                                L.i("Player", "播放地址已走本地鉴权代理 " + px.baseUrl());
                             }
                             // 直播直链是第三方 https CDN（入口无 .m3u8 后缀、需 302 跳转）。
                             // API<21 的系统 TLS 只有 CBC/3DES/RC4，无法与 CDN 握手，
@@ -675,7 +681,8 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
                                     if (c.id == null || !c.id.startsWith("live:")) {
                                         c.id = "live:" + (c.id == null ? i : c.id);
                                     }
-                                    if (android.os.Build.VERSION.SDK_INT < 21) {
+                                    if (liveMode && "FNOS".equalsIgnoreCase(cfg.apiMode)
+                                            && android.os.Build.VERSION.SDK_INT < 21) {
                                         c.url = LiveProxy.get().localize(c.url);
                                     }
                                 }
@@ -824,7 +831,8 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
         startRequested = true;
         // 直播要走本机代理回源，厂商 M3U8 解析器只等 2~4 秒就报错；
         // 首条线路的 playlist 没预热好就交给它，只会立刻失败。先等预热完成再起播。
-        if (liveMode && android.os.Build.VERSION.SDK_INT < 21) {
+        if (liveMode && "FNOS".equalsIgnoreCase(cfg.apiMode)
+                && android.os.Build.VERSION.SDK_INT < 21) {
             awaitLivePlaylist();
             return;
         }
@@ -857,7 +865,8 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
             ui.post(new Runnable() {
                 public void run() {
                     notice("正在尝试 " + c.source.label() + "：" + c.label);
-                    if (liveMode && android.os.Build.VERSION.SDK_INT < 21) {
+                    if (liveMode && "FNOS".equalsIgnoreCase(cfg.apiMode)
+                            && android.os.Build.VERSION.SDK_INT < 21) {
                         // 直播线路必须先有 playlist 再交给厂商播放器：
                         // 它连上后 0.5 秒没数据就 prepareAsync 失败。
                         awaitCandidateWarm(c, 0, token);
@@ -1265,7 +1274,15 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
                             }
                             return;
                         }
-                        AuthProxy px = App.from(PlayerActivity.this).proxy(cfg.baseUrl, api.authorizationHeader(cfg));
+                        boolean jellyfin = "JELLYFIN".equalsIgnoreCase(cfg.apiMode);
+                        boolean jellyfinExternalProxy = jellyfin
+                                && jellyfinRoute.requiresProxyForExternal(c, cfg.baseUrl);
+                        AuthProxy px = !jellyfin || jellyfinExternalProxy
+                                ? App.from(PlayerActivity.this).proxy(cfg.baseUrl,
+                                        api.authorizationHeader(cfg),
+                                        jellyfin ? c.requestHeaders
+                                                : java.util.Collections.<String, String>emptyMap())
+                                : null;
                         String playUrl = target;
                         if (px != null) {
                             px.setSessionKeeper(sessionKeeper);
@@ -1395,6 +1412,23 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
                 engine = EngineFactory.create(PlayerActivity.this);
             }
             player = engine;
+            boolean segmentHeaders = player.supportsHeadersOnSegments();
+            if (jellyfinRoute.requiresProxy(c, cfg.baseUrl, false, segmentHeaders)) {
+                AuthProxy px = App.from(PlayerActivity.this).proxy(cfg.baseUrl,
+                        api.authorizationHeader(cfg), c.requestHeaders);
+                if (px != null) {
+                    authProxy = px;
+                    px.setTokenSource(sessionKeeper);
+                    String rewritten = px.rewrite(c.url);
+                    if (!rewritten.equals(c.url)) {
+                        c.url = rewritten;
+                        currentPlaylistUrl = c.url;
+                        clockPlaylistUrl = withoutLocalPlaylistQueries(c.url);
+                        showNotice("播放器无法为子分片携带鉴权头，已使用本地鉴权代理");
+                        L.i("Player", "Jellyfin HLS 主动使用 AuthProxy");
+                    }
+                }
+            }
             // 内核能力决定 OSD 标签与设置项：换内核后立刻重算可见性
             applyOsdMode();
             final int gen = ++prepareGeneration;
@@ -1402,13 +1436,9 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
             L.i("Player", "播放内核=" + engine.name() + " sdk=" + android.os.Build.VERSION.SDK_INT
                     + " gen=" + gen);
 
-            final Map<String, String> headers = new HashMap<String, String>();
-            if (cfg.token != null && cfg.token.length() > 0) {
-                headers.put("Authorization", api.authorizationHeader(cfg));
-                if (!"JELLYFIN".equalsIgnoreCase(cfg.apiMode)) {
-                    headers.put("Play-Link", cfg.token);
-                }
-            }
+            Map<String, String> localHeaders = PlaybackHeaders.forLocalProxy(authProxy, c.url);
+            final Map<String, String> headers = localHeaders != null
+                    ? localHeaders : PlaybackHeaders.merge(api.authorizationHeader(cfg), c.requestHeaders);
             engine.setListener(new PlayerEngine.Listener() {
                 public void onEnginePrepared() {
                     if (player != engine) {
@@ -1517,6 +1547,11 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
                         return;
                     }
                     failedGeneration = prepareGeneration;
+                    int failures = directFailureCount(lastCandidate);
+                    if (jellyfinRoute.fallbackOnce(lastCandidate, cfg.baseUrl, failures)
+                            && startJellyfinProxyFallback("what=" + what + " extra=" + extra)) {
+                        return;
+                    }
                     if (fallback != null) {
                         fallback.onFailure(reason, "what=" + what + " extra=" + extra);
                     }
@@ -1623,6 +1658,38 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
                 fallback.onFailure(FailureReason.PLAYBACK_FAILED, t.toString());
             }
         }
+    }
+
+    private boolean startJellyfinProxyFallback(String detail) {
+        AuthProxy px = App.from(PlayerActivity.this).proxy(cfg.baseUrl,
+                App.from(PlayerActivity.this).useCases(cfg).authorizationHeader(cfg),
+                lastCandidate.requestHeaders);
+        if (px == null) {
+            return false;
+        }
+        String rewritten = px.rewrite(lastCandidate.url);
+        if (rewritten.equals(lastCandidate.url)) {
+            return false;
+        }
+        authProxy = px;
+        px.setTokenSource(sessionKeeper);
+        lastCandidate.url = rewritten;
+        currentPlaylistUrl = rewritten;
+        clockPlaylistUrl = withoutLocalPlaylistQueries(rewritten);
+        showNotice("直连播放失败，已回退本地鉴权代理");
+        L.i("Player", "Jellyfin 直连失败，AuthProxy 回退次数="
+                + jellyfinRoute.proxyFallbackCount() + " " + detail);
+        startPlayback(lastCandidate);
+        return true;
+    }
+
+    private int directFailureCount(StreamCandidate candidate) {
+        if (candidate == null || (authProxy != null && authProxy.ownsUrl(candidate.url))) return 0;
+        String key = candidate.id;
+        int count = directFailures.containsKey(key) ? directFailures.get(key) : 0;
+        count++;
+        directFailures.put(key, Integer.valueOf(count));
+        return count;
     }
 
     private void releasePlayer() {
@@ -7794,7 +7861,7 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
     private void loadEndedBackdrop(final ImageView cover, final android.app.Dialog owner) {
         final String existing = item.backdropPath;
         if (existing != null && existing.length() > 0) {
-            new ImageLoader(this).load(api.imageUrl(cfg, existing, 980), cover,
+            new ImageLoader(this, ImageLoader.forProvider(cfg.apiMode)).load(api.imageUrl(cfg, existing, 980), cover,
                     api.authorizationHeader(cfg));
             return;
         }
@@ -7809,7 +7876,7 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
                     ui.post(new Runnable() {
                         public void run() {
                             if (owner == osdDialog && owner.isShowing() && !isFinishing()) {
-                                new ImageLoader(PlayerActivity.this).load(
+                                new ImageLoader(PlayerActivity.this, ImageLoader.forProvider(cfg.apiMode)).load(
                                         api.imageUrl(cfg, backdrop, 980), cover,
                                         api.authorizationHeader(cfg));
                             }
@@ -7944,8 +8011,31 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
             if (prepared || player == null) {
                 return;
             }
+            long elapsed = System.currentTimeMillis() - prepareStartedAt;
+            if (liveMode && "JELLYFIN".equalsIgnoreCase(cfg.apiMode)) {
+                // Jellyfin live never enters LiveProxy, so its startup must have its own
+                // finite deadline even when the engine never reports prepared/error.
+                long startupCap = PlaybackStartupPolicy.liveTimeoutMs(true,
+                        authProxy != null && authProxy.ownsUrl(currentPlaylistUrl));
+                if (elapsed < startupCap) {
+                    loading.setText("正在缓冲直播画面… " + (elapsed / 1000L) + "s");
+                    ui.postDelayed(this, 1000L);
+                    return;
+                }
+                L.w("Player", "Jellyfin 直播起播超过 " + (elapsed / 1000L) + " 秒仍未 prepared");
+                if (jellyfinRoute.fallbackOnce(lastCandidate, cfg.baseUrl, 2)
+                        && startJellyfinProxyFallback("直播起播超时")) {
+                    return;
+                }
+                releasePlayer();
+                if (fallback != null) {
+                    fallback.onFailure(FailureReason.PLAYBACK_FAILED,
+                            "Jellyfin 直播起播超过 " + (elapsed / 1000L) + " 秒");
+                }
+                return;
+            }
             if (liveMode) {
-                // 直播不经 NAS 鉴权代理，判据直接问直播代理：
+                // fnOS 直播仍由 LiveProxy 负责失败判据，保持原有语义。
                 // 分片连续失败（实测 EO 线路必然 ECONNRESET）或长时间没有任何字节，
                 // 就立刻判这条线路不可用，交给回退链换源，不必像点播那样等 16 秒。
                 long el = System.currentTimeMillis() - prepareStartedAt;
@@ -7974,7 +8064,6 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
                 ui.postDelayed(this, 1000L);
                 return;
             }
-            long elapsed = System.currentTimeMillis() - prepareStartedAt;
             // 16s/48s 这套阈值是给 MediaPlayer 调的（它就绪后立刻持续拉流）。
             // ExoPlayer 先解析主列表、再按缓冲水位逐段请求，NAS 冷转码时
             // 代理侧的「已交付字节」会长时间不动，沿用旧阈值会把正常预热的会话误杀。
@@ -8597,6 +8686,8 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
         planGeneration++;
         planReady = false;
         startRequested = false;
+        jellyfinRoute.reset();
+        directFailures.clear();
         prepared = false;
         ui.removeCallbacks(progressTicker);
         ui.removeCallbacks(subtitleTicker);
@@ -8613,6 +8704,8 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
     protected void onDestroy() {
         destroyed = true;
         planGeneration++;
+        jellyfinRoute.reset();
+        directFailures.clear();
         reportOnExit(false);
         dismissOsdDialog();
         hideErrorPanel();

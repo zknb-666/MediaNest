@@ -21,6 +21,7 @@ import com.juying.medianest.domain.usecase.MediaUseCases;
 import com.juying.medianest.player.AuthProxy;
 
 import java.io.IOException;
+import java.util.Map;
 
 /** 全局入口与组合根：持有配置仓库、本地鉴权代理，并创建领域媒体用例。 */
 public final class App extends Application {
@@ -30,6 +31,7 @@ public final class App extends Application {
 
     public void onCreate() {
         super.onCreate();
+        com.juying.medianest.data.api.OkHttpClients.installConscrypt();
         // 真机（Android 4.2.1）实测：旧版 HttpURLConnection 连接池会复用
         // 已被 NAS 提前关闭的 socket，局域网高频请求时偶发 EOFException。
         // 关闭连接复用，用一次建连换取稳定性（局域网延迟仅 2ms，代价可忽略）。
@@ -69,14 +71,12 @@ public final class App extends Application {
      * 按需创建/复用本地鉴权代理。只按服务器地址复用：token 重新登录后代理
      * 在原地更新 Authorization，端口不变，正在播放的 URL 不会被换掉。
      */
-    public synchronized AuthProxy proxy(String baseUrl, String authorization) {
+    public synchronized AuthProxy proxy(String baseUrl, String authorization,
+                                        Map<String, String> requestHeaders) {
         if (authProxy == null || !authProxy.matches(baseUrl)) {
-            if (authProxy != null) {
-                authProxy.stop();
-            }
+            if (authProxy != null) authProxy.stop();
             AuthProxy p = new AuthProxy(baseUrl, authorization);
-            // 大影片起播时按「预取首段若干分片到本地」的方式等 NAS 转码，
-            // 缓存放应用私有 cache 目录，退出播放器时由 PlayerActivity 清理。
+            p.setRequestHeaders(requestHeaders);
             p.setCacheRoot(new java.io.File(getCacheDir(), "segments"));
             try {
                 p.start();
@@ -87,8 +87,13 @@ public final class App extends Application {
             }
         } else {
             authProxy.setToken(authorization);
+            authProxy.setRequestHeaders(requestHeaders);
         }
         return authProxy;
+    }
+
+    public AuthProxy proxy(String baseUrl, String authorization) {
+        return proxy(baseUrl, authorization, java.util.Collections.<String, String>emptyMap());
     }
 
     public static App from(android.content.Context ctx) {

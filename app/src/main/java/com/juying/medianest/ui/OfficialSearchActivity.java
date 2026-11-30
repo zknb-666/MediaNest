@@ -110,7 +110,7 @@ public final class OfficialSearchActivity extends ScaledActivity {
         ConfigCodec.ConfigBundle bundle = store.load();
         cfg = bundle.server;
         api = App.from(this).useCases(cfg);
-        imageLoader = new ImageLoader(this);
+        imageLoader = new ImageLoader(this, ImageLoader.forProvider(cfg.apiMode));
         icons = Typeface.createFromAsset(getAssets(), "official_icons.ttf");
         prefs = getSharedPreferences("official_search", Context.MODE_PRIVATE);
         loadHistory();

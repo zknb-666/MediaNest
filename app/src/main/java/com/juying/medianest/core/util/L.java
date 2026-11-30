@@ -2,29 +2,32 @@ package com.juying.medianest.core.util;
 
 import android.util.Log;
 
-/** 日志封装。所有网络/播放异常都会留下带环节的日志，便于电视上导出排查。 */
 public final class L {
-
     private static final String TAG = "FnTV";
 
     public static void d(String where, String msg) {
-        Log.d(TAG, "[" + where + "] " + msg);
+        Log.d(TAG, line(where, msg));
     }
 
     public static void i(String where, String msg) {
-        Log.i(TAG, "[" + where + "] " + msg);
+        Log.i(TAG, line(where, msg));
     }
 
     public static void w(String where, String msg) {
-        Log.w(TAG, "[" + where + "] " + msg);
+        Log.w(TAG, line(where, msg));
     }
 
     public static void e(String where, String msg, Throwable t) {
-        Log.e(TAG, "[" + where + "] " + msg, t);
+        String error = t == null ? "" : " " + t.getClass().getName() + ": " + Sensitive.sanitize(t.getMessage());
+        Log.e(TAG, line(where, msg) + error);
     }
 
     public static void e(String where, String msg) {
-        Log.e(TAG, "[" + where + "] " + msg);
+        Log.e(TAG, line(where, msg));
+    }
+
+    private static String line(String where, String msg) {
+        return "[" + Sensitive.sanitize(where) + "] " + Sensitive.sanitize(msg);
     }
 
     private L() {

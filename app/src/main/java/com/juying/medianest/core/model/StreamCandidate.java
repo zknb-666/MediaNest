@@ -30,6 +30,12 @@ public final class StreamCandidate {
     public Map<String, String> transcodeParams = new LinkedHashMap<String, String>();
     public PlaybackSession session;
     public int score = 0;
+    /** 官方 RequiredHttpHeaders，只存在于运行时，不写入 JSON 或日志。 */
+    public Map<String, String> requestHeaders = new LinkedHashMap<String, String>();
+    /** Jellyfin 官方候选是否允许内部播放器直连。 */
+    public boolean directPlayback;
+    /** URL 已由 PlaybackInfo 生成，不得再次拼 master.m3u8。 */
+    public boolean officialPlaybackUrl;
 
     public static StreamCandidate original(String url, MediaItem item) {
         StreamCandidate s = new StreamCandidate();
@@ -99,6 +105,9 @@ public final class StreamCandidate {
         s.transcodeParams.putAll(transcodeParams);
         s.session = session;
         s.score = score;
+        s.requestHeaders.putAll(requestHeaders);
+        s.directPlayback = directPlayback;
+        s.officialPlaybackUrl = officialPlaybackUrl;
         return s;
     }
 

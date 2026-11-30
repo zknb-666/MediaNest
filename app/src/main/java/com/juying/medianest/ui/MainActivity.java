@@ -121,12 +121,14 @@ public final class MainActivity extends ScaledActivity {
                 : savedInstanceState.getString(STATE_CATEGORY);
         setContentView(R.layout.activity_main_official);
         store = App.from(this).config();
+        bundle = store.load();
+        cfg = bundle.server;
         topTitle = (TextView) findViewById(R.id.top_title);
         topServer = (TextView) findViewById(R.id.top_server);
         navList = (LinearLayout) findViewById(R.id.nav_list);
         contentList = (LinearLayout) findViewById(R.id.content_list);
         contentScroll = (ScrollView) findViewById(R.id.content_scroll);
-        imageLoader = new ImageLoader(this);
+        imageLoader = new ImageLoader(this, ImageLoader.forProvider(cfg.apiMode));
         officialRenderer = new OfficialHomeRenderer(this, contentList, contentScroll, imageLoader);
 
         buildNavigation();

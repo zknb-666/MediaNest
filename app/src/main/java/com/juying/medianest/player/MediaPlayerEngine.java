@@ -9,6 +9,7 @@ import android.view.SurfaceHolder;
 
 import com.juying.medianest.domain.playback.FallbackPlayback;
 import com.juying.medianest.core.util.L;
+import com.juying.medianest.core.util.Sensitive;
 import com.juying.medianest.core.model.FailureReason;
 
 import java.lang.reflect.Method;
@@ -74,6 +75,11 @@ public final class MediaPlayerEngine implements PlayerEngine {
         } catch (Throwable t) {
             L.w("Player", "MediaPlayer.setDisplay 失败：" + t);
         }
+    }
+
+    @Override
+    public boolean supportsHeadersOnSegments() {
+        return false;
     }
 
     @Override
@@ -219,7 +225,7 @@ public final class MediaPlayerEngine implements PlayerEngine {
                     return;
                 }
                 final String playUrl = platformUrl(url);
-                L.i("Player", "mediaplayer 打开 url=" + playUrl + " start=" + startPositionMs + "ms");
+                L.i("Player", "mediaplayer 打开 path=" + Sensitive.safeUrl(playUrl) + " start=" + startPositionMs + "ms");
                 preparing = true;
                 try {
                     setDataSource(p, playUrl, headers0);
