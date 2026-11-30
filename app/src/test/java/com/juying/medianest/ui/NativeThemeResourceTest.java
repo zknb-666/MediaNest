@@ -30,10 +30,10 @@ public final class NativeThemeResourceTest {
     }
 
     @Test
-    public void task3BaseKeepsLegacyPlayerThemeUntilTask12() throws Exception {
+    public void playerStyleUsesNativePlayerTheme() throws Exception {
         String source = read("app/src/main/java/com/juying/medianest/ui/HoloTheme.java");
-        assertTrue(source.contains("PLAYER_STYLE = R.style.PlayerTheme;"));
-        assertFalse(source.contains("PLAYER_STYLE = R.style.Native_PlayerTheme;"));
+        assertTrue(source.contains("PLAYER_STYLE = R.style.Native_PlayerTheme;"));
+        assertFalse(source.contains("PLAYER_STYLE = R.style.PlayerTheme;"));
     }
 
     @Test

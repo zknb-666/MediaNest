@@ -10,6 +10,7 @@ import com.juying.medianest.player.Libass;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.ComponentName;
+import android.content.Context;
 import android.content.DialogInterface;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -23,6 +24,7 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
+import android.text.format.DateUtils;
 import android.util.TypedValue;
 import android.view.KeyEvent;
 import android.view.SurfaceHolder;
@@ -34,7 +36,10 @@ import android.view.WindowManager;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.MediaController;
 import android.widget.ProgressBar;
+import android.widget.ScrollView;
+import android.widget.SeekBar;
 import android.widget.TextView;
 
 import com.juying.medianest.core.policy.BitrateController;
@@ -56,7 +61,6 @@ import com.juying.medianest.core.model.FnException;
 import com.juying.medianest.core.util.Json;
 import com.juying.medianest.core.model.MediaItem;
 import com.juying.medianest.core.policy.NasLevels;
-import com.juying.medianest.ui.OsdKeys;
 import com.juying.medianest.domain.playback.FallbackPlayback;
 import com.juying.medianest.domain.playback.PlaybackCoordinator;
 import com.juying.medianest.domain.usecase.MediaUseCases;
@@ -88,7 +92,7 @@ import java.util.Map;
  * MediaPlayer.setDataSource(Context, Uri, Map) 给原始流带上 Authorization /
  * Play-Link 请求头；老系统自动退回无头的 setDataSource(String)。
  */
-public final class PlayerActivity extends Activity implements SurfaceHolder.Callback {
+public final class PlayerActivity extends PlatformActivity implements SurfaceHolder.Callback {
 
     /** 连续降级重建会话的最大次数；超过后交给回退状态机换播放方式。 */
     private static final int MAX_STALL_RECOVERIES = 3;
@@ -109,36 +113,189 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
     private static final int DECODER_PAD_ROWS = 8;
 
     private SurfaceView surface;
-    private TextView osdTitle;
-    private TextView osdMeta;
     private TextView osdNotice;
     private TextView loading;
     private View loadingIndicator;
     private View seekIndicator;
-    private android.widget.ImageView seekIcon;
     private TextView seekText;
     private boolean seekHeld = false;
     private int seekDirection = 0;
     private int seekHoldSeconds = 0;
     private long lastSeekDownAt = 0L;
-    private final Runnable osdAutoHide = new Runnable() {
-        public void run() { collapseOsd(); }
-    };
-    private View osdPanel;
-    private View osdHeader;
+;
     /** 中心播放/暂停图标：暂停时显示，不参与焦点。 */
-    private ImageView centerPlay;
-    private ImageView playPauseButton;
-    private TextView playerTime;
     /** 字幕容器：libass 渲染的位图覆盖层（双语/花式定位由 libass 原生完成）。 */
     private FrameLayout playerSubtitle;
     /** libass 字幕渲染器：C 层做时间轴/样式解析，Java 层只绘制位图。 */
     private Libass libass;
     /** 承载 libass 位图的视图；不聚焦、不拦截按键。 */
     private android.widget.ImageView subtitleImage;
-    private ProgressBar playerProgress;
     /** 进度条焦点容器：聚焦后 ←→ 拖动定位（进度条本身太细，直接聚焦看不见）。 */
-    private View progressBox;
+    /** 平台 MediaController：根层独立宿主，不进入设计画布。 */
+    private MediaController mediaController;
+    /** 当前播放器系统对话框；同一时刻只保留一个。 */
+    private AlertDialog activeDialog;
+    private FrameLayout controllerHost;
+    private final MediaControlBridge mediaControlBridge = new MediaControlBridge();
+    private final MediaController.MediaPlayerControl mediaControl =
+            new MediaController.MediaPlayerControl() {
+                public boolean canPause() { return prepared; }
+                public boolean canSeekBackward() { return prepared && !liveMode; }
+                public boolean canSeekForward() { return prepared && !liveMode; }
+                public int getBufferPercentage() { return 0; }
+                public int getAudioSessionId() { return 0; }
+                public int getCurrentPosition() {
+                    return (int) Math.min(Integer.MAX_VALUE,
+                            mediaControlBridge.getCurrentPosition());
+                }
+                public int getDuration() {
+                    return (int) Math.min(Integer.MAX_VALUE, mediaControlBridge.getDuration());
+                }
+                public boolean isPlaying() { return mediaControlBridge.isPlaying(); }
+                public void pause() { mediaControlBridge.pause(); }
+                public void seekTo(int pos) { mediaControlBridge.seekTo(pos); }
+                public void start() { mediaControlBridge.start(); }
+            };
+
+    /** API 17 的 MediaPlayerControl 使用 int 毫秒；内部播放状态仍按 long 计算。 */
+    private final class MediaControlBridge {
+        public long getCurrentPosition() {
+            return player == null ? 0L : toAbsolutePositionMs(player.getPositionMs());
+        }
+
+        public long getDuration() {
+            return resolveDurationMs();
+        }
+
+        public boolean isPlaying() {
+            return player != null && prepared && player.isPlaying();
+        }
+
+        public void pause() {
+            if (isPlaying()) togglePlay();
+        }
+
+        public void start() {
+            if (!isPlaying()) togglePlay();
+        }
+
+        public void seekTo(long pos) {
+            long absolute = clampPosition(pos);
+            seekPending = true;
+            pendingSeekPositionMs = absolute;
+            seekStartedAtMs = SystemClock.elapsedRealtime();
+            seekWatchdogGraceUntilMs = seekStartedAtMs + SEEK_COMPLETE_GRACE_MS;
+            lastProgressMs = -1L;
+            stalledTicks = 0;
+            if (!seekApplyScheduled) {
+                seekApplyScheduled = true;
+                ui.postDelayed(applyPendingSeek, SEEK_APPLY_DEBOUNCE_MS);
+            }
+        }
+    }
+
+    /**
+     * 平台 MediaController 默认创建悬浮 Window；改为嵌入播放器根层，
+     * show/hide 只切换可见性，避免悬浮条落在全屏画面之外。
+     */
+    private final class InlineMediaController extends MediaController {
+        private static final int AUTO_HIDE_MS = 3000;
+        private final Runnable autoHide = new Runnable() {
+            public void run() { hide(); }
+        };
+        private final int pauseButtonId;
+        private final int progressId;
+        private final int endTimeId;
+        private final int currentTimeId;
+        private SeekBar progressBar;
+        private TextView endTime;
+        private TextView currentTime;
+        private boolean inlineShowing;
+
+        InlineMediaController(Context context) {
+            super(context);
+            android.content.res.Resources res = context.getResources();
+            pauseButtonId = res.getIdentifier("pause", "id", "android");
+            progressId = res.getIdentifier("mediacontroller_progress", "id", "android");
+            endTimeId = res.getIdentifier("time", "id", "android");
+            currentTimeId = res.getIdentifier("time_current", "id", "android");
+        }
+
+        @Override
+        public void show() {
+            show(AUTO_HIDE_MS);
+        }
+
+        @Override
+        public void show(int timeout) {
+            if (!inlineShowing) {
+                inlineShowing = true;
+                setVisibility(VISIBLE);
+                // 平台 show() 在悬浮模式下才刷新进度与图标；内嵌模式在这里补齐数据。
+                setMediaPlayer(mediaControl);
+                refreshProgress();
+                focusPauseButton();
+            }
+            removeCallbacks(autoHide);
+            if (timeout > 0) postDelayed(autoHide, timeout);
+        }
+
+        @Override
+        public void hide() {
+            inlineShowing = false;
+            removeCallbacks(autoHide);
+            setVisibility(GONE);
+            if (surface != null) surface.requestFocus();
+        }
+
+        @Override
+        public boolean isShowing() {
+            return inlineShowing;
+        }
+
+        @Override
+        public boolean dispatchKeyEvent(KeyEvent event) {
+            if (inlineShowing && event.getAction() == KeyEvent.ACTION_DOWN) {
+                show(AUTO_HIDE_MS);
+            }
+            return super.dispatchKeyEvent(event);
+        }
+
+        private void focusPauseButton() {
+            View root = getChildAt(0);
+            View pause = pauseButtonId != 0 && root != null
+                    ? root.findViewById(pauseButtonId) : null;
+            if (pause == null || !pause.requestFocus()) requestFocus();
+        }
+
+        private void refreshProgress() {
+            View root = getChildAt(0);
+            if (root == null) return;
+            if (progressBar == null && progressId != 0) {
+                progressBar = (SeekBar) root.findViewById(progressId);
+            }
+            if (endTime == null && endTimeId != 0) {
+                endTime = (TextView) root.findViewById(endTimeId);
+            }
+            if (currentTime == null && currentTimeId != 0) {
+                currentTime = (TextView) root.findViewById(currentTimeId);
+            }
+            int position = (int) Math.min(Integer.MAX_VALUE,
+                    mediaControlBridge.getCurrentPosition());
+            int duration = (int) Math.min(Integer.MAX_VALUE, mediaControlBridge.getDuration());
+            if (progressBar != null) {
+                progressBar.setProgress(duration > 0
+                        ? (int) (1000L * position / duration) : 0);
+            }
+            if (endTime != null) {
+                endTime.setText(DateUtils.formatElapsedTime(duration / 1000L));
+            }
+            if (currentTime != null) {
+                currentTime.setText(DateUtils.formatElapsedTime(position / 1000L));
+            }
+        }
+    }
+
     /** 多集片源的兄弟集，起播后异步加载一次；≤1 集时选集相关入口整体隐藏。 */
     private final List<MediaItem> siblingEpisodes = new ArrayList<MediaItem>();
     /** 兄弟集是否已成功读取（失败时按单集处理，不显示选集入口）。 */
@@ -146,80 +303,36 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
     /** 当前播放的是兄弟集里的第几个（-1 表示没对上）。 */
     private int episodeAt = -1;
     /** 影视 / 直播各自唯一允许聚焦的 OSD 控件，按遥控器循环顺序排列。 */
-    private final List<View> osdFocusOrder = new ArrayList<View>();
-    private final List<View> controlButtons = new ArrayList<View>();
     /** 官方 tab_page_view：焦点落到标签行时展开的内容区与列表（音频/倍速）。 */
-    private View osdTabContent;
-    private android.widget.LinearLayout osdTabList;
     /** 选集页：官方是「共 N」+ 数字格（不是纵向列表），单独一组视图。 */
-    private TextView osdEpHeader;
-    private android.widget.LinearLayout osdEpGrid;
-    private View osdEpPrev;
-    private View osdEpNext;
-    private int epPage = 0;
-    private static final int EPISODE_COLUMNS = 15;
-    private static final int EPISODE_PAGE_SIZE = EPISODE_COLUMNS * 2;
-    private int episodeGridColumns = EPISODE_COLUMNS;
     /** 设置页两列：左列参数组、右列子项（204 实测）。 */
-    private android.widget.LinearLayout osdSetLeft;
-    private android.widget.LinearLayout osdSetRight;
     /** 左列固定裁切区（400×364）：5 组共 440px，聚焦低处行时整体上移。 */
-    private View osdSetLeftClip;
     /** 右列固定裁切区（1320×364），内容上移时由它保留可视边界。 */
-    private View osdSetRightClip;
-    private final List<View> setLeftItems = new ArrayList<View>();
     /** 高级页中间列（图像显示/声道/音频直通）的行，用于三列焦点导航。 */
-    private final List<View> setMidItems = new ArrayList<View>();
     /** 高级页右列容器（说明 + 当前副项选项）。 */
-    private android.widget.LinearLayout advancedRight;
-    private int setGroup = 0;
     /** 高级页当前副项：0 图像显示 / 1 声道 / 2 音频直通。 */
-    private int advancedItem = 0;
     /** 片头已跳过一次 / 片尾已触发，避免 500ms tick 重复执行。 */
     private boolean introSkipped = false;
     private boolean outroTriggered = false;
-    private static final String[] SET_GROUPS = {"连播/片头片尾", "画面比例",
-            "播放信息", "解码方式", "高级"};
     /** 设置项持久化（与官方一致：改完立即生效并记住）。 */
     private android.content.SharedPreferences playerPrefs;
     /** 重建设置右列后要把焦点放回的子项文字。 */
-    private String pendingSettingFocus;
     /** 上次停留的设置选项（中列/右列），对应官方原生焦点记忆：标签↓、左列→会回到它。 */
-    private View lastSettingFocus;
     /** 焦点记忆的列与列内下标；右列重建后仍能恢复（官方标签↓回到中列/右列上次项）。 */
-    private int lastSettingCol = 0;
-    private int lastSettingIndex = -1;
-    private final List<View> tabListItems = new ArrayList<View>();
     /** 字幕标签内容区缓存的 NAS 轨道（首次展开时异步读取）。 */
-    private final List<SubtitleTrack> subtitleTracks = new ArrayList<SubtitleTrack>();
-    private boolean subtitleTracksLoading = false;
     /** 上一次字幕轨道读取失败的原因，空态直接上屏，方便电视上排查。 */
-    private String subtitleTracksError = null;
     /** 起播阶段已经读过一次轨道，字幕页直接用缓存，避免再次请求（老机型偶发请求挂死）。 */
-    private boolean subtitleTracksFetched = false;
     /** 本次播放是否已提示过直连缺失内置字幕（官方 dialog_directlink_tip 只弹一次）。 */
-    private boolean directLinkTipShown = false;
     /** 每次加载的令牌，超时/新请求会让旧回调失效。 */
-    private int subtitleLoadToken = 0;
     /** 当前展开内容对应的标签 id；0 表示未展开。 */
-    private int expandedTabId;
     /** 选择后重建列表时要把焦点放回的行下标，-1 表示不指定。 */
-    private int pendingRowFocus = -1;
     /** 标签列表重建中：期间焦点被移除，禁止「焦点离开标签」检查误收起面板。 */
-    private boolean tabsRebuilding = false;
     /** 标签列表项的 id 号段（避开 XML 里已有的 id）。 */
-    private static final int TAB_ITEM_ID_BASE = 0x50000;
     /** 标签行左右顺序（官方 tab_view：选集/画质/字幕/音频/倍速/设置）。 */
-    private static final int[] TAB_IDS = {R.id.btn_episodes, R.id.btn_quality,
-            R.id.btn_subtitle, R.id.tab_audio, R.id.tab_speed, R.id.btn_settings};
     /** 上次停留的标签：OSD 收起后按 ↓ 回到它（官方会直接展开该标签的列表）。 */
-    private int lastTabId = 0;
     /** OSD 当前是否展开；收起时所有 OSD 控件 GONE，焦点只留在画面上。 */
-    private boolean osdVisible = false;
     /** 收起前的有效焦点，唤醒时恢复。 */
-    private View lastOsdFocus;
     /** 菜单弹窗打开期间不收起 OSD，关闭后再重新计时。 */
-    private boolean menuOpen = false;
     /** 直播场景：OSD 只保留线路选择。 */
     private boolean liveMode = false;
     /** NAS 可用画质挡位与直播线路挡位（全部动态，无本地枚举表）。 */
@@ -238,39 +351,20 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
     /** 外部直播 HLS 已交给系统播放器时，内部 MediaPlayer 的超时不应再弹失败框。 */
     private boolean externalLaunched = false;
     /** 官方播放信息浮层（view_play_info）：开启后覆盖画面上，只保留「关闭」可聚焦。 */
-    private View playInfoOverlay = null;
-    private android.widget.LinearLayout playInfoColumns = null;
-    private TextView playInfoClose = null;
-    private boolean playInfoShown = false;
     /** 官方字幕页左列（选择字幕 / 调整字幕）与右列表缩进。 */
-    private View osdSubLeft = null;
-    private TextView osdSubSelectTab = null;
-    private TextView osdSubAdjustTab = null;
     /** 字幕子菜单：0 = 选择字幕，1 = 调整字幕。 */
-    private int subMenu = 0;
     /** 官方字幕调整弹窗（偏移/大小/位置）与参数。 */
-    private View subAdjustOverlay = null;
-    private android.widget.LinearLayout subAdjustPanel = null;
-    private boolean subAdjustShown = false;
-    private int subAdjustKind = 0;
     private long subOffsetMs = 0L;
     private float subScale = 1f;
     private int subYOffset = 0;
     /** libass 无新帧时沿用上一帧位图，但仍需按新参数重排字幕区域。 */
     private final Rect lastSubtitleRect = new Rect();
     private boolean hasLastSubtitleRect = false;
-    private TextView subAdjustValue = null;
     /** 大小列表中与当前档位对应的行，打开面板时把焦点放上去。 */
-    private TextView subSizeTarget = null;
     private static final int ADJ_OFFSET = 0;
     private static final int ADJ_SIZE = 1;
     private static final int ADJ_POSITION = 2;
     /** 同一时刻只允许一个阻塞式错误弹窗，避免连续失败时反复抢走遥控器焦点。 */
-    private View playErrorView = null;
-    private TextView playErrorMsg = null;
-    private TextView btnErrorRetry = null;
-    private TextView btnErrorExit = null;
-    private boolean errorFocusPending = false;
     private Runnable retryOnError = null;
     /** NAS 繁忙等持续性故障时只打断用户一次，后续自动重试不再弹窗。 */
     private boolean fatalShown = false;
@@ -421,22 +515,27 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
     /** 内核启动宽限：超过这个时长仍没有任何取流请求，判定为内核初始化失败。 */
     private static final long ENGINE_START_GRACE_MS = 20000L;
 
+    @Override
+    protected void applyContentTheme() {
+        // onCreate() 和 Manifest 已固定播放器主题；禁止 PlatformActivity 默认内容主题覆盖它。
+    }
+
+    @Override
+    protected boolean usesActionBar() {
+        return false;
+    }
+
+    @Override
     public void onCreate(Bundle savedInstanceState) {
         setTheme(HoloTheme.PLAYER_STYLE);
         requestWindowFeature(Window.FEATURE_NO_TITLE);
         super.onCreate(savedInstanceState);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
                 | WindowManager.LayoutParams.FLAG_FULLSCREEN);
-        setContentView(R.layout.activity_player_holo);
+        setContentView(R.layout.activity_player_native);
 
         surface = (SurfaceView) findViewById(R.id.player_surface);
         extendSurfaceForDecoderPadding();
-        osdTitle = (TextView) findViewById(R.id.osd_title);
-        osdMeta = (TextView) findViewById(R.id.osd_meta);
-        osdNotice = (TextView) findViewById(R.id.osd_notice);
-        loading = (TextView) findViewById(R.id.player_loading);
-        osdPanel = findViewById(R.id.osd_panel);
-        osdHeader = findViewById(R.id.osd_header);
         holder = surface.getHolder();
         holder.addCallback(this);
 
@@ -490,16 +589,10 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
         });
 
         api = App.from(PlayerActivity.this).useCases(cfg);
-        // 必须等 item 解析完再绑定：直播 / 影视的 OSD 控件集合不同
         bindPlayerChrome();
-        // 多集片源：异步读兄弟集，读到后再显示「选集 / 上一集 / 下一集」
+        // 多集片源：异步读兄弟集，读到后选集菜单可用
         loadEpisodeContext();
-        // 官方 OSD：标题只放片名，上一行由 updateOsdMeta 显示分集信息或当前播放规格。
-        osdTitle.setText(item.title == null || item.title.length() == 0
-                ? item.displayTitle() : item.title);
-        updateOsdMeta();
-        // 字幕层是「字幕内容」而不是状态标签：默认无字幕就必须空且不可见。
-        // 过去这里写死「字幕：关闭」并常驻，导致关闭字幕后画面一直挂着提示文字。
+        showNotice(item.displayTitle());
         clearSubtitleLayer();
         loading.setText("正在准备播放方案…");
         showLoading();
@@ -520,7 +613,6 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
     // ------------------------------------------------------------------
 
     private void buildPlan() {
-        directLinkTipShown = false;
         planReady = false;
         final int generation = ++planGeneration;
         jellyfinRoute.reset();
@@ -1051,171 +1143,19 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
         }
     };
 
-    private boolean isErrorPanelShowing() {
-        return playErrorView != null && playErrorView.getVisibility() == View.VISIBLE;
-    }
 
     /** 官方 181 错误面板：全屏覆盖视频层，固定「未知错误」文案 + 重试/退出按钮。
      *  不同失败原因只影响内部日志，面板 UI 本身不随错误类型变化（和官方一致）。 */
-    private void showErrorPanel(FailureReason reason, String detail, Runnable retry) {
-        L.i("Player", "showErrorPanel reason=" + reason + " detail=" + detail);
-        if (isNetworkReason(reason)) {
-            retryOnError = retry;
-            showNetworkUnavailable(new Runnable() {
-                public void run() {
-                    retryError();
-                }
-            });
-            return;
-        }
-        retryOnError = retry;
-        // 错误面板必须盖住 loading（官方无 loading 残留）
-        hideLoading();
-        collapseOsd();
-        if (playErrorView != null) {
-            playErrorView.setVisibility(View.VISIBLE);
-        }
-        if (playErrorMsg != null) {
-            // 官方固定文案 "未知错误"，不按错误类型区分
-            playErrorMsg.setText("未知错误");
-        }
-        // 官方默认焦点在「退出」按钮（tv_exit focused + selected）
-        errorFocusPending = true;
-        if (playErrorView != null) {
-            playErrorView.post(new Runnable() {
-                public void run() { focusErrorPanel(); }
-            });
-        }
-    }
 
-    private void focusErrorPanel() {
-        if (!isErrorPanelShowing() || btnErrorExit == null) {
-            return;
-        }
-        View focused = getCurrentFocus();
-        if (focused != btnErrorRetry && focused != btnErrorExit) {
-            btnErrorExit.requestFocus();
-        }
-        errorFocusPending = false;
-    }
 
-    @Override
-    public void onWindowFocusChanged(boolean hasFocus) {
-        super.onWindowFocusChanged(hasFocus);
-        if (hasFocus && (errorFocusPending || isErrorPanelShowing())) {
-            focusErrorPanel();
-        }
-    }
 
-    private void bindErrorButtonFocus(View button) {
-        button.setOnFocusChangeListener(new View.OnFocusChangeListener() {
-            public void onFocusChange(View v, boolean hasFocus) {
-                v.setSelected(hasFocus);
-            }
-        });
-    }
 
-    private void hideErrorPanel() {
-        retryOnError = null;
-        errorFocusPending = false;
-        if (playErrorView != null) {
-            playErrorView.setVisibility(View.GONE);
-        }
-        if (surface != null) {
-            surface.requestFocus();
-        }
-    }
 
     /** 网络类失败走官方 dialog_net_unavailable（650 宽、图标 + 网络异常 + 重试），
      *  其余失败仍走全屏错误面板。 */
-    private static boolean isNetworkReason(FailureReason reason) {
-        return reason == FailureReason.CONNECTION_FAILED || reason == FailureReason.TIMEOUT
-                || reason == FailureReason.NETWORK_INTERRUPTED;
-    }
 
-    private void showNetworkUnavailable(final Runnable retry) {
-        L.i("Player", "showNetworkUnavailable");
-        hideLoading();
-        final android.app.Dialog d = newOsdDialog();
-        FrameLayout root = dialogRoot(d);
-        LinearLayout panel = new LinearLayout(this);
-        panel.setOrientation(LinearLayout.VERTICAL);
-        panel.setGravity(android.view.Gravity.CENTER_HORIZONTAL);
-        HoloWidgets.setBackground(panel, R.attr.holoPanelBackground);
-        panel.setPadding(38, 48, 38, 68);
-
-        // 网络错误使用 Holo 面板与系统提示图标，不再绘制官方旧版大图。
-        TextView mark = pxText("!", 72, 0xCCFFFFFF);
-        mark.setGravity(android.view.Gravity.CENTER);
-        HoloWidgets.setBackground(mark, R.attr.holoPanelBackground);
-        panel.addView(mark, new LinearLayout.LayoutParams(180, 180));
-
-        TextView title = pxText("网络异常\n请检查网络设置后重试", 34, 0xFFFFFFFF);
-        title.setGravity(android.view.Gravity.CENTER);
-        title.setLineSpacing(6, 1f);
-        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        tlp.topMargin = 30;
-        panel.addView(title, tlp);
-
-        TextView btn = dialogButton("重试", new Runnable() {
-            public void run() {
-                if (retry != null) {
-                    retry.run();
-                }
-            }
-        });
-        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, 68);
-        blp.topMargin = 52;
-        panel.addView(btn, blp);
-
-        root.addView(panel, new FrameLayout.LayoutParams(650,
-                FrameLayout.LayoutParams.WRAP_CONTENT, android.view.Gravity.CENTER));
-        d.show();
-        UiScale.wrapDialog(d);
-        btn.requestFocus();
-    }
 
     /** 官方 dialog_directlink_tip：504 宽、标题 32 + 说明 24 + 「知道了」。 */
-    private void showDirectLinkTip() {
-        if (isFinishing() || osdDialog != null) {
-            return;
-        }
-        final android.app.Dialog d = newOsdDialog();
-        FrameLayout root = dialogRoot(d);
-        LinearLayout panel = new LinearLayout(this);
-        panel.setOrientation(LinearLayout.VERTICAL);
-        HoloWidgets.setBackground(panel, R.attr.holoPanelBackground);
-        panel.setPadding(32, 32, 32, 32);
-
-        TextView title = pxText("直连播放缺失内置字幕", 32, 0xCCFFFFFF);
-        title.setTypeface(Typeface.DEFAULT_BOLD);
-        panel.addView(title, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
-
-        TextView body = pxText("由于网盘方的限制，直连转码播放时可能无法获取内置字幕列表。"
-                + "如需切换内置字幕，请切换播放方式为“NAS 代理播放”。", 24, 0x99FFFFFF);
-        body.setTypeface(Typeface.DEFAULT_BOLD);
-        body.setLineSpacing(8, 1f);
-        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        blp.topMargin = 16;
-        panel.addView(body, blp);
-
-        TextView btn = dialogButton("知道了", null);
-        LinearLayout.LayoutParams okLp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, 66);
-        okLp.topMargin = 43;
-        panel.addView(btn, okLp);
-
-        root.addView(panel, new FrameLayout.LayoutParams(504,
-                FrameLayout.LayoutParams.WRAP_CONTENT, android.view.Gravity.CENTER));
-        d.show();
-        UiScale.wrapDialog(d);
-        btn.requestFocus();
-        L.i("Osd", "directlink tip shown");
-    }
 
     private void retryError() {
         hideErrorPanel();
@@ -1227,7 +1167,7 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
     }
 
     private boolean shouldShowFatal(String detail) {
-        if (fatalShown || isErrorPanelShowing()) {
+        if (fatalShown) {
             L.w("Player", "失败已提示，自动重试不再打断遥控器：" + detail);
             return false;
         }
@@ -1384,7 +1324,6 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
         currentPlaylistUrl = c.url;
         clockPlaylistUrl = withoutLocalPlaylistQueries(c.url);
         lastCandidate = c;
-        updateOsdMeta();
         showLoading();
         loading.setText("正在打开 " + c.source.label() + "…");
         try {
@@ -1420,8 +1359,6 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
                     }
                 }
             }
-            // 内核能力决定 OSD 标签与设置项：换内核后立刻重算可见性
-            applyOsdMode();
             final int gen = ++prepareGeneration;
             prepareStartedAt = System.currentTimeMillis();
             L.i("Player", "播放内核=" + engine.name() + " sdk=" + android.os.Build.VERSION.SDK_INT
@@ -1449,9 +1386,6 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
                             player.pause();
                         } catch (Throwable ignored) {
                         }
-                        if (centerPlay != null) {
-                            centerPlay.setVisibility(View.VISIBLE);
-                        }
                     }
                     lastProgressMs = -1L;
                     stalledTicks = 0;
@@ -1461,10 +1395,8 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
                     // 起播定位由内核在 open() 内完成，这里清空续播锚点
                     resumeAtMs = 0L;
                     hideLoading();
-                    updateOsdMeta();
-                    syncPlayPauseButton();
-                    // 转码方案说明只在起播阶段有意义；起播后它与 osdMeta 重复，清空
-                    osdNotice.setText("");
+                    // 转码方案说明只在起播阶段有意义
+                    noticeClear.run();
                     if (fallback != null) {
                         fallback.onPlaybackStarted();
                     }
@@ -1599,7 +1531,6 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
                     if (width > 0 && height > 0) {
                         subtitleStorageW = width;
                         subtitleStorageH = height;
-                        updateOsdMeta();
                         L.i("Player", "视频分辨率 " + width + "x" + height
                                 + "（字幕画布基准，字幕 scale=1）");
                     }
@@ -1844,17 +1775,6 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
         }
     }
 
-    private void showSeekIndicator(int seconds) {
-        if (seekIndicator == null || seekIcon == null || seekText == null) {
-            return;
-        }
-        boolean forward = seconds > 0;
-        seekIcon.setImageResource(forward ? android.R.drawable.ic_media_ff : android.R.drawable.ic_media_rew);
-        seekText.setText((forward ? "快进 " : "快退 ") + Math.abs(seconds) + " 秒");
-        seekIndicator.setVisibility(View.VISIBLE);
-        ui.removeCallbacks(seekIndicatorClear);
-        ui.postDelayed(seekIndicatorClear, 1200L);
-    }
 
     private final Runnable seekIndicatorClear = new Runnable() {
         public void run() {
@@ -1903,17 +1823,11 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
         seekApplyScheduled = false;
     }
 
-    private void showNotice(String text) {
-        osdNotice.setText(text);
-        // 内部提示不主动唤醒 OSD；与官方一致 2.5 秒后自动消失
-        ui.removeCallbacks(noticeClear);
-        ui.postDelayed(noticeClear, 2500L);
-    }
 
     private final Runnable noticeClear = new Runnable() {
         public void run() {
             if (osdNotice != null) {
-                osdNotice.setText("");
+                osdNotice.setVisibility(View.GONE);
             }
         }
     };
@@ -1923,75 +1837,36 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
     // ------------------------------------------------------------------
 
     private void bindPlayerChrome() {
-        playerTime = (TextView) findViewById(R.id.player_time);
         loadingIndicator = findViewById(R.id.player_loading_indicator);
+        loading = (TextView) findViewById(R.id.player_loading);
         seekIndicator = findViewById(R.id.player_seek_indicator);
-        seekIcon = (ImageView) findViewById(R.id.player_seek_icon);
-        seekText = (TextView) findViewById(R.id.player_seek_text);
+        seekText = (TextView) findViewById(R.id.player_seek_indicator);
+        osdNotice = (TextView) findViewById(R.id.osd_notice);
         playerSubtitle = (FrameLayout) findViewById(R.id.player_subtitle);
-        // libass 位图承载层：初始 match_parent，出帧后收缩成「字幕脏区」大小，
-        // 只贴那一小块，避免每帧上传/合成整屏 1920x1080。
-        subtitleImage = new android.widget.ImageView(this);
-        FrameLayout.LayoutParams subLp = new FrameLayout.LayoutParams(
+        subtitleImage = new ImageView(this);
+        playerSubtitle.addView(subtitleImage, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.MATCH_PARENT);
-        subLp.gravity = android.view.Gravity.TOP | android.view.Gravity.LEFT;
-        subtitleImage.setLayoutParams(subLp);
-        subtitleImage.setScaleType(android.widget.ImageView.ScaleType.FIT_XY);
+                FrameLayout.LayoutParams.MATCH_PARENT));
+        subtitleImage.setScaleType(ImageView.ScaleType.FIT_XY);
         subtitleImage.setFocusable(false);
         subtitleImage.setClickable(false);
-        playerSubtitle.addView(subtitleImage);
-        playerProgress = (ProgressBar) findViewById(R.id.player_progress);
-        progressBox = findViewById(R.id.player_progress_box);
-        // OSD 收起后把焦点交回画面，按上/下键即可重新唤出控制栏
-        surface.setFocusable(true);
-        surface.setFocusableInTouchMode(true);
 
-        bindControl(R.id.player_play_pause, new View.OnClickListener() {
-            @Override
-            public void onClick(View v) { togglePlay(); }
+        controllerHost = (FrameLayout) findViewById(R.id.player_controller_host);
+        mediaController = new InlineMediaController(this);
+        mediaController.setMediaPlayer(mediaControl);
+        mediaController.setAnchorView(controllerHost);
+        ViewGroup floatingParent = (ViewGroup) mediaController.getParent();
+        if (floatingParent != null) floatingParent.removeView(mediaController);
+        controllerHost.addView(mediaController, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                android.view.Gravity.BOTTOM));
+        mediaController.setPrevNextListeners(new View.OnClickListener() {
+            public void onClick(View v) { switchEpisode(-1); }
+        }, new View.OnClickListener() {
+            public void onClick(View v) { switchEpisode(1); }
         });
-        bindControl(R.id.player_rewind, new View.OnClickListener() {
-            @Override
-            public void onClick(View v) { seekBy(-10, true, -10); }
-        });
-        bindControl(R.id.player_forward, new View.OnClickListener() {
-            @Override
-            public void onClick(View v) { seekBy(10, true, 10); }
-        });
-        bindControl(R.id.btn_episodes, new View.OnClickListener() {
-            public void onClick(View v) { showEpisodesMenu(); }
-        });
-        bindControl(R.id.btn_quality, new View.OnClickListener() {
-            public void onClick(View v) { showQualityMenu(); }
-        });
-        bindControl(R.id.btn_subtitle, new View.OnClickListener() {
-            public void onClick(View v) { showSubtitleMenu(); }
-        });
-        bindControl(R.id.btn_settings, new View.OnClickListener() {
-            public void onClick(View v) { showOptions(); }
-        });
-        // 官方标签行「音频 / 倍速」：焦点落到标签即展开下方内容区（tab_page_view）
-        bindControl(R.id.tab_audio, new View.OnClickListener() {
-            public void onClick(View v) {
-                expandTab(R.id.tab_audio);
-            }
-        });
-        bindControl(R.id.tab_speed, new View.OnClickListener() {
-            public void onClick(View v) {
-                expandTab(R.id.tab_speed);
-            }
-        });
-        osdTabContent = findViewById(R.id.osd_tab_content);
-        osdTabList = (android.widget.LinearLayout) findViewById(R.id.osd_tab_list);
-        osdEpHeader = (TextView) findViewById(R.id.osd_ep_header);
-        osdEpGrid = (android.widget.LinearLayout) findViewById(R.id.osd_ep_grid);
-        osdEpPrev = findViewById(R.id.osd_ep_prev);
-        osdEpNext = findViewById(R.id.osd_ep_next);
-        osdSetLeft = (android.widget.LinearLayout) findViewById(R.id.osd_set_left);
-        osdSetRight = (android.widget.LinearLayout) findViewById(R.id.osd_set_right);
-        osdSetLeftClip = findViewById(R.id.osd_set_left_clip);
-        osdSetRightClip = findViewById(R.id.osd_set_right_clip);
+
         playerPrefs = getSharedPreferences("player_settings", MODE_PRIVATE);
         subOffsetMs = Math.max(-30000L, Math.min(30000L,
                 playerPrefs.getLong("subtitle_offset_ms", 0L)));
@@ -1999,360 +1874,23 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
                 playerPrefs.getFloat("subtitle_scale", 1f)));
         subYOffset = Math.max(-400, Math.min(400,
                 playerPrefs.getInt("subtitle_y_offset", 0)));
-        if (surface != null) {
-            applySurfaceAspect(playerPrefs.getString("aspect", "默认"));
-        }
-        osdEpPrev.setOnClickListener(new View.OnClickListener() {
-            public void onClick(View v) {
-                if (epPage > 0) {
-                    epPage--;
-                    buildEpisodeGrid();
-                    if (!tabListItems.isEmpty()) {
-                        tabListItems.get(0).requestFocus();
-                    }
-                }
-            }
-        });
-        osdEpNext.setOnClickListener(new View.OnClickListener() {
-            public void onClick(View v) {
-                if ((epPage + 1) * EPISODE_PAGE_SIZE < siblingEpisodes.size()) {
-                    epPage++;
-                    buildEpisodeGrid();
-                    if (!tabListItems.isEmpty()) {
-                        tabListItems.get(0).requestFocus();
-                    }
-                }
-            }
-        });
-        // 标签行任一标签获得焦点 → 记住它并展开其内容；焦点离开标签行/列表 → 收起
-        for (int i = 0; i < TAB_IDS.length; i++) {
-            final View tab = findViewById(TAB_IDS[i]);
-            if (tab == null) {
-                continue;
-            }
-            tab.setOnFocusChangeListener(new View.OnFocusChangeListener() {
-                public void onFocusChange(View v, boolean hasFocus) {
-                    if (hasFocus) {
-                        lastTabId = v.getId();
-                        expandTab(v.getId());
-                    } else {
-                        ui.postDelayed(new Runnable() {
-                            public void run() {
-                                collapseTabsIfFocusLeft();
-                            }
-                        }, 32);
-                    }
-                }
-            });
-        }
-        // 中心播放/暂停图标：暂停时显示，不参与焦点
-        centerPlay = (ImageView) findViewById(R.id.player_center_play);
-        playPauseButton = (ImageView) findViewById(R.id.player_play_pause);
-        syncPlayPauseButton();
-
-        // 唯一一份焦点顺序表；relinkFocus 会按「仍存在 + 可见 + 可聚焦 + 可用」实时过滤，
-        // 已移除或按场景隐藏的控件永远不会被焦点命中。
-        osdFocusOrder.clear();
-        int[] rowOrder = {R.id.player_play_pause, R.id.player_rewind, R.id.player_forward,
-                R.id.player_progress_box, R.id.btn_episodes, R.id.btn_quality,
-                R.id.btn_subtitle, R.id.tab_audio, R.id.tab_speed, R.id.btn_settings};
-        for (int i = 0; i < rowOrder.length; i++) {
-            View v = findViewById(rowOrder[i]);
-            if (v != null && !osdFocusOrder.contains(v)) {
-                osdFocusOrder.add(v);
-            }
-        }
-        applyOsdMode();
-        relinkFocus();
-        // 官方 181 播放错误面板：全屏覆盖视频，图标 + 消息 + 重试/退出。
-        // 默认 gone，只有 fatal/error 时显示；默认焦点在「退出」。
-        playErrorView = findViewById(R.id.play_error_view);
-        playErrorMsg = (TextView) findViewById(R.id.tv_error_msg);
-        btnErrorRetry = (TextView) findViewById(R.id.tv_retry);
-        btnErrorExit = (TextView) findViewById(R.id.tv_exit);
-        if (btnErrorRetry != null) {
-            bindErrorButtonFocus(btnErrorRetry);
-            btnErrorRetry.setOnClickListener(new View.OnClickListener() {
-                public void onClick(View v) {
-                    retryError();
-                }
-            });
-        }
-        if (btnErrorExit != null) {
-            bindErrorButtonFocus(btnErrorExit);
-            btnErrorExit.setOnClickListener(new View.OnClickListener() {
-                public void onClick(View v) {
-                    exitPlayer();
-                }
-            });
-            // 官方默认焦点在退出，且 selected=true 让按钮显示选中态
-            btnErrorExit.setSelected(true);
-        }
-        // 官方播放信息浮层：标题 + 「关闭」按钮 + 动态列（view_play_info）。
-        playInfoOverlay = findViewById(R.id.play_info_overlay);
-        playInfoColumns = (android.widget.LinearLayout) findViewById(R.id.play_info_columns);
-        playInfoClose = (TextView) findViewById(R.id.play_info_close);
-        if (playInfoClose != null) {
-            playInfoClose.setOnClickListener(new View.OnClickListener() {
-                public void onClick(View v) {
-                    playerPrefs.edit().putBoolean("info_overlay", false).commit();
-                    hidePlayInfo();
-                    if (expandedTabId == R.id.btn_settings) {
-                        buildSettingOptions();
-                    }
-                }
-            });
-        }
-        // 官方字幕页左列：选择字幕 / 调整字幕（400×80 两行）
-        osdSubLeft = findViewById(R.id.osd_sub_left);
-        osdSubSelectTab = (TextView) findViewById(R.id.osd_sub_tab_select);
-        osdSubAdjustTab = (TextView) findViewById(R.id.osd_sub_tab_adjust);
-        if (osdSubSelectTab != null) {
-            osdSubSelectTab.setOnClickListener(new View.OnClickListener() {
-                public void onClick(View v) {
-                    subMenu = 0;
-                    pendingRowFocus = 0;
-                    rebuildTabList();
-                }
-            });
-            osdSubAdjustTab.setOnClickListener(new View.OnClickListener() {
-                public void onClick(View v) {
-                    subMenu = 1;
-                    pendingRowFocus = 0;
-                    rebuildTabList();
-                }
-            });
-        }
-        subAdjustOverlay = findViewById(R.id.sub_adjust_overlay);
-        subAdjustPanel = (android.widget.LinearLayout) findViewById(R.id.sub_adjust_panel);
-        // 官方进入播放时 OSD 不展开（204 实测），按上/下键才唤出
-        if (surface != null) {
-            surface.requestFocus();
-        }
+        applySurfaceAspect(playerPrefs.getString("aspect", "默认"));
+        surface.setFocusable(true);
+        surface.setFocusableInTouchMode(true);
+        surface.requestFocus();
     }
 
     /** 影视 OSD 显示全部可用控件；直播仅保留播放/暂停与画质/线路。 */
-    private void applyOsdMode() {
-        String t = item == null || item.mediaType == null ? "" : item.mediaType.toLowerCase();
-        liveMode = t.indexOf("live") >= 0 || t.indexOf("channel") >= 0;
-        boolean vod = !liveMode;
-        progressBox.setVisibility(vod ? View.VISIBLE : View.GONE);
-        playerTime.setVisibility(vod ? View.VISIBLE : View.GONE);
-        playerProgress.setVisibility(vod ? View.VISIBLE : View.GONE);
-        osdMeta.setVisibility(vod ? View.VISIBLE : View.GONE);
-        // 倍速按内核能力隐藏；内核不支持时同时收掉已展开面板与焦点记忆。
-        boolean speedSupported = player != null && player.supportsSpeed();
-        findViewById(R.id.player_rewind).setVisibility(vod ? View.VISIBLE : View.GONE);
-        findViewById(R.id.player_forward).setVisibility(vod ? View.VISIBLE : View.GONE);
-        findViewById(R.id.btn_episodes).setVisibility(vod ? View.VISIBLE : View.GONE);
-        findViewById(R.id.btn_quality).setVisibility(View.VISIBLE);
-        findViewById(R.id.btn_subtitle).setVisibility(vod ? View.VISIBLE : View.GONE);
-        findViewById(R.id.tab_audio).setVisibility(vod ? View.VISIBLE : View.GONE);
-        findViewById(R.id.tab_speed).setVisibility(vod && speedSupported ? View.VISIBLE : View.GONE);
-        findViewById(R.id.btn_settings).setVisibility(vod ? View.VISIBLE : View.GONE);
-        if (!speedSupported) {
-            if (expandedTabId == R.id.tab_speed) {
-                collapseTabs();
-            }
-            if (lastTabId == R.id.tab_speed) {
-                lastTabId = R.id.tab_audio;
-            }
-        }
-        relinkFocus();
-    }
 
     /** 兜底焦点链：只在当前显示、可聚焦且可用的控件之间循环。 */
-    private void relinkFocus() {
-        List<View> visible = new ArrayList<View>();
-        for (int i = 0; i < osdFocusOrder.size(); i++) {
-            View v = osdFocusOrder.get(i);
-            if (v.isShown() && v.isFocusable() && v.isEnabled()) {
-                visible.add(v);
-            }
-        }
-        for (int i = 0; i < osdFocusOrder.size(); i++) {
-            View v = osdFocusOrder.get(i);
-            if (!visible.contains(v)) {
-                v.setNextFocusLeftId(View.NO_ID);
-                v.setNextFocusRightId(View.NO_ID);
-                v.setNextFocusUpId(View.NO_ID);
-                v.setNextFocusDownId(View.NO_ID);
-                continue;
-            }
-            int at = visible.indexOf(v);
-            int prev = visible.get(at > 0 ? at - 1 : visible.size() - 1).getId();
-            int next = visible.get(at + 1 < visible.size() ? at + 1 : 0).getId();
-            v.setNextFocusLeftId(prev);
-            v.setNextFocusUpId(prev);
-            v.setNextFocusRightId(next);
-            v.setNextFocusDownId(next);
-        }
-    }
 
     /** 展开标签内容区（官方 tab_page_view）：选集 / 画质 / 字幕 / 音频 / 倍速。 */
-    private void expandTab(int tabId) {
-        if (liveMode || osdTabContent == null) {
-            return;
-        }
-        if (tabId != R.id.btn_episodes && tabId != R.id.btn_quality
-                && tabId != R.id.btn_subtitle && tabId != R.id.tab_audio
-                && tabId != R.id.tab_speed && tabId != R.id.btn_settings) {
-            collapseTabs();
-            return;
-        }
-        if (expandedTabId == tabId) {
-            return;
-        }
-        expandedTabId = tabId;
-        resetOsdAutoHide();
-        // 字幕页左列（选择字幕/调整字幕）只在字幕标签出现，切到其他标签要收起
-        applySubtitlePanelInsets();
-        osdTabContent.setVisibility(View.VISIBLE);
-        osdTabList.removeAllViews();
-        osdEpGrid.removeAllViews();
-        tabListItems.clear();
-        // 官方两页列表首行同为 y=676（204 实测：列表 636 + 40），行高 80、行距 88
-        osdTabList.setPadding(0, 40, 0, 0);
-        boolean episodes = tabId == R.id.btn_episodes;
-        boolean settings = tabId == R.id.btn_settings;
-        osdTabList.setVisibility(episodes || settings ? View.GONE : View.VISIBLE);
-        osdSetLeftClip.setVisibility(settings ? View.VISIBLE : View.GONE);
-        osdSetRightClip.setVisibility(settings ? View.VISIBLE : View.GONE);
-        if (!settings) {
-            // 离开设置页时清掉列状态，否则选集数字格会被 settingsColumn() 当成选项列
-            setLeftItems.clear();
-            setMidItems.clear();
-            advancedRight = null;
-            lastSettingFocus = null;
-            lastSettingCol = 0;
-            lastSettingIndex = -1;
-            osdSetLeft.setTranslationY(0);
-            osdSetRight.setTranslationY(0);
-        }
-        if (episodes) {
-            epPage = Math.max(0, episodeAt / EPISODE_PAGE_SIZE);
-            buildEpisodeGrid();
-            pendingRowFocus = episodeAt >= 0 ? episodeAt % EPISODE_PAGE_SIZE : 0;
-        } else if (settings) {
-            osdEpHeader.setVisibility(View.GONE);
-            osdEpGrid.setVisibility(View.GONE);
-            osdEpPrev.setVisibility(View.GONE);
-            osdEpNext.setVisibility(View.GONE);
-            buildSettingsPanel();
-        } else {
-            osdEpHeader.setVisibility(View.GONE);
-            osdEpGrid.setVisibility(View.GONE);
-            osdEpPrev.setVisibility(View.GONE);
-            osdEpNext.setVisibility(View.GONE);
-            if (tabId == R.id.btn_quality) {
-                buildQualityRows();
-            } else if (tabId == R.id.btn_subtitle) {
-                buildSubtitleRows();
-            } else if (tabId == R.id.tab_audio) {
-                buildAudioRows();
-            } else if (tabId == R.id.tab_speed) {
-                buildSpeedRows();
-            }
-        }
-        View tab = findViewById(tabId);
-        if (!tabListItems.isEmpty()) {
-            tab.setNextFocusDownId(tabListItems.get(0).getId());
-            for (int i = 0; i < tabListItems.size(); i++) {
-                View row = tabListItems.get(i);
-                row.setNextFocusUpId(tabId);
-                row.setNextFocusLeftId(View.NO_ID);
-                row.setNextFocusRightId(View.NO_ID);
-                row.setNextFocusDownId(i + 1 < tabListItems.size()
-                        ? tabListItems.get(i + 1).getId() : row.getId());
-            }
-        }
-        if (pendingRowFocus >= 0 && pendingRowFocus < tabListItems.size()) {
-            tabListItems.get(pendingRowFocus).requestFocus();
-        }
-        pendingRowFocus = -1;
-        if (tabId == R.id.btn_episodes) {
-            linkEpisodeFocus();
-        }
-    }
 
     /** 焦点离开标签行与列表就收起（从标签移到列表项时不会收起）。 */
-    private void collapseTabsIfFocusLeft() {
-        if (tabsRebuilding) {
-            return;
-        }
-        View f = getCurrentFocus();
-        if (f == null || f.getParent() == null) {
-            // 焦点短暂丢失（列表重建瞬间）时不要收起，交给重建逻辑恢复焦点
-            return;
-        }
-        if (tabListItems.contains(f) || isTabView(f)) {
-            return;
-        }
-        collapseTabs();
-    }
 
-    private boolean isTabView(View v) {
-        if (v == null) {
-            return false;
-        }
-        for (int i = 0; i < TAB_IDS.length; i++) {
-            if (v.getId() == TAB_IDS[i]) {
-                return true;
-            }
-        }
-        return false;
-    }
 
-    private void collapseTabs() {
-        if (expandedTabId == 0) {
-            return;
-        }
-        expandedTabId = 0;
-        if (osdTabList != null) {
-            osdTabList.removeAllViews();
-        }
-        if (osdEpGrid != null) {
-            osdEpGrid.removeAllViews();
-            osdEpGrid.setVisibility(View.GONE);
-            osdEpHeader.setVisibility(View.GONE);
-            osdEpPrev.setVisibility(View.GONE);
-            osdEpNext.setVisibility(View.GONE);
-        }
-        if (osdSetLeft != null) {
-            osdSetLeft.removeAllViews();
-            osdSetRight.removeAllViews();
-            osdSetLeftClip.setVisibility(View.GONE);
-            osdSetRightClip.setVisibility(View.GONE);
-            osdSetLeft.setTranslationY(0);
-            osdSetRight.setTranslationY(0);
-            setLeftItems.clear();
-        }
-        tabListItems.clear();
-        if (osdTabContent != null) {
-            osdTabContent.setVisibility(View.GONE);
-        }
-        relinkFocus();
-    }
 
     /** OSD 标题上一行：优先显示分集信息，没有时显示当前候选流的分辨率与编码。 */
-    private void updateOsdMeta() {
-        if (osdMeta == null || item == null) {
-            return;
-        }
-        // 官方上一行是「第 6 季 · 第 1 集 · Steel Ball Run」：分集信息 + 副标题
-        String ep = "";
-        if (item.seasonCount > 0 || item.episodeCount > 0) {
-            ep = getString(R.string.season_label, item.seasonCount) + " · "
-                    + getString(R.string.episode_label, item.episodeCount);
-            if (item.subtitle != null && item.subtitle.length() > 0) {
-                ep = ep + " · " + item.subtitle;
-            }
-        } else if (item.subtitle != null && item.subtitle.length() > 0) {
-            ep = item.subtitle;
-        }
-        String technical = currentTechnicalLine();
-        osdMeta.setText(ep.length() > 0 ? ep + " · " + technical : technical);
-    }
 
     /** 当前实际候选流的分辨率与视频编码；不再回退展示原片规格。 */
     private String currentTechnicalLine() {
@@ -2389,279 +1927,18 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
     }
 
     /** 选集页：每行 15 集、每页最多两行，当前集用选中态标记。 */
-    private void buildEpisodeGrid() {
-        osdEpGrid.removeAllViews();
-        tabListItems.clear();
-        osdEpGrid.setVisibility(View.VISIBLE);
-        osdEpHeader.setVisibility(View.VISIBLE);
-        if (!episodesLoaded) {
-            osdEpHeader.setText("正在读取剧集…");
-            osdEpPrev.setVisibility(View.GONE);
-            osdEpNext.setVisibility(View.GONE);
-            osdEpPrev.setFocusable(false);
-            osdEpNext.setFocusable(false);
-            return;
-        }
-        int total = siblingEpisodes.size();
-        osdEpHeader.setText("共 " + total);
-        int pages = total == 0 ? 0 : (total + EPISODE_PAGE_SIZE - 1) / EPISODE_PAGE_SIZE;
-        if (epPage >= pages) {
-            epPage = Math.max(0, pages - 1);
-        }
-        boolean hasPrev = total > 0 && epPage > 0;
-        boolean hasNext = total > 0 && (epPage + 1) * EPISODE_PAGE_SIZE < total;
-        osdEpPrev.setVisibility(hasPrev ? View.VISIBLE : View.GONE);
-        osdEpNext.setVisibility(hasNext ? View.VISIBLE : View.GONE);
-        osdEpPrev.setFocusable(hasPrev);
-        osdEpNext.setFocusable(hasNext);
-        int from = epPage * EPISODE_PAGE_SIZE;
-        int to = Math.min(total, from + EPISODE_PAGE_SIZE);
-        int pageCount = to - from;
-        episodeGridColumns = Math.max(1, Math.min(EPISODE_COLUMNS, pageCount));
-        int availableWidth = UiScale.DESIGN_WIDTH - UiScale.fromDp(42);
-        int cellGap = 12;
-        if (episodeGridColumns > 1) {
-            int fittedGap = (availableWidth - 102 * episodeGridColumns)
-                    / (episodeGridColumns - 1);
-            cellGap = Math.max(12, Math.min(22, fittedGap));
-        }
-        int cellWidth = pageCount == 0 ? 102
-                : Math.min(102, (availableWidth - cellGap * (episodeGridColumns - 1))
-                        / episodeGridColumns);
-        LinearLayout row = null;
-        for (int i = from; i < to; i++) {
-            if ((i - from) % EPISODE_COLUMNS == 0) {
-                row = new LinearLayout(this);
-                row.setOrientation(LinearLayout.HORIZONTAL);
-                android.widget.LinearLayout.LayoutParams rowLp =
-                        new android.widget.LinearLayout.LayoutParams(
-                                ViewGroup.LayoutParams.WRAP_CONTENT, 64);
-                rowLp.topMargin = i == from ? 0 : 12;
-                osdEpGrid.addView(row, rowLp);
-            }
-            final MediaItem ep = siblingEpisodes.get(i);
-            final TextView cell = new TextView(this);
-            int number = ep.episodeCount > 0 ? ep.episodeCount : i + 1;
-            cell.setText(String.valueOf(number));
-            cell.setTextSize(TypedValue.COMPLEX_UNIT_PX, 26);
-            cell.setGravity(android.view.Gravity.CENTER);
-            cell.setFocusable(true);
-            cell.setFocusableInTouchMode(true);
-            cell.setClickable(true);
-            cell.setId(TAB_ITEM_ID_BASE + i);
-            final boolean selected = i == episodeAt;
-            // 当前集用选中态标记；焦点描边由 Holo row selector 独立负责。
-            cell.setTextColor(getResources().getColorStateList(R.color.holo_text_selector));
-            cell.setSelected(selected);
-            HoloWidgets.setBackground(cell, R.attr.holoRowBackground);
-            android.widget.LinearLayout.LayoutParams lp =
-                    new android.widget.LinearLayout.LayoutParams(cellWidth, 64);
-            lp.rightMargin = cellGap;
-            row.addView(cell, lp);
-            cell.setOnClickListener(new View.OnClickListener() {
-                public void onClick(View v) {
-                    openEpisode(ep);
-                }
-            });
-            tabListItems.add(cell);
-        }
-        linkEpisodeFocus();
-    }
 
-    private boolean isEpisodeArrow(View view) {
-        return view == osdEpPrev || view == osdEpNext;
-    }
 
-    private void linkEpisodeFocus() {
-        if (osdEpPrev == null || osdEpNext == null || tabListItems.isEmpty()) {
-            return;
-        }
-        View first = tabListItems.get(0);
-        View last = tabListItems.get(tabListItems.size() - 1);
-        boolean hasPrev = osdEpPrev.getVisibility() == View.VISIBLE;
-        boolean hasNext = osdEpNext.getVisibility() == View.VISIBLE;
-        first.setNextFocusLeftId(hasPrev ? osdEpPrev.getId() : View.NO_ID);
-        last.setNextFocusRightId(hasNext ? osdEpNext.getId() : View.NO_ID);
-        osdEpPrev.setNextFocusRightId(first.getId());
-        osdEpPrev.setNextFocusDownId(first.getId());
-        osdEpPrev.setNextFocusUpId(R.id.btn_episodes);
-        osdEpNext.setNextFocusLeftId(last.getId());
-        osdEpNext.setNextFocusDownId(last.getId());
-        osdEpNext.setNextFocusUpId(R.id.btn_episodes);
-    }
 
     /** 设置页：左列参数组（40px 图标槽 + 文字，行距 88），右列按选中组渲染子项。 */
-    private void buildSettingsPanel() {
-        osdSetLeft.removeAllViews();
-        osdSetLeft.setTranslationY(0);
-        osdSetRight.removeAllViews();
-        setLeftItems.clear();
-        tabListItems.clear();
-        lastSettingFocus = null;
-        lastSettingCol = 0;
-        lastSettingIndex = -1;
-        final String[] icons = {"⇄", "▭", "≡", "▤", "⚙"};
-        for (int i = 0; i < SET_GROUPS.length; i++) {
-            final int group = i;
-            android.widget.LinearLayout row = new android.widget.LinearLayout(this);
-            android.widget.LinearLayout.LayoutParams glp =
-                    new android.widget.LinearLayout.LayoutParams(
-                            android.widget.LinearLayout.LayoutParams.MATCH_PARENT, 80);
-            glp.bottomMargin = 8;
-            row.setLayoutParams(glp);
-            row.setOrientation(android.widget.LinearLayout.HORIZONTAL);
-            row.setGravity(android.view.Gravity.CENTER_VERTICAL);
-            row.setPadding(36, 0, 0, 0);
-            row.setId(TAB_ITEM_ID_BASE + 200 + i);
-            row.setFocusable(true);
-            row.setFocusableInTouchMode(true);
-            row.setClickable(true);
-            final TextView icon = new TextView(this);
-            icon.setText(icons[i]);
-            icon.setTextSize(TypedValue.COMPLEX_UNIT_PX, 24);
-            icon.setGravity(android.view.Gravity.CENTER);
-            row.addView(icon, new android.widget.LinearLayout.LayoutParams(40, 40));
-            final TextView label = new TextView(this);
-            label.setText(SET_GROUPS[i]);
-            label.setTextSize(TypedValue.COMPLEX_UNIT_PX, 22);
-            label.setIncludeFontPadding(false);
-            label.setGravity(android.view.Gravity.CENTER_VERTICAL);
-            row.addView(label, new android.widget.LinearLayout.LayoutParams(
-                    android.widget.LinearLayout.LayoutParams.WRAP_CONTENT, 49));
-            icon.setTextColor(getResources().getColorStateList(R.color.holo_text_selector));
-            label.setTextColor(getResources().getColorStateList(R.color.holo_text_selector));
-            HoloWidgets.inheritParentState(icon, label);
-            row.setSelected(i == setGroup);
-            HoloWidgets.setBackground(row, R.attr.holoRowBackground);
-            row.setOnFocusChangeListener(new View.OnFocusChangeListener() {
-                public void onFocusChange(View v, boolean hasFocus) {
-                    // 官方左列随焦点切换右侧选项（无需按确认）
-                    if (hasFocus && setGroup != group) {
-                        setGroup = group;
-                        // 切换参数组后官方回到该组首项，不沿用上一组的记忆
-                        lastSettingFocus = null;
-                        lastSettingCol = 0;
-                        lastSettingIndex = -1;
-                        buildSettingOptions();
-                    }
-                    // 每次焦点变化重刷整列：官方焦点条是唯一白底，选中组只用品牌蓝文字
-                    applyLeftRowStyles();
-                    if (hasFocus) {
-                        // 官方 ScrollView：焦点不在首组时整列上移 78px（实测行位 686/774/862/950）
-                        final View target = v;
-                        osdSetLeft.post(new Runnable() {
-                            public void run() {
-                                scrollSettingRowIntoView(target);
-                            }
-                        });
-                    }
-                }
-            });
-            row.setOnClickListener(new View.OnClickListener() {
-                public void onClick(View v) {
-                    setGroup = group;
-                    buildSettingOptions();
-                }
-            });
-            osdSetLeft.addView(row);
-            setLeftItems.add(row);
-            tabListItems.add(row);
-        }
-        buildSettingOptions();
-    }
 
-    private void buildSettingOptions() {
-        for (int i = tabListItems.size() - 1; i >= 0; i--) {
-            if (!setLeftItems.contains(tabListItems.get(i))) {
-                tabListItems.remove(i);
-            }
-        }
-        setMidItems.clear();
-        advancedRight = null;
-        lastSettingFocus = null;
-        osdSetRight.setTranslationY(0);
-        osdSetRight.removeAllViews();
-        String keep = pendingSettingFocus;
-        pendingSettingFocus = null;
-        if (setGroup == 0) {
-            buildAutoPlaySettings();
-        } else if (setGroup == 1) {
-            buildAspectSettings();
-        } else if (setGroup == 2) {
-            buildInfoSettings();
-        } else if (setGroup == 3) {
-            buildDecodeSettings();
-        } else {
-            buildAdvancedSettings();
-        }
-        if (keep != null) {
-            for (int i = 0; i < osdSetRight.getChildCount(); i++) {
-                View child = osdSetRight.getChildAt(i);
-                if (keep.equals(child.getTag())) {
-                    child.requestFocus();
-                    break;
-                }
-            }
-        }
-        applyLeftRowStyles();
-    }
 
     /** 选中态与焦点色由主题 selector 管理，焦点描边不改变行几何。 */
-    private void applyLeftRowStyles() {
-        for (int i = 0; i < setLeftItems.size(); i++) {
-            setLeftItems.get(i).setSelected(i == setGroup);
-        }
-    }
 
-    private void addSettingTitle(String text, int topMargin) {
-        TextView tv = new TextView(this);
-        tv.setText(text);
-        tv.setTextSize(TypedValue.COMPLEX_UNIT_PX, 22);
-        tv.setTextColor(getResources().getColor(R.color.holo_text));
-        tv.setGravity(android.view.Gravity.TOP | android.view.Gravity.LEFT);
-        android.widget.LinearLayout.LayoutParams lp =
-                new android.widget.LinearLayout.LayoutParams(
-                        android.widget.LinearLayout.LayoutParams.MATCH_PARENT, 49);
-        lp.topMargin = topMargin;
-        osdSetRight.addView(tv, lp);
-    }
 
-    private void addSettingSpacer(int height) {
-        View v = new View(this);
-        osdSetRight.addView(v, new android.widget.LinearLayout.LayoutParams(
-                android.widget.LinearLayout.LayoutParams.MATCH_PARENT, height));
-    }
 
-    private void buildAutoPlaySettings() {
-        final boolean auto = playerPrefs.getBoolean("autoplay", true);
-        addSettingTitle("自动连播", 0);
-        addSettingSpacer(20);
-        addSettingOption("开启", auto, new View.OnClickListener() {
-            public void onClick(View v) {
-                playerPrefs.edit().putBoolean("autoplay", true).commit();
-                buildSettingOptions();
-            }
-        });
-        addSettingOption("关闭", !auto, new View.OnClickListener() {
-            public void onClick(View v) {
-                playerPrefs.edit().putBoolean("autoplay", false).commit();
-                buildSettingOptions();
-            }
-        });
-        addSettingTitle("跳过片头片尾", 20);
-        addSettingSpacer(20);
-        addTrailerRow("片头时长", false);
-        addTrailerRow("片尾时长", true);
-    }
 
     /** 片头/片尾时长行：右侧显示「未设置」或「X 分 Y 秒 ›」，点击打开官方几何对话框。 */
-    private void addTrailerRow(String label, final boolean outro) {
-        addSettingOption(label, trailerText(outro), false, new View.OnClickListener() {
-            public void onClick(View v) {
-                showTrailerDialog(outro);
-            }
-        });
-    }
 
     /** 官方按「剧名」记忆片头/片尾时长（对话框里的生效范围即当前剧集）。 */
     private String trailerScope() {
@@ -2716,373 +1993,22 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
     }
 
     /** 片头/片尾时长设置：按官方 204 对话框几何（800×579，居中）还原。 */
-    private void showTrailerDialog(final boolean outro) {
-        final android.app.Dialog dialog = new android.app.Dialog(UiScale.dialogContext(this));
-        dialog.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);
-        final FrameLayout root = new FrameLayout(this);
-        HoloWidgets.setBackground(root, R.attr.holoPanelBackground);
 
-        addDialogChild(root, dialogText(outro ? "片尾时长" : "片头时长", 22, R.color.holo_text),
-                44, 24, 600, 43);
-        String scope = "生效范围: 《 " + (item == null ? "" : item.title) + " 》";
-        if (item != null && item.subtitle != null && item.subtitle.length() > 0) {
-            scope += "  " + item.subtitle;
-        }
-        addDialogChild(root, dialogText(scope, 16, R.color.holo_text_secondary), 44, 67, 712, 33);
 
-        View line = new View(this);
-        line.setBackgroundColor(0x33FFFFFF);
-        addDialogChild(root, line, 44, 124, 712, 1);
 
-        final TextView value = dialogText(durationText(trailerSeconds(outro)), 28, R.color.holo_text);
-        value.setGravity(android.view.Gravity.CENTER);
-        addDialogChild(root, value, 40, 151, 720, 54);
 
-        final int remain = outro ? remainingSeconds() : playedSeconds();
-        // 官方该行：左侧 40px 起「当前播放剩余时间：X 分 Y 秒」，右侧 32px 收边「设为片尾」
-        final FrameLayout remainRow = new FrameLayout(this);
-        HoloWidgets.setBackground(remainRow, R.attr.holoRowBackground);
-        remainRow.setFocusable(true);
-        remainRow.setClickable(true);
-        remainRow.setFocusableInTouchMode(true);
-        final TextView remainLeft = dialogText((outro ? "当前播放剩余时间：" : "当前播放时间：")
-                + durationText(remain), 20, R.color.holo_text);
-        remainLeft.setGravity(android.view.Gravity.CENTER_VERTICAL);
-        FrameLayout.LayoutParams rllp = new FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.MATCH_PARENT);
-        rllp.leftMargin = 40;
-        remainRow.addView(remainLeft, rllp);
-        final TextView remainRight = dialogText(outro ? "设为片尾" : "设为片头", 20, R.color.holo_text);
-        remainRight.setGravity(android.view.Gravity.CENTER_VERTICAL);
-        FrameLayout.LayoutParams rrlp = new FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.MATCH_PARENT);
-        rrlp.rightMargin = 32;
-        rrlp.gravity = android.view.Gravity.RIGHT;
-        remainRow.addView(remainRight, rrlp);
-        remainLeft.setTextColor(getResources().getColorStateList(R.color.holo_text_selector));
-        remainRight.setTextColor(getResources().getColorStateList(R.color.holo_text_selector));
-        HoloWidgets.inheritParentState(remainLeft, remainRight);
-        addDialogChild(root, remainRow, 44, 231, 712, 98);
-        remainRow.setOnClickListener(new View.OnClickListener() {
-            public void onClick(View v) {
-                setTrailerSeconds(outro, remain);
-                value.setText(durationText(remain));
-            }
-        });
 
-        final TextView custom = dialogText(
-                "自定义    ‹  " + durationText(trailerSeconds(outro)) + "  ›", 20, R.color.holo_text);
-        custom.setGravity(android.view.Gravity.CENTER_VERTICAL);
-        custom.setPadding(44, 0, 24, 0);
-        custom.setTextColor(getResources().getColorStateList(R.color.holo_text_selector));
-        HoloWidgets.setBackground(custom, R.attr.holoRowBackground);
-        custom.setFocusableInTouchMode(true);
-        addDialogChild(root, custom, 44, 353, 712, 102);
-        custom.setOnKeyListener(new View.OnKeyListener() {
-            public boolean onKey(View v, int keyCode, KeyEvent event) {
-                if (event.getAction() != KeyEvent.ACTION_DOWN) {
-                    return false;
-                }
-                int step;
-                if (keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) {
-                    step = 5;
-                } else if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT) {
-                    step = -5;
-                } else {
-                    // ↑/↓ 留给焦点移动（官方能走到「重置 / 确定」）
-                    return false;
-                }
-                int next = Math.max(0, Math.min(3600, trailerSeconds(outro) + step));
-                setTrailerSeconds(outro, next);
-                value.setText(durationText(next));
-                custom.setText("自定义    ‹  " + durationText(next) + "  ›");
-                return true;
-            }
-        });
-
-        final TextView reset = dialogButton("重置");
-        addDialogChild(root, reset, 144, 479, 250, 68);
-        reset.setOnClickListener(new View.OnClickListener() {
-            public void onClick(View v) {
-                setTrailerSeconds(outro, 0);
-                value.setText(durationText(0));
-                custom.setText("自定义    ‹  " + durationText(0) + "  ›");
-            }
-        });
-
-        final TextView confirm = dialogButton("确定");
-        addDialogChild(root, confirm, 406, 479, 250, 68);
-        confirm.setOnClickListener(new View.OnClickListener() {
-            public void onClick(View v) {
-                dialog.dismiss();
-            }
-        });
-
-        dialog.setContentView(root, new FrameLayout.LayoutParams(800, 579));
-        android.view.Window win = dialog.getWindow();
-        if (win != null) {
-            // Window 没有 setBackground()；setBackgroundDrawable 在 API 16 deprecated 但无替代
-            win.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(0x00000000));
-            win.setLayout(800, 579);
-            win.setGravity(android.view.Gravity.CENTER);
-        }
-        dialog.setOnDismissListener(new DialogInterface.OnDismissListener() {
-            public void onDismiss(DialogInterface d) {
-                menuOpen = false;
-                // 先恢复 OSD（它会把焦点放到进度条），再重建右列并按 pendingSettingFocus 落回原行
-                showOsd();
-                pendingSettingFocus = outro ? "片尾时长" : "片头时长";
-                buildSettingOptions();
-            }
-        });
-        menuOpen = true;
-        dialog.show();
-        UiScale.wrapDialog(dialog);
-        custom.requestFocus();
-    }
-
-    private TextView dialogText(String text, int sizePx, int colorRes) {
-        TextView v = new TextView(this);
-        v.setText(text);
-        v.setTextSize(TypedValue.COMPLEX_UNIT_PX, sizePx);
-        v.setTextColor(getResources().getColor(colorRes));
-        v.setSingleLine(false);
-        return v;
-    }
-
-    private TextView dialogButton(String text) {
-        return holoButton(text, null);
-    }
-
-    private void addDialogChild(FrameLayout root, View child, int left, int top, int w, int h) {
-        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(w, h);
-        lp.leftMargin = left;
-        lp.topMargin = top;
-        root.addView(child, lp);
-    }
-
-    private void buildAspectSettings() {
-        final String current = playerPrefs.getString("aspect", "默认");
-        final String[] values = {"默认", "4:3", "16:9", "21:9"};
-        for (int i = 0; i < values.length; i++) {
-            final String value = values[i];
-            addSettingOption(value, value.equals(current), new View.OnClickListener() {
-                public void onClick(View v) {
-                    playerPrefs.edit().putString("aspect", value).commit();
-                    applySurfaceAspect(value);
-                    buildSettingOptions();
-                }
-            });
-        }
-    }
-
-    private void buildInfoSettings() {
-        final boolean on = playerPrefs.getBoolean("info_overlay", false);
-        addSettingTitle("在屏幕上显示播放信息", 0);
-        addSettingSpacer(20);
-        addSettingOption("开启", on, new View.OnClickListener() {
-            public void onClick(View v) {
-                playerPrefs.edit().putBoolean("info_overlay", true).commit();
-                showPlayInfo();
-                buildSettingOptions();
-            }
-        });
-        addSettingOption("关闭", !on, new View.OnClickListener() {
-            public void onClick(View v) {
-                playerPrefs.edit().putBoolean("info_overlay", false).commit();
-                hidePlayInfo();
-                buildSettingOptions();
-            }
-        });
-    }
 
     // ------------------------------------------------------------------
     // 官方播放信息浮层（play_info_view / view_play_info）
     // ------------------------------------------------------------------
 
     /** 显示浮层：收起 OSD，焦点落在「关闭」（官方面板唯一可聚焦控件）。 */
-    private void showPlayInfo() {
-        if (playInfoOverlay == null) {
-            return;
-        }
-        buildPlayInfoRows();
-        if (osdVisible) {
-            collapseOsd();
-        }
-        playInfoShown = true;
-        playInfoOverlay.setVisibility(View.VISIBLE);
-        // 布局完成后再次请求焦点：可见性刚变 VISIBLE 时同步 requestFocus 可能被系统拒绝
-        playInfoOverlay.post(new Runnable() {
-            public void run() {
-                if (playInfoShown && playInfoClose != null) {
-                    boolean ok = playInfoClose.requestFocus();
-                    L.i("Osd", "play-info focus close=" + ok);
-                }
-            }
-        });
-        L.i("Osd", "play-info on");
-    }
 
     /** 关闭浮层并把焦点还给画面，遥控器不会丢焦点。 */
-    private void hidePlayInfo() {
-        if (playInfoOverlay == null || !playInfoShown) {
-            return;
-        }
-        playInfoShown = false;
-        playInfoOverlay.setVisibility(View.GONE);
-        if (surface != null) {
-            surface.requestFocus();
-        }
-        L.i("Osd", "play-info off");
-    }
 
     /** 按官方 view_play_info 的列宽与行序填充：左侧播放/视频/音频、第二列解码、分隔线、
      *  媒体源信息、视频块、音频块。取不到的运行期指标（缓冲/丢帧/文件大小）不显示行。 */
-    private void buildPlayInfoRows() {
-        if (playInfoColumns == null) {
-            return;
-        }
-        playInfoColumns.removeAllViews();
-        int w = player == null ? 0 : player.getVideoWidth();
-        int h = player == null ? 0 : player.getVideoHeight();
-        if ((w <= 0 || h <= 0) && lastCandidate != null) {
-            w = lastCandidate.width;
-            h = lastCandidate.height;
-        }
-        if ((w <= 0 || h <= 0) && item != null) {
-            w = item.width;
-            h = item.height;
-        }
-        String container = lastCandidate != null && lastCandidate.container.length() > 0
-                ? lastCandidate.container : (item == null ? "" : item.container);
-        String vCodec = lastCandidate != null && lastCandidate.videoCodec.length() > 0
-                ? lastCandidate.videoCodec : (item == null ? "" : item.videoCodec);
-        String aCodec = lastCandidate != null && lastCandidate.audioCodec.length() > 0
-                ? lastCandidate.audioCodec : (item == null ? "" : item.audioCodec);
-        AuthProxy.TsMetadata actual = authProxy == null ? null : authProxy.mediaMetadata();
-        boolean videoMissing = false;
-        if (actual != null) {
-            if (actual.videoPresent) {
-                if (actual.videoCodec.length() > 0) vCodec = actual.videoCodec;
-            } else {
-                videoMissing = true;
-                vCodec = "";
-                w = 0;
-                h = 0;
-            }
-            if (actual.audioPresent && actual.audioCodec.length() > 0) {
-                aCodec = actual.audioCodec;
-            }
-        }
-        int bitrate = lastCandidate != null && lastCandidate.bitrateKbps > 0
-                ? lastCandidate.bitrateKbps : (item == null ? 0 : item.bitrateKbps);
-        boolean transcode = lastCandidate != null
-                && lastCandidate.source == com.juying.medianest.core.model.StreamSource.NAS_TRANSCODE;
-        if (transcode && cfg.transcodeBitrateBps > 0) {
-            bitrate = cfg.transcodeBitrateBps / 1000;
-        }
-        int channels = lastCandidate != null && lastCandidate.audioChannels > 0
-                ? lastCandidate.audioChannels
-                : (transcode ? 0 : (item == null ? 0 : item.audioChannels));
-        boolean hdr = lastCandidate != null ? lastCandidate.hdr : (item != null && item.hdr);
-
-        android.widget.LinearLayout col1 = infoColumn(320, 0);
-        boolean jellyfin = "JELLYFIN".equalsIgnoreCase(cfg.apiMode);
-        infoRow(col1, "播放类型", transcode
-                ? (jellyfin ? "Jellyfin 转码" : "NAS 代理播放")
-                : (jellyfin ? "Jellyfin 直连" : "NAS 直连播放"), 28, true);
-        if (transcode) {
-            infoRow(col1, "转码原因", transcodeReason(), 28, true);
-        }
-        if (videoMissing) {
-            infoRow(col1, "视频轨", "未检测到", 24, true);
-        }
-        if (w > 0 && h > 0) {
-            infoRow(col1, "分辨率", w + "×" + h, 24, true);
-        }
-        if (bitrate > 0) {
-            infoRow(col1, transcode ? "目标码率" : "码率", fmtBitrate(bitrate), 24, true);
-        }
-        if (vCodec.length() > 0) {
-            infoRow(col1, "视频编码", prettyCodec(vCodec), 24, true);
-        }
-        infoRow(col1, "视频动态范围", hdr ? "HDR" : "SDR", 24, true);
-        if (aCodec.length() > 0) {
-            infoRow(col1, "音频编码", prettyCodec(aCodec), 24, true);
-        }
-        if (channels > 0) {
-            infoRow(col1, "音频声道", String.valueOf(channels), 24, true);
-        }
-
-        android.widget.LinearLayout col2 = infoColumn(300, 20);
-        boolean soft = "软解".equals(playerPrefs.getString("decode", "硬解"));
-        infoRow(col2, "解码方式", soft ? "软解（客户端软解码）" : "硬解（客户端硬解码）", 24, true);
-        float fps = player == null ? 0f : player.getVideoFrameRate();
-        if (fps > 0f) {
-            infoRow(col2, "帧率", trimFloat(fps) + " fps", 24, true);
-        }
-
-        View divider = new View(this);
-        divider.setBackgroundColor(0x26FFFFFF);
-        android.widget.LinearLayout.LayoutParams dlp =
-                new android.widget.LinearLayout.LayoutParams(1, android.widget.LinearLayout.LayoutParams.MATCH_PARENT);
-        dlp.leftMargin = 40;
-        dlp.rightMargin = 40;
-        playInfoColumns.addView(divider, dlp);
-
-        android.widget.LinearLayout col3 = infoColumn(346, 40);
-        infoHeader(col3, "媒体源信息");
-        if (container.length() > 0) {
-            infoRow(col3, transcode ? "输出容器" : "封装容器",
-                    container.replace(".", "").toUpperCase(java.util.Locale.US), 24, true);
-        }
-        if (item != null) {
-            if (item.videoCodec.length() > 0) {
-                infoRow(col3, "源编码", prettyCodec(item.videoCodec), 24, true);
-            }
-            if (item.width > 0 && item.height > 0) {
-                infoRow(col3, "源分辨率", item.width + "×" + item.height, 24, true);
-            }
-            if (item.bitDepth > 0) {
-                infoRow(col3, "源位深", item.bitDepth + " bit", 24, true);
-            }
-            if (item.bitrateKbps > 0) {
-                infoRow(col3, "源码率", fmtBitrate(item.bitrateKbps), 24, true);
-            }
-        }
-
-        android.widget.LinearLayout col4 = infoColumn(286, 24);
-        infoHeader(col4, "视频");
-        if (videoMissing) {
-            infoRow(col4, "视频轨", "未检测到", 24, true);
-        }
-        if (vCodec.length() > 0) {
-            infoRow(col4, "编解码器", prettyCodec(vCodec), 24, true);
-        }
-        infoRow(col4, "动态范围", hdr ? "HDR" : "SDR", 24, true);
-        if (w > 0 && h > 0) {
-            infoRow(col4, "分辨率", w + "×" + h, 24, true);
-        }
-        if (bitrate > 0) {
-            infoRow(col4, transcode ? "目标码率" : "码率", fmtBitrate(bitrate), 24, true);
-        }
-        if (fps > 0f) {
-            infoRow(col4, "帧率", trimFloat(fps) + " fps", 24, true);
-        }
-
-        android.widget.LinearLayout col5 = infoColumn(286, 24);
-        infoHeader(col5, "音频");
-        if (channels > 0) {
-            infoRow(col5, "声道", String.valueOf(channels), 24, true);
-        }
-        if (aCodec.length() > 0) {
-            infoRow(col5, "编解码器", prettyCodec(aCodec), 24, true);
-        }
-        int sampleRate = player == null ? 0 : player.getAudioSampleRate();
-        if (sampleRate > 0) {
-            infoRow(col5, "采样率", (sampleRate / 1000) + " kHz", 24, true);
-        }
-    }
 
     /** 转码原因：走 NAS 代理播放时按官方文案给出（能力探测选档触发转码）。 */
     private String transcodeReason() {
@@ -3090,60 +2016,10 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
                 ? "根据视频质量设置降低码率" : "视频格式转换";
     }
 
-    private android.widget.LinearLayout infoColumn(int width, int startMargin) {
-        android.widget.LinearLayout col = new android.widget.LinearLayout(this);
-        col.setOrientation(android.widget.LinearLayout.VERTICAL);
-        android.widget.LinearLayout.LayoutParams lp =
-                new android.widget.LinearLayout.LayoutParams(width,
-                        android.widget.LinearLayout.LayoutParams.WRAP_CONTENT);
-        lp.leftMargin = startMargin;
-        playInfoColumns.addView(col, lp);
-        return col;
-    }
 
     /** 官方小标题（媒体源信息 / 视频 / 音频）：28px 粗体白色。 */
-    private void infoHeader(android.widget.LinearLayout col, String text) {
-        TextView v = new TextView(this);
-        v.setText(text);
-        v.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, 28);
-        v.setTypeface(Typeface.DEFAULT_BOLD);
-        v.setTextColor(0xFFFFFFFF);
-        v.setIncludeFontPadding(false);
-        col.addView(v);
-    }
 
     /** 官方 item_player_info：键 24px #CCFFFFFF，值粗体白色；行间距 12px。 */
-    private void infoRow(android.widget.LinearLayout col, String key, String value,
-                         int size, boolean bold) {
-        android.widget.LinearLayout row = new android.widget.LinearLayout(this);
-        row.setOrientation(android.widget.LinearLayout.HORIZONTAL);
-        HoloWidgets.setBackground(row, R.attr.holoRowBackground);
-        row.setFocusable(false);
-        TextView k = new TextView(this);
-        k.setText(key + "：");
-        k.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, 24);
-        k.setTextColor(0xCCFFFFFF);
-        k.setIncludeFontPadding(false);
-        k.setSingleLine(true);
-        row.addView(k);
-        TextView val = new TextView(this);
-        val.setText(value == null ? "" : value);
-        val.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, size);
-        val.setTextColor(0xFFFFFFFF);
-        val.setIncludeFontPadding(false);
-        val.setSingleLine(true);
-        val.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        if (bold) {
-            val.setTypeface(Typeface.DEFAULT_BOLD);
-        }
-        row.addView(val);
-        android.widget.LinearLayout.LayoutParams lp =
-                new android.widget.LinearLayout.LayoutParams(
-                        android.widget.LinearLayout.LayoutParams.WRAP_CONTENT,
-                        android.widget.LinearLayout.LayoutParams.WRAP_CONTENT);
-        lp.topMargin = 12;
-        col.addView(row, lp);
-    }
 
     private static String fmtBitrate(int kbps) {
         if (kbps >= 1000) {
@@ -3194,155 +2070,14 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
         return codec.toUpperCase(java.util.Locale.US);
     }
 
-    private void buildDecodeSettings() {
-        // 内核不支持软解时只暴露硬解，历史保存的「软解」按硬解显示
-        final boolean softOk = player != null && player.supportsSoftwareDecode();
-        final String current = softOk ? playerPrefs.getString("decode", "硬解") : "硬解";
-        addSettingOption("硬解", "效率高，功耗低，推荐选择", "硬解".equals(current),
-                new View.OnClickListener() {
-                    public void onClick(View v) {
-                        playerPrefs.edit().putString("decode", "硬解").commit();
-                        buildSettingOptions();
-                    }
-                });
-        if (softOk) {
-            addSettingOption("软解", "兼容更多视频格式", "软解".equals(current),
-                    new View.OnClickListener() {
-                        public void onClick(View v) {
-                            playerPrefs.edit().putString("decode", "软解").commit();
-                            buildSettingOptions();
-                        }
-                    });
-        }
-    }
 
     /** 高级页三列（204 实测）：副项列 x=520（行 676/764/852），右列 x=1200 宽 640；
      *  图像显示先显示提示文案（高 122）再列选项，声道/音频直通直接从列顶排。 */
-    private void buildAdvancedSettings() {
-        setMidItems.clear();
-        final String[] items = {"图像显示", "声道", "音频直通"};
-        android.widget.LinearLayout columns = new android.widget.LinearLayout(this);
-        columns.setOrientation(android.widget.LinearLayout.HORIZONTAL);
-        osdSetRight.addView(columns, new android.widget.LinearLayout.LayoutParams(
-                android.widget.LinearLayout.LayoutParams.MATCH_PARENT,
-                android.widget.LinearLayout.LayoutParams.MATCH_PARENT));
-
-        android.widget.LinearLayout mid = new android.widget.LinearLayout(this);
-        mid.setOrientation(android.widget.LinearLayout.VERTICAL);
-        columns.addView(mid, new android.widget.LinearLayout.LayoutParams(640,
-                android.widget.LinearLayout.LayoutParams.MATCH_PARENT));
-        for (int i = 0; i < items.length; i++) {
-            final int which = i;
-            View row = createTabRow(items[i], null, false, true, false, true,
-                    new View.OnClickListener() {
-                        public void onClick(View v) {
-                            advancedItem = which;
-                            rebuildAdvancedOptions();
-                        }
-                    });
-            row.setTag(items[i]);
-            mid.addView(row);
-            setMidItems.add(row);
-        }
-
-        advancedRight = new android.widget.LinearLayout(this);
-        advancedRight.setOrientation(android.widget.LinearLayout.VERTICAL);
-        android.widget.LinearLayout.LayoutParams rlp = new android.widget.LinearLayout.LayoutParams(640,
-                android.widget.LinearLayout.LayoutParams.MATCH_PARENT);
-        rlp.leftMargin = 40;
-        columns.addView(advancedRight, rlp);
-        rebuildAdvancedOptions();
-    }
 
     /** 按当前副项重建右列：图像显示带三行提示（结束后选项从 y=798 起）。 */
-    private void rebuildAdvancedOptions() {
-        if (advancedRight == null) {
-            return;
-        }
-        for (int i = tabListItems.size() - 1; i >= 0; i--) {
-            View v = tabListItems.get(i);
-            if (settingsColumn(v) == 2) {
-                tabListItems.remove(i);
-            }
-        }
-        advancedRight.removeAllViews();
-        lastSettingFocus = null;
-        final String key;
-        final String[] values;
-        if (advancedItem == 0) {
-            key = "image_mode";
-            values = new String[]{"自动", "SDR", "HDR"};
-            TextView hint = new TextView(this);
-            hint.setText("图像模式需解码器和显示设备同时支持。卡顿或色彩异常时，建议切换为较低规格。"
-                    + "播放不支持的格式时，将自动转码并色调映射（需开启 GPU 加速）。");
-            hint.setTextSize(TypedValue.COMPLEX_UNIT_PX, 16);
-            hint.setTextColor(getResources().getColor(R.color.holo_text_secondary));
-            hint.setLineSpacing(0, 1.2f);
-            advancedRight.addView(hint, new android.widget.LinearLayout.LayoutParams(
-                    android.widget.LinearLayout.LayoutParams.MATCH_PARENT, 122));
-        } else if (advancedItem == 1) {
-            key = "audio_channel";
-            values = new String[]{"立体声", "环绕声"};
-        } else {
-            key = "audio_passthrough";
-            values = new String[]{"自动", "强制开启", "关闭"};
-        }
-        String current = playerPrefs.getString(key, values[0]);
-        for (int i = 0; i < values.length; i++) {
-            addAdvancedOption(values[i], values[i].equals(current), key, values[i]);
-        }
-    }
 
-    private void addAdvancedOption(final String label, boolean selected, final String key,
-                                   final String value) {
-        View.OnClickListener click = new View.OnClickListener() {
-            public void onClick(View v) {
-                playerPrefs.edit().putString(key, value).commit();
-                rebuildAdvancedOptions();
-                for (int i = 0; i < tabListItems.size(); i++) {
-                    View row = tabListItems.get(i);
-                    if (settingsColumn(row) == 2 && label.equals(row.getTag())) {
-                        row.requestFocus();
-                        return;
-                    }
-                }
-            }
-        };
-        View row = createTabRow(label, null, selected, true, false, true, click);
-        row.setTag(label);
-        advancedRight.addView(row);
-    }
 
     /** 左右列内容超过 364 高时，按焦点行整体上移（官方 ScrollView 滚动行为）。 */
-    private void scrollSettingRowIntoView(View row) {
-        if (row == null) {
-            return;
-        }
-        int leftAt = setLeftItems.indexOf(row);
-        if (leftAt >= 0) {
-            // 官方左列固定行为：首组在 676，其余组整列上移 78px（686/774/862/950）
-            osdSetLeft.setTranslationY(leftAt == 0 ? 0 : -78);
-            return;
-        }
-        // 高级页中列/右列官方不随焦点滚动（三列静止、行位自然 676/764/852）。
-        // 高级模式下 osdSetRight 只装一个 columns 面板且列高写死，若走居中算法会把整块面板误上移。
-        if (setMidItems.contains(row)) {
-            osdSetRight.setTranslationY(0);
-            return;
-        }
-        if (advancedRight != null) {
-            View p = row;
-            while (p != null) {
-                if (p == advancedRight) {
-                    osdSetRight.setTranslationY(0);
-                    return;
-                }
-                android.view.ViewParent pp = p.getParent();
-                p = pp instanceof View ? (View) pp : null;
-            }
-        }
-        scrollRowIntoView(row, osdSetRight, osdSetRightClip);
-    }
 
     /**
      * 把 row 滚动到 clip 的 364px 可视区内：
@@ -3350,74 +2085,8 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
      * 内容超出时把焦点行垂直居中（官方连播列实测：开启 745 / 关闭 818 /
      * 片头 872 / 片尾 960），再钳制到 [最大上滚量, 0]，避免回退时卡在负偏移。
      */
-    private void scrollRowIntoView(View row, View container, View clip) {
-        if (row == null || container == null || clip == null) {
-            return;
-        }
-        int limit = clip.getHeight();
-        if (limit <= 0) {
-            return;
-        }
-        // 用子项实际占据的 bottom 作为内容高度：osdSetRight 布局高度写死为 640，
-        // 大于 clip 的 364，若直接取 container.getHeight() 会把画面比例（仅 4 行）
-        // 误判为溢出而错误滚动。官方只有内容真的超出时才滚动。
-        int content = 0;
-        if (container instanceof android.view.ViewGroup) {
-            android.view.ViewGroup vg = (android.view.ViewGroup) container;
-            for (int i = 0; i < vg.getChildCount(); i++) {
-                View c = vg.getChildAt(i);
-                int b = c.getTop() + c.getHeight();
-                if (b > content) {
-                    content = b;
-                }
-            }
-        }
-        if (content <= limit) {
-            container.setTranslationY(0);
-            return;
-        }
-        // 用屏幕坐标读取真实位置：container 在 clip 内可能有顶部偏移（连播 745 起、
-        // 画面比例 676 起），且当前 translationY 仍为上一次的值，需扣掉才是布局位置。
-        int[] clipLoc = new int[2];
-        clip.getLocationOnScreen(clipLoc);
-        int[] rowLoc = new int[2];
-        row.getLocationOnScreen(rowLoc);
-        float cur = container.getTranslationY();
-        int layoutTop = (int) (rowLoc[1] - clipLoc[1] - cur);
-        int rowH = row.getHeight();
-        // 把焦点行垂直居中到 364px 可视区（官方连播实测：开启 745 / 关闭 818 / 片头 872 / 片尾 960）
-        int target = limit / 2 - (layoutTop + rowH / 2);
-        // 钳制：上滚不超过「内容底 = clip 底」，下滚不超过自然位（不露出顶部空白）
-        int[] contLoc = new int[2];
-        container.getLocationOnScreen(contLoc);
-        int contLayoutTop = (int) (contLoc[1] - clipLoc[1] - cur);
-        int maxUp = contLayoutTop + content - limit;
-        if (target < -maxUp) {
-            target = -maxUp;
-        }
-        if (target > 0) {
-            target = 0;
-        }
-        container.setTranslationY(target);
-    }
 
-    private void addSettingOption(String label, boolean selected, View.OnClickListener click) {
-        addSettingOption(label, null, selected, click);
-    }
 
-    private void addSettingOption(String label, String detail, boolean selected,
-                                  View.OnClickListener click) {
-        final String keepLabel = label;
-        View.OnClickListener wrapped = click == null ? null : new View.OnClickListener() {
-            public void onClick(View v) {
-                pendingSettingFocus = keepLabel;
-                click.onClick(v);
-            }
-        };
-        View row = createTabRow(label, detail, selected, true, false, true, wrapped);
-        row.setTag(label);
-        osdSetRight.addView(row);
-    }
 
     /** 画面比例：重设 SurfaceView 的实际画布并居中，硬件视频层按完整缓冲缩放。 */
     private void applySurfaceAspect(String value) {
@@ -3473,548 +2142,41 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
                 + " margin=" + lp.leftMargin + "," + lp.topMargin);
     }
 
-    private void moveGridFocus(int dir) {
-        View f = getCurrentFocus();
-        int at = tabListItems.indexOf(f);
-        if (at < 0) {
-            return;
-        }
-        int columns = episodeGridColumns;
-        int row = at / columns;
-        int column = at % columns;
-        int nextColumn = column + dir;
-        if (nextColumn >= 0 && nextColumn < columns) {
-            int next = row * columns + nextColumn;
-            if (next < tabListItems.size()) {
-                tabListItems.get(next).requestFocus();
-                return;
-            }
-        }
-        if (dir > 0 && osdEpNext != null
-                && osdEpNext.getVisibility() == View.VISIBLE) {
-            osdEpNext.requestFocus();
-        } else if (dir < 0 && osdEpPrev != null
-                && osdEpPrev.getVisibility() == View.VISIBLE) {
-            osdEpPrev.requestFocus();
-        }
-    }
 
-    private boolean moveGridFocusVertical(int dir) {
-        View f = getCurrentFocus();
-        int at = tabListItems.indexOf(f);
-        if (at < 0) {
-            return false;
-        }
-        int next = at + dir * episodeGridColumns;
-        if (next >= 0 && next < tabListItems.size()) {
-            tabListItems.get(next).requestFocus();
-            return true;
-        }
-        return false;
-    }
 
-    private boolean isLeftRow(View v) {
-        return setLeftItems.contains(v);
-    }
 
     /** 设置页列号：0 左组列 / 1 高级副项列 / 2 选项列。 */
-    private int settingsColumn(View v) {
-        if (v == null) {
-            return -1;
-        }
-        if (setLeftItems.contains(v)) {
-            return 0;
-        }
-        if (setMidItems.contains(v)) {
-            return 1;
-        }
-        return 2;
-    }
 
     /** 设置页 ←/→：左组 → 高级副项（无副项则选项）→ 选项；反向逐级回退。 */
-    private void moveSettingsPaneFocus(boolean toRight) {
-        View f = getCurrentFocus();
-        if (f == null) {
-            return;
-        }
-        int col = settingsColumn(f);
-        if (col == 0) {
-            if (!toRight) {
-                return;
-            }
-            if (!setMidItems.isEmpty()) {
-                // 高级页 → 中列上次停留的副项（官方 _g6/_g8：图像显示/声道/音频直通）
-                int at = Math.min(advancedItem, setMidItems.size() - 1);
-                setMidItems.get(at).requestFocus();
-                return;
-            }
-            // 官方右列会恢复本组上次停留的选项（未访问过才落到首项）
-            View remembered = rememberedSettingView();
-            if (remembered != null && settingsColumn(remembered) == 2) {
-                remembered.requestFocus();
-                return;
-            }
-            focusFirstInColumn(2);
-            return;
-        }
-        if (col == 1) {
-            if (toRight) {
-                View remembered = rememberedSettingView();
-                if (remembered != null && settingsColumn(remembered) == 2) {
-                    remembered.requestFocus();
-                    return;
-                }
-                focusFirstInColumn(2);
-                return;
-            }
-            View left = setGroup < setLeftItems.size() ? setLeftItems.get(setGroup) : null;
-            if (left != null) {
-                left.requestFocus();
-            }
-            return;
-        }
-        if (toRight) {
-            return;
-        }
-        if (!setMidItems.isEmpty()) {
-            int at = Math.min(advancedItem, setMidItems.size() - 1);
-            setMidItems.get(at).requestFocus();
-            return;
-        }
-        View left = setGroup < setLeftItems.size() ? setLeftItems.get(setGroup) : null;
-        if (left != null) {
-            left.requestFocus();
-        }
-    }
 
-    private boolean focusFirstInColumn(int column) {
-        for (int i = 0; i < tabListItems.size(); i++) {
-            if (settingsColumn(tabListItems.get(i)) == column) {
-                tabListItems.get(i).requestFocus();
-                return true;
-            }
-        }
-        return false;
-    }
 
     /** 某一列的可见行（按 tabListItems 顺序），用于设置页上下移动。 */
-    private List<View> settingsColumnItems(int column) {
-        List<View> out = new ArrayList<View>();
-        for (int i = 0; i < tabListItems.size(); i++) {
-            if (settingsColumn(tabListItems.get(i)) == column) {
-                out.add(tabListItems.get(i));
-            }
-        }
-        return out;
-    }
 
     /**
      * 上次停留的设置项（官方焦点记忆）。右列会随高级副项重建，
      * 视图引用可能已失效，因此再按「列 + 列内下标」从当前列表里取。
      */
-    private View rememberedSettingView() {
-        if (lastSettingFocus != null && lastSettingFocus.isShown()
-                && tabListItems.contains(lastSettingFocus)) {
-            return lastSettingFocus;
-        }
-        if (lastSettingCol <= 0 || lastSettingIndex < 0) {
-            return null;
-        }
-        List<View> col = settingsColumnItems(lastSettingCol);
-        if (lastSettingIndex >= col.size()) {
-            return null;
-        }
-        View v = col.get(lastSettingIndex);
-        return v.isShown() ? v : null;
-    }
 
     /** 画质列表：自动 + NAS 挡位，当前选择打勾；应用后重建会话并保留焦点。 */
-    private void buildQualityRows() {
-        final List<String> values = new ArrayList<String>();
-        final List<String> labels = new ArrayList<String>();
-        values.add("");
-        labels.add("自动");
-        for (int i = 0; i < nasQualities.size(); i++) {
-            values.add(nasQualities.get(i).value);
-            labels.add(nasQualities.get(i).label);
-        }
-        for (int i = 0; i < labels.size(); i++) {
-            final int index = i;
-            final String value = values.get(i);
-            final String label = labels.get(i);
-            boolean selected = value.equals(activeQualityValue == null ? "" : activeQualityValue);
-            osdTabList.addView(createTabRow(label, selected, true, false,
-                    new View.OnClickListener() {
-                        public void onClick(View v) {
-                            if (value.equals(activeQualityValue)) {
-                                return;
-                            }
-                            activeQualityValue = value;
-                            qualityLabel = value.length() == 0 ? "自动" : label;
-                            updateQualityButton();
-                            routesSyncedSignature = null;
-                            pendingRowFocus = index;
-                            selectQuality(value);
-                        }
-                    }));
-        }
-    }
 
     /** 字幕页：官方左列「选择字幕 / 调整字幕」+ 右侧列表（轨道、调整项、添加字幕）。 */
-    private void buildSubtitleRows() {
-        applySubtitlePanelInsets();
-        if (subMenu == 1) {
-            buildSubtitleAdjustRows();
-            return;
-        }
-        if (subtitleTracks.isEmpty() && !subtitleTracksLoading && !subtitleTracksFetched) {
-            subtitleTracksLoading = true;
-            subtitleTracksError = null;
-            final int token = ++subtitleLoadToken;
-            osdTabList.addView(createTabRow("正在读取字幕…", false, false, false, null));
-            // 老机型偶发请求不回包：9 秒后强制收尾，保证面板不会永远停在读取中
-            ui.postDelayed(new Runnable() {
-                public void run() {
-                    if (token != subtitleLoadToken || !subtitleTracksLoading) {
-                        return;
-                    }
-                    subtitleTracksLoading = false;
-                    subtitleTracksError = "读取超时";
-                    if (expandedTabId == R.id.btn_subtitle) {
-                        rebuildTabList();
-                    }
-                }
-            }, 9000L);
-            new Thread(new Runnable() {
-                public void run() {
-                    final List<SubtitleTrack> fresh = new ArrayList<SubtitleTrack>();
-                    final String[] err = new String[1];
-                    try {
-                        fresh.addAll(api.listSubtitles(cfg, item));
-                    } catch (Throwable t) {
-                        err[0] = t.getMessage();
-                        L.w("Player", "字幕列表读取失败：" + t);
-                    }
-                    ui.post(new Runnable() {
-                        public void run() {
-                            if (token != subtitleLoadToken) {
-                                return;
-                            }
-                            subtitleTracksLoading = false;
-                            subtitleTracksFetched = true;
-                            subtitleTracksError = err[0];
-                            subtitleTracks.clear();
-                            subtitleTracks.addAll(fresh);
-                            if (expandedTabId == R.id.btn_subtitle) {
-                                rebuildTabList();
-                            }
-                        }
-                    });
-                }
-            }, "fntv-tab-subtitles").start();
-            return;
-        }
-        String current = activeSubtitle == null ? "" : activeSubtitle.guid;
-        final List<SubtitleTrack> tracks = new ArrayList<SubtitleTrack>(subtitleTracks);
-        if (tracks.isEmpty()) {
-            // 官方空态：当前没有字幕可设置；读取失败时把原因上屏，便于电视端排查
-            TextView empty = new TextView(this);
-            empty.setText(subtitleTracksError == null
-                    ? "当前没有字幕可设置" : "字幕读取失败：" + subtitleTracksError);
-            empty.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, 26);
-            empty.setTextColor(0xCCFFFFFF);
-            empty.setIncludeFontPadding(false);
-            android.widget.LinearLayout.LayoutParams elp =
-                    new android.widget.LinearLayout.LayoutParams(
-                            android.widget.LinearLayout.LayoutParams.MATCH_PARENT, 80);
-            elp.leftMargin = 36;
-            osdTabList.addView(empty, elp);
-            // 直连播放读不到内置字幕时，按官方 dialog_directlink_tip 提示一次
-            if (subtitleTracksError == null && !directLinkTipShown
-                    && lastCandidate != null
-                    && lastCandidate.source == com.juying.medianest.core.model.StreamSource.ORIGINAL) {
-                directLinkTipShown = true;
-                ui.post(new Runnable() {
-                    public void run() {
-                        showDirectLinkTip();
-                    }
-                });
-            }
-        } else {
-            osdTabList.addView(createTabRow("关闭字幕", current.length() == 0, true, false,
-                    new View.OnClickListener() {
-                        public void onClick(View v) {
-                            if (activeSubtitle != null) {
-                                disableSubtitles();
-                            }
-                            pendingRowFocus = 0;
-                            rebuildTabList();
-                        }
-                    }));
-            for (int i = 0; i < tracks.size(); i++) {
-                final int index = i;
-                final SubtitleTrack track = tracks.get(i);
-                boolean selected = track.guid.equals(current);
-                View row = createTabRow(track.displayName(), selected, true, false,
-                        new View.OnClickListener() {
-                            public void onClick(View v) {
-                                if (!track.guid.equals(activeSubtitle == null ? "" : activeSubtitle.guid)) {
-                                    selectSubtitle(track);
-                                }
-                                pendingRowFocus = index + 1;
-                                rebuildTabList();
-                            }
-                        });
-                // 官方 dialog_subtitle_delete：长按字幕轨弹出删除确认
-                row.setOnLongClickListener(new View.OnLongClickListener() {
-                    public boolean onLongClick(View v) {
-                        showDeleteSubtitleDialog(track);
-                        return true;
-                    }
-                });
-                osdTabList.addView(row);
-            }
-        }
-        osdTabList.addView(createTabRow("添加字幕 ›", false, true, false,
-                new View.OnClickListener() {
-                    public void onClick(View v) {
-                        showAddSubtitleActions();
-                    }
-                }));
-    }
 
     /** 字幕页左列与右列表缩进：字幕页左列 400、右列表 x=520 宽 1320；其他标签恢复 385/1150。 */
-    private void applySubtitlePanelInsets() {
-        boolean subtitleTab = expandedTabId == R.id.btn_subtitle;
-        if (osdSubLeft != null) {
-            osdSubLeft.setVisibility(subtitleTab ? View.VISIBLE : View.GONE);
-        }
-        if (osdTabList != null) {
-            android.widget.FrameLayout.LayoutParams lp =
-                    (android.widget.FrameLayout.LayoutParams) osdTabList.getLayoutParams();
-            int left = subtitleTab ? 520 : 385;
-            int width = subtitleTab ? 1320 : 1150;
-            if (lp.leftMargin != left || lp.width != width) {
-                lp.leftMargin = left;
-                lp.width = width;
-                osdTabList.setLayoutParams(lp);
-            }
-        }
-        if (subtitleTab) {
-            updateSubTileState();
-        }
-    }
 
-    private void updateSubTileState() {
-        if (osdSubSelectTab == null || osdSubAdjustTab == null) {
-            return;
-        }
-        osdSubSelectTab.setSelected(subMenu == 0);
-        osdSubAdjustTab.setSelected(subMenu == 1);
-    }
 
     /** 官方「调整字幕」子菜单：调整位置 / 调整大小 / 调整偏移 / 重置。 */
-    private void buildSubtitleAdjustRows() {
-        if (SubtitlePolicy.supportsPositionAdjustment(subtitleFormat)) {
-            osdTabList.addView(createTabRow("调整位置", false, true, false,
-                    new View.OnClickListener() {
-                        public void onClick(View v) {
-                            openSubAdjust(ADJ_POSITION);
-                        }
-                    }));
-        }
-        osdTabList.addView(createTabRow("调整大小", false, true, false,
-                new View.OnClickListener() {
-                    public void onClick(View v) {
-                        openSubAdjust(ADJ_SIZE);
-                    }
-                }));
-        osdTabList.addView(createTabRow("调整偏移", false, true, false,
-                new View.OnClickListener() {
-                    public void onClick(View v) {
-                        openSubAdjust(ADJ_OFFSET);
-                    }
-                }));
-        osdTabList.addView(createTabRow("重置", false, true, false,
-                new View.OnClickListener() {
-                    public void onClick(View v) {
-                        subOffsetMs = 0L;
-                        subScale = 1f;
-                        subYOffset = 0;
-                        saveSubtitleAdjust();
-                        requestSubtitleFrame();
-                        refreshSubtitleGeometry();
-                        Ui.toast(PlayerActivity.this, "字幕设置已重置");
-                    }
-                }));
-        if (activeSubtitle == null) {
-            Ui.toast(PlayerActivity.this, "请先选择字幕");
-        }
-    }
 
     // ------------------------------------------------------------------
     // 官方字幕调整弹窗（dialog_subtitle_adjust_offset / size / position）
     // ------------------------------------------------------------------
 
-    private void openSubAdjust(int kind) {
-        if (subAdjustOverlay == null || subAdjustPanel == null) {
-            return;
-        }
-        subAdjustKind = kind;
-        subAdjustShown = true;
-        resetOsdAutoHide();
-        subAdjustValue = null;
-        subAdjustPanel.removeAllViews();
-        android.widget.FrameLayout.LayoutParams lp =
-                (android.widget.FrameLayout.LayoutParams) subAdjustPanel.getLayoutParams();
-        lp.gravity = (kind == ADJ_SIZE ? android.view.Gravity.CENTER_VERTICAL
-                : android.view.Gravity.BOTTOM) | android.view.Gravity.END;
-        lp.width = android.widget.FrameLayout.LayoutParams.WRAP_CONTENT;
-        lp.height = android.widget.FrameLayout.LayoutParams.WRAP_CONTENT;
-        lp.rightMargin = 40;
-        lp.bottomMargin = 40;
-        lp.topMargin = 0;
-        subAdjustPanel.setLayoutParams(lp);
-        subAdjustPanel.setMinimumWidth(kind == ADJ_SIZE ? 260 : 437);
-        subAdjustPanel.setMinimumHeight(kind == ADJ_SIZE ? 520 : 300);
-        if (kind == ADJ_SIZE) {
-            buildSubSizePanel();
-        } else {
-            buildSubArrowPanel(kind);
-        }
-        subAdjustOverlay.setVisibility(View.VISIBLE);
-        subAdjustPanel.setFocusable(true);
-        subAdjustPanel.setFocusableInTouchMode(true);
-        subAdjustPanel.requestFocus();
-        // 大小列表默认把焦点放在当前档位，方向键即可逐档切换
-        if (kind == ADJ_SIZE && subSizeTarget != null) {
-            subSizeTarget.requestFocus();
-        }
-    }
 
     /** 偏移/位置：60px 数字 + 左右（上下）箭头 + 32px 操作提示，官方右下 437×300 面板。 */
-    private void buildSubArrowPanel(int kind) {
-        android.widget.LinearLayout row = new android.widget.LinearLayout(this);
-        row.setOrientation(android.widget.LinearLayout.HORIZONTAL);
-        row.setGravity(android.view.Gravity.CENTER);
-        android.widget.LinearLayout.LayoutParams rowLp =
-                new android.widget.LinearLayout.LayoutParams(
-                        android.widget.LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f);
-        subAdjustPanel.addView(row, rowLp);
-
-        TextView left = holoButton(kind == ADJ_OFFSET ? "◀" : "▲", null);
-        left.setFocusable(false);
-        left.setClickable(false);
-        left.setMinWidth(0);
-        left.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, 36);
-        left.setTextColor(0xFFFFFFFF);
-        left.setIncludeFontPadding(false);
-        left.setPadding(16, 0, 16, 0);
-        row.addView(left);
-
-        subAdjustValue = new TextView(this);
-        subAdjustValue.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, 60);
-        subAdjustValue.setTypeface(Typeface.DEFAULT_BOLD);
-        subAdjustValue.setTextColor(0xFFFFFFFF);
-        subAdjustValue.setIncludeFontPadding(false);
-        subAdjustValue.setGravity(android.view.Gravity.CENTER);
-        row.addView(subAdjustValue, new android.widget.LinearLayout.LayoutParams(0,
-                android.widget.LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-
-        TextView right = holoButton(kind == ADJ_OFFSET ? "▶" : "▼", null);
-        right.setFocusable(false);
-        right.setClickable(false);
-        right.setMinWidth(0);
-        right.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, 36);
-        right.setTextColor(0xFFFFFFFF);
-        right.setIncludeFontPadding(false);
-        right.setPadding(16, 0, 16, 0);
-        row.addView(right);
-
-        TextView hint = new TextView(this);
-        hint.setText(kind == ADJ_OFFSET ? "按左右调整时间偏移" : "按左右调整字幕位置");
-        hint.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, 32);
-        hint.setTextColor(0xCCFFFFFF);
-        hint.setIncludeFontPadding(false);
-        hint.setGravity(android.view.Gravity.CENTER);
-        android.widget.LinearLayout.LayoutParams hlp =
-                new android.widget.LinearLayout.LayoutParams(
-                        android.widget.LinearLayout.LayoutParams.MATCH_PARENT,
-                        android.widget.LinearLayout.LayoutParams.WRAP_CONTENT);
-        hlp.topMargin = 24;
-        subAdjustPanel.addView(hint, hlp);
-        updateSubAdjustValue();
-    }
 
     /** 大小：官方右侧 260×520 列表，90%/100%/125%/150%/200%。 */
-    private void buildSubSizePanel() {
-        final float[] scales = {0.9f, 1f, 1.25f, 1.5f, 2f};
-        subSizeTarget = null;
-        for (int i = 0; i < scales.length; i++) {
-            final float scale = scales[i];
-            final TextView row = holoButton(Math.round(scale * 100) + "%",
-                    new View.OnClickListener() {
-                        public void onClick(View v) {
-                            subScale = scale;
-                            saveSubtitleAdjust();
-                            refreshSubtitleGeometry();
-                            closeSubAdjust();
-                        }
-                    });
-            if (Math.abs(subScale - scale) < 0.01f) {
-                row.setTypeface(Typeface.DEFAULT_BOLD);
-                subSizeTarget = row;
-            }
-            row.setIncludeFontPadding(false);
-            row.setGravity(android.view.Gravity.CENTER);
-            android.widget.LinearLayout.LayoutParams lp =
-                    new android.widget.LinearLayout.LayoutParams(
-                            android.widget.LinearLayout.LayoutParams.MATCH_PARENT, 80);
-            lp.topMargin = i == 0 ? 0 : 8;
-            subAdjustPanel.addView(row, lp);
-        }
-    }
 
-    private void updateSubAdjustValue() {
-        if (subAdjustValue == null) {
-            return;
-        }
-        if (subAdjustKind == ADJ_OFFSET) {
-            subAdjustValue.setText(String.format(java.util.Locale.US, "%+.1fs", subOffsetMs / 1000f));
-        } else {
-            subAdjustValue.setText(String.format(java.util.Locale.US, "%+d", subYOffset));
-        }
-    }
 
-    private void stepSubAdjust(int direction) {
-        SubtitleAdjustPolicy.Values next = SubtitleAdjustPolicy.step(subAdjustKind, direction,
-                new SubtitleAdjustPolicy.Values(subOffsetMs, subScale, subYOffset));
-        subOffsetMs = next.offsetMs;
-        subScale = next.scale;
-        subYOffset = next.yOffset;
-        saveSubtitleAdjust();
-        if (subAdjustKind == ADJ_OFFSET) {
-            requestSubtitleFrame();
-        } else {
-            refreshSubtitleGeometry();
-        }
-        updateSubAdjustValue();
-        if (subAdjustKind == ADJ_SIZE) {
-            focusSubSizeScale();
-        }
-    }
 
-    private void focusSubSizeScale() {
-        String label = Math.round(subScale * 100) + "%";
-        for (int i = 0; subAdjustPanel != null && i < subAdjustPanel.getChildCount(); i++) {
-            View child = subAdjustPanel.getChildAt(i);
-            // 实际档位由按钮文本决定，焦点跟随当前档位而不是修改文字或几何。
-            if (child instanceof TextView && label.contentEquals(((TextView) child).getText())) {
-                child.requestFocus();
-                break;
-            }
-        }
-    }
 
     private void saveSubtitleAdjust() {
         if (playerPrefs == null) {
@@ -4066,24 +2228,6 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
         }
     }
 
-    private void closeSubAdjust() {
-        subAdjustShown = false;
-        subAdjustValue = null;
-        if (subAdjustPanel != null) {
-            // 弹窗内的行仍持有焦点，隐藏后系统不会立刻转移，先显式清除
-            subAdjustPanel.clearFocus();
-        }
-        if (subAdjustOverlay != null) {
-            subAdjustOverlay.setVisibility(View.GONE);
-        }
-        if (expandedTabId == R.id.btn_subtitle) {
-            rebuildTabList();
-            // 关闭弹窗后焦点回到「调整字幕」列表首行
-            if (!tabListItems.isEmpty()) {
-                tabListItems.get(0).requestFocus();
-            }
-        }
-    }
 
     // ------------------------------------------------------------------
     // 官方字幕弹窗：添加字幕 / 搜索字幕 / 添加 NAS 字幕文件 / 删除字幕
@@ -4091,739 +2235,49 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
     // 都直接当 px 用；这里统一用 COMPLEX_UNIT_PX，避免 240dpi 下被放大 1.5 倍。
     // ------------------------------------------------------------------
 
-    private android.app.Dialog osdDialog;
     private String subtitleSearchLan = "zh";
 
-    private void dismissOsdDialog() {
-        if (osdDialog != null) {
-            try {
-                osdDialog.dismiss();
-            } catch (Throwable ignored) {
-                // 已随 Activity 销毁
-            }
-            osdDialog = null;
-        }
-    }
 
-    private android.app.Dialog newOsdDialog() {
-        dismissOsdDialog();
-        android.app.Dialog d = new android.app.Dialog(UiScale.dialogContext(this),
-                android.R.style.Theme_Translucent_NoTitleBar_Fullscreen);
-        android.view.Window w = d.getWindow();
-        if (w != null) {
-            w.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(0x99000000));
-            w.setLayout(android.view.ViewGroup.LayoutParams.MATCH_PARENT,
-                    android.view.ViewGroup.LayoutParams.MATCH_PARENT);
-        }
-        osdDialog = d;
-        return d;
-    }
 
-    private FrameLayout dialogRoot(android.app.Dialog d) {
-        FrameLayout root = new FrameLayout(this);
-        root.setLayoutParams(new ViewGroup.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        d.setContentView(root);
-        return root;
-    }
 
     /** 官方 dp/sp 数值在本机当作 px 用；统一入口避免再写出 SP 缩放。 */
-    private TextView pxText(String text, int sizePx, int color) {
-        TextView v = new TextView(this);
-        v.setText(text);
-        v.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, sizePx);
-        v.setTextColor(color);
-        v.setIncludeFontPadding(false);
-        return v;
-    }
 
-    private TextView textGlyph(String glyph, int sizePx, int color) {
-        TextView v = pxText(glyph, sizePx, color);
-        v.setGravity(android.view.Gravity.CENTER);
-        return v;
-    }
 
-    private TextView holoButton(String label, View.OnClickListener click) {
-        TextView button = (TextView) android.view.LayoutInflater.from(this)
-                .inflate(R.layout.holo_button, null, false);
-        button.setText(label);
-        button.setGravity(android.view.Gravity.CENTER);
-        button.setIncludeFontPadding(false);
-        HoloWidgets.makeFocusable(button);
-        if (click != null) {
-            button.setOnClickListener(click);
-        }
-        return button;
-    }
 
     /** 弹窗按钮统一使用 Holo Button，并在动作前关闭当前弹窗。 */
-    private TextView dialogButton(String label, final Runnable action) {
-        return holoButton(label, new View.OnClickListener() {
-            public void onClick(View v) {
-                dismissOsdDialog();
-                if (action != null) {
-                    action.run();
-                }
-            }
-        });
-    }
 
     /** 官方 dialog_add_subtitle_action：504 宽、标题 32、三个 66 高按钮。 */
-    private void showAddSubtitleActions() {
-        final android.app.Dialog d = newOsdDialog();
-        FrameLayout root = dialogRoot(d);
-        LinearLayout panel = new LinearLayout(this);
-        panel.setOrientation(LinearLayout.VERTICAL);
-        HoloWidgets.setBackground(panel, R.attr.holoPanelBackground);
-        panel.setPadding(32, 48, 32, 32);
-        root.addView(panel, new FrameLayout.LayoutParams(504,
-                FrameLayout.LayoutParams.WRAP_CONTENT, android.view.Gravity.CENTER));
-
-        TextView title = pxText("添加字幕", 32, 0xFFFFFFFF);
-        title.setGravity(android.view.Gravity.CENTER);
-        panel.addView(title, new LinearLayout.LayoutParams(408, 48));
-
-        LinearLayout buttons = new LinearLayout(this);
-        buttons.setOrientation(LinearLayout.VERTICAL);
-        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(440,
-                LinearLayout.LayoutParams.WRAP_CONTENT);
-        clp.topMargin = 43;
-        panel.addView(buttons, clp);
-
-        TextView search = addActionButton(buttons, "搜索字幕", 0, new Runnable() {
-            public void run() {
-                showSearchSubtitleDialog();
-            }
-        });
-        addActionButton(buttons, "添加 NAS 字幕文件", 16, new Runnable() {
-            public void run() {
-                showNasSubtitleBrowser();
-            }
-        });
-        addActionButton(buttons, "取消", 32, null);
-
-        d.show();
-        UiScale.wrapDialog(d);
-        search.requestFocus();
-    }
 
     /** 字幕操作按钮统一使用 Holo Button。 */
-    private TextView addActionButton(LinearLayout parent, String label, int topMargin,
-                                     final Runnable action) {
-        final TextView b = holoButton(label, new View.OnClickListener() {
-            public void onClick(View v) {
-                dismissOsdDialog();
-                if (action != null) {
-                    action.run();
-                }
-            }
-        });
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, 66);
-        lp.topMargin = topMargin;
-        parent.addView(b, lp);
-        return b;
-    }
 
     /** 官方 dialog_search_subtitle：1260×940、语言按钮 + 结果列表。 */
-    private void showSearchSubtitleDialog() {
-        if (item.mediaGuid == null || item.mediaGuid.length() == 0) {
-            Ui.toast(this, "当前媒体缺少 media_guid，无法搜索字幕");
-            return;
-        }
-        final android.app.Dialog d = newOsdDialog();
-        final FrameLayout root = dialogRoot(d);
-        final LinearLayout panel = new LinearLayout(this);
-        panel.setOrientation(LinearLayout.VERTICAL);
-        HoloWidgets.setBackground(panel, R.attr.holoPanelBackground);
-        root.addView(panel, new FrameLayout.LayoutParams(1260, 940, android.view.Gravity.CENTER));
-
-        // 头部：文件名 + 语言按钮（300×60，右侧 28 图标）
-        LinearLayout header = new LinearLayout(this);
-        header.setOrientation(LinearLayout.HORIZONTAL);
-        header.setGravity(android.view.Gravity.CENTER_VERTICAL);
-        header.setPadding(40, 40, 40, 40);
-        panel.addView(header, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
-
-        TextView title = pxText(item.fileName != null && item.fileName.length() > 0
-                ? item.fileName : (item.title == null ? "搜索字幕" : item.title), 32, 0xFFFFFFFF);
-        title.setSingleLine(true);
-        title.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        title.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(0,
-                LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-        tlp.rightMargin = 40;
-        header.addView(title, tlp);
-
-        final TextView langLabel = pxText(subtitleLanLabel(), 28, 0xFFFFFFFF);
-        langLabel.setSingleLine(true);
-        final LinearLayout langBtn = new LinearLayout(this);
-        langBtn.setOrientation(LinearLayout.HORIZONTAL);
-        langBtn.setGravity(android.view.Gravity.CENTER_VERTICAL);
-        langBtn.setPadding(24, 0, 24, 0);
-        langBtn.setFocusable(true);
-        langBtn.setFocusableInTouchMode(true);
-        langBtn.setClickable(true);
-        HoloWidgets.setBackground(langBtn, R.attr.holoRowBackground);
-        langBtn.addView(langLabel, new LinearLayout.LayoutParams(0,
-                LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-        final TextView arrow = textGlyph("›", 28, 0xCCFFFFFF);
-        langBtn.addView(arrow, new LinearLayout.LayoutParams(28, 28));
-        header.addView(langBtn, new LinearLayout.LayoutParams(300, 60));
-
-        View divider = new View(this);
-        divider.setBackgroundColor(0x4DFFFFFF);
-        LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, 1);
-        dlp.leftMargin = 40;
-        dlp.rightMargin = 40;
-        panel.addView(divider, dlp);
-
-        final LinearLayout listBox = new LinearLayout(this);
-        listBox.setOrientation(LinearLayout.VERTICAL);
-        listBox.setPadding(0, 40, 0, 36);
-        android.widget.ScrollView scroll = new android.widget.ScrollView(this);
-        scroll.setFillViewport(true);
-        scroll.addView(listBox, new android.widget.FrameLayout.LayoutParams(
-                android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
-                android.widget.FrameLayout.LayoutParams.WRAP_CONTENT));
-        panel.addView(scroll, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
-
-        // Holo 空态：系统图标 + 24sp 说明，在列表区内居中
-        final LinearLayout stateBox = new LinearLayout(this);
-        stateBox.setOrientation(LinearLayout.VERTICAL);
-        stateBox.setGravity(android.view.Gravity.CENTER);
-        final android.widget.ImageView stateIcon = new android.widget.ImageView(this);
-        stateIcon.setImageResource(android.R.drawable.ic_menu_info_details);
-        stateIcon.setVisibility(View.GONE);
-        stateBox.addView(stateIcon, new LinearLayout.LayoutParams(192, 192));
-        final TextView stateText = pxText("正在搜索…", 24, 0xA6FFFFFF);
-        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT);
-        slp.topMargin = 24;
-        stateBox.addView(stateText, slp);
-        listBox.addView(stateBox, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.MATCH_PARENT));
-
-        langBtn.setOnClickListener(new View.OnClickListener() {
-            public void onClick(View v) {
-                showLanguagePopup(d, root, langBtn, langLabel, listBox, stateBox);
-            }
-        });
-        langLabel.setTextColor(getResources().getColorStateList(R.color.holo_text_selector));
-        arrow.setTextColor(getResources().getColorStateList(R.color.holo_text_selector));
-        HoloWidgets.inheritParentState(langLabel, arrow);
-
-        d.show();
-        UiScale.wrapDialog(d);
-        langBtn.requestFocus();
-        searchSubtitlesInto(listBox, stateBox);
-    }
 
     /** 官方 dialog_subtitle_language：392 宽下拉列表，勾选当前语言。 */
-    private void showLanguagePopup(final android.app.Dialog d, final FrameLayout root,
-                                   final View anchor, final TextView langLabel,
-                                   final LinearLayout listBox, final LinearLayout stateBox) {
-        final LinearLayout pop = new LinearLayout(this);
-        pop.setOrientation(LinearLayout.VERTICAL);
-        HoloWidgets.setBackground(pop, R.attr.holoPanelBackground);
-        pop.setPadding(16, 40, 16, 40);
-
-        int[] a = new int[2];
-        int[] r = new int[2];
-        anchor.getLocationInWindow(a);
-        root.getLocationInWindow(r);
-        FrameLayout.LayoutParams plp = new FrameLayout.LayoutParams(392,
-                FrameLayout.LayoutParams.WRAP_CONTENT);
-        plp.gravity = android.view.Gravity.TOP | android.view.Gravity.END;
-        plp.topMargin = a[1] - r[1] + anchor.getHeight() + 8;
-        plp.rightMargin = r[0] + root.getWidth() - (a[0] + anchor.getWidth());
-        root.addView(pop, plp);
-
-        final String[] lans = {"zh", "en"};
-        final String[] labels = {"简体中文", "English"};
-        for (int i = 0; i < lans.length; i++) {
-            final String lan = lans[i];
-            LinearLayout row = new LinearLayout(this);
-            row.setOrientation(LinearLayout.HORIZONTAL);
-            row.setGravity(android.view.Gravity.CENTER_VERTICAL);
-            row.setPadding(24, 0, 24, 0);
-            row.setFocusable(true);
-            row.setFocusableInTouchMode(true);
-            row.setClickable(true);
-            HoloWidgets.setBackground(row, R.attr.holoRowBackground);
-            TextView check = textGlyph("✓", 32, 0xFFFFFFFF);
-            check.setVisibility(lan.equals(subtitleSearchLan) ? View.VISIBLE : View.INVISIBLE);
-            row.addView(check, new LinearLayout.LayoutParams(32, 32));
-            final TextView label = pxText(labels[i], 26, 0xFFFFFFFF);
-            LinearLayout.LayoutParams llp = new LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.WRAP_CONTENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT);
-            llp.leftMargin = 12;
-            row.addView(label, llp);
-            LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT, 68);
-            if (i > 0) {
-                rlp.topMargin = 24;
-            }
-            pop.addView(row, rlp);
-            label.setTextColor(getResources().getColorStateList(R.color.holo_text_selector));
-            check.setTextColor(getResources().getColorStateList(R.color.holo_text_selector));
-            HoloWidgets.inheritParentState(check, label);
-            row.setOnClickListener(new View.OnClickListener() {
-                public void onClick(View v) {
-                    root.removeView(pop);
-                    langLabel.setText("zh".equals(lan) ? "简体中文" : "English");
-                    subtitleSearchLan = lan;
-                    searchSubtitlesInto(listBox, stateBox);
-                }
-            });
-        }
-
-        d.setOnKeyListener(new android.content.DialogInterface.OnKeyListener() {
-            public boolean onKey(android.content.DialogInterface dialog, int keyCode,
-                                 android.view.KeyEvent event) {
-                if (keyCode == android.view.KeyEvent.KEYCODE_BACK
-                        && event.getAction() == android.view.KeyEvent.ACTION_DOWN) {
-                    root.removeView(pop);
-                    d.setOnKeyListener(null);
-                    anchor.requestFocus();
-                    return true;
-                }
-                return false;
-            }
-        });
-        pop.getChildAt(0).requestFocus();
-    }
 
     private String subtitleLanLabel() {
         return "zh".equals(subtitleSearchLan) ? "简体中文" : "English";
     }
 
     /** 异步请求在线字幕并填充结果列表。 */
-    private void searchSubtitlesInto(final LinearLayout listBox, final LinearLayout stateBox) {
-        final String lan = subtitleSearchLan;
-        setSearchState(stateBox, false, "正在搜索…");
-        while (listBox.getChildCount() > 1) {
-            listBox.removeViewAt(1);
-        }
-        new Thread(new Runnable() {
-            public void run() {
-                final List<SubtitleSearchItem> results = new ArrayList<SubtitleSearchItem>();
-                String err = null;
-                try {
-                    results.addAll(api.searchSubtitles(cfg, item.mediaGuid, lan));
-                } catch (Throwable t) {
-                    err = t.getMessage();
-                    L.w("Player", "在线字幕搜索失败：" + t);
-                }
-                final String error = err;
-                ui.post(new Runnable() {
-                    public void run() {
-                        if (osdDialog == null || !osdDialog.isShowing()) {
-                            return;
-                        }
-                        if (subtitleSearchLan != lan) {
-                            return; // 期间切换了语言
-                        }
-                        while (listBox.getChildCount() > 1) {
-                            listBox.removeViewAt(1);
-                        }
-                        if (error != null) {
-                            setSearchState(stateBox, false, "搜索失败：" + error);
-                            return;
-                        }
-                        if (results.isEmpty()) {
-                            setSearchState(stateBox, true, "当前没有字幕可设置");
-                            return;
-                        }
-                        stateBox.setVisibility(View.GONE);
-                        for (int i = 0; i < results.size(); i++) {
-                            listBox.addView(searchResultRow(results.get(i)), resultRowLp());
-                        }
-                        if (listBox.getChildCount() > 1) {
-                            listBox.getChildAt(1).requestFocus();
-                        }
-                    }
-                });
-            }
-        }, "fntv-sub-search").start();
-    }
 
     /** Holo 空态：图标 + 24sp 说明；搜索中只显示文案。 */
-    private void setSearchState(LinearLayout stateBox, boolean withIcon, String text) {
-        stateBox.setVisibility(View.VISIBLE);
-        stateBox.getChildAt(0).setVisibility(withIcon ? View.VISIBLE : View.GONE);
-        ((TextView) stateBox.getChildAt(1)).setText(text);
-    }
 
     /** 官方 item_search_subtitle：92 高、左右 40、底部 12。 */
-    private LinearLayout.LayoutParams resultRowLp() {
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, 92);
-        lp.leftMargin = 40;
-        lp.rightMargin = 40;
-        lp.bottomMargin = 12;
-        return lp;
-    }
 
-    private View searchResultRow(final SubtitleSearchItem s) {
-        LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setGravity(android.view.Gravity.CENTER_VERTICAL);
-        row.setPadding(24, 0, 24, 0);
-        row.setFocusable(true);
-        row.setFocusableInTouchMode(true);
-        row.setClickable(true);
-        HoloWidgets.setBackground(row, R.attr.holoRowBackground);
 
-        LinearLayout column = new LinearLayout(this);
-        column.setOrientation(LinearLayout.VERTICAL);
-        column.setGravity(android.view.Gravity.CENTER_VERTICAL);
-        row.addView(column, new LinearLayout.LayoutParams(0,
-                LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-
-        final TextView name = pxText(s.displayName(), 28, 0xFFFFFFFF);
-        name.setSingleLine(true);
-        name.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        column.addView(name, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT));
-
-        final TextView detail = pxText(s.detail(), 24, 0xCCFFFFFF);
-        detail.setSingleLine(true);
-        LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT);
-        dlp.topMargin = 8;
-        column.addView(detail, dlp);
-
-        FrameLayout tail = new FrameLayout(this);
-        final TextView icon = textGlyph("↓", 36, 0xCCFFFFFF);
-        tail.addView(icon, new FrameLayout.LayoutParams(36, 36,
-                android.view.Gravity.CENTER));
-        final ProgressBar spinner = new ProgressBar(this);
-        spinner.setVisibility(View.GONE);
-        tail.addView(spinner, new FrameLayout.LayoutParams(36, 36,
-                android.view.Gravity.CENTER));
-        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(48, 48);
-        tlp.leftMargin = 16;
-        row.addView(tail, tlp);
-
-        name.setTextColor(getResources().getColorStateList(R.color.holo_text_selector));
-        detail.setTextColor(getResources().getColorStateList(R.color.holo_text_selector));
-        icon.setTextColor(getResources().getColorStateList(R.color.holo_text_selector));
-        HoloWidgets.inheritParentState(column, tail, name, detail, icon);
-        row.setOnClickListener(new View.OnClickListener() {
-            public void onClick(View v) {
-                downloadSearchedSubtitle(s, icon, spinner);
-            }
-        });
-        return row;
-    }
-
-    private void downloadSearchedSubtitle(final SubtitleSearchItem s, final View icon,
-                                          final View spinner) {
-        icon.setVisibility(View.GONE);
-        spinner.setVisibility(View.VISIBLE);
-        new Thread(new Runnable() {
-            public void run() {
-                String err = null;
-                try {
-                    api.downloadOnlineSubtitle(cfg, item.mediaGuid, s.trimId);
-                } catch (Throwable t) {
-                    err = t.getMessage();
-                    L.w("Player", "字幕下载失败：" + t);
-                }
-                final String error = err;
-                ui.post(new Runnable() {
-                    public void run() {
-                        if (error != null) {
-                            spinner.setVisibility(View.GONE);
-                            icon.setVisibility(View.VISIBLE);
-                            Ui.toast(PlayerActivity.this, "字幕下载失败：" + error);
-                        } else {
-                            dismissOsdDialog();
-                            Ui.toast(PlayerActivity.this, "字幕已下载：" + s.displayName());
-                            refreshSubtitleTracks();
-                        }
-                    }
-                });
-            }
-        }, "fntv-sub-download").start();
-    }
 
     /** 官方「添加 NAS 字幕文件」：浏览授权目录，选中字幕后 PUT /subtitle/mark。 */
-    private void showNasSubtitleBrowser() {
-        if (item.mediaGuid == null || item.mediaGuid.length() == 0) {
-            Ui.toast(this, "当前媒体缺少 media_guid，无法添加 NAS 字幕");
-            return;
-        }
-        final android.app.Dialog d = newOsdDialog();
-        FrameLayout root = dialogRoot(d);
-        final LinearLayout panel = new LinearLayout(this);
-        panel.setOrientation(LinearLayout.VERTICAL);
-        HoloWidgets.setBackground(panel, R.attr.holoPanelBackground);
-        panel.setPadding(0, 40, 0, 40);
-        root.addView(panel, new FrameLayout.LayoutParams(1225, 924, android.view.Gravity.CENTER));
-
-        // 头部：当前目录（超长从左侧截断）+ 关闭按钮
-        LinearLayout header = new LinearLayout(this);
-        header.setOrientation(LinearLayout.HORIZONTAL);
-        header.setGravity(android.view.Gravity.CENTER_VERTICAL);
-        header.setPadding(60, 0, 60, 0);
-        panel.addView(header, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
-
-        final TextView pathLabel = pxText("", 36, 0xFFFFFFFF);
-        pathLabel.setSingleLine(true);
-        pathLabel.setTypeface(Typeface.DEFAULT_BOLD);
-        pathLabel.setEllipsize(android.text.TextUtils.TruncateAt.START);
-        header.addView(pathLabel, new LinearLayout.LayoutParams(0,
-                LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-
-        final TextView close = holoButton("关闭", new View.OnClickListener() {
-            public void onClick(View v) {
-                dismissOsdDialog();
-            }
-        });
-        close.setPadding(48, 0, 48, 0);
-        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT, 64);
-        clp.leftMargin = 20;
-        header.addView(close, clp);
-        nasCloseBtn = close;
-
-        final LinearLayout listBox = new LinearLayout(this);
-        listBox.setOrientation(LinearLayout.VERTICAL);
-        android.widget.ScrollView scroll = new android.widget.ScrollView(this);
-        scroll.setFillViewport(true);
-        scroll.addView(listBox, new android.widget.FrameLayout.LayoutParams(
-                android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
-                android.widget.FrameLayout.LayoutParams.WRAP_CONTENT));
-        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f);
-        slp.leftMargin = 20;
-        slp.rightMargin = 20;
-        slp.topMargin = 20;
-        slp.bottomMargin = 20;
-        panel.addView(scroll, slp);
-
-        // 底部按键提示（官方 select_nas_subtitle_left/right_hint）
-        LinearLayout footer = new LinearLayout(this);
-        footer.setOrientation(LinearLayout.HORIZONTAL);
-        footer.setGravity(android.view.Gravity.CENTER_VERTICAL);
-        footer.setPadding(60, 0, 60, 0);
-        panel.addView(footer, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
-        footer.addView(pxText("按【OK键】添加字幕或进入文件夹", 24, 0xA6FFFFFF),
-                new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT,
-                        LinearLayout.LayoutParams.WRAP_CONTENT));
-        View fdiv = new View(this);
-        fdiv.setBackgroundColor(0x4DFFFFFF);
-        LinearLayout.LayoutParams flp = new LinearLayout.LayoutParams(1, 22);
-        flp.leftMargin = 36;
-        flp.rightMargin = 36;
-        footer.addView(fdiv, flp);
-        footer.addView(pxText("长按【返回键】关闭", 24, 0xA6FFFFFF),
-                new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT,
-                        LinearLayout.LayoutParams.WRAP_CONTENT));
-
-        // 返回键：短按回上一级，长按关闭
-        d.setOnKeyListener(new android.content.DialogInterface.OnKeyListener() {
-            public boolean onKey(android.content.DialogInterface dialog, int keyCode,
-                                 android.view.KeyEvent event) {
-                if (keyCode == android.view.KeyEvent.KEYCODE_BACK
-                        && event.getAction() == android.view.KeyEvent.ACTION_DOWN) {
-                    String parent = nasCurPath == null ? null : parentPath(nasCurPath);
-                    if (event.getRepeatCount() > 0 || parent == null || !underNasRoot(parent)) {
-                        dismissOsdDialog();
-                        return true;
-                    }
-                    loadNasDirectory(listBox, pathLabel, parent);
-                    return true;
-                }
-                return false;
-            }
-        });
-
-        d.show();
-        UiScale.wrapDialog(d);
-        loadNasDirectory(listBox, pathLabel, null);
-    }
 
     /** 当前浏览的 NAS 目录；null 表示还在授权根目录（可能展示多个根）。 */
-    private String nasCurPath;
     /** 授权根目录：返回到根之上会触发 Permission Error，直接关闭弹窗。 */
-    private final List<String> nasRoots = new ArrayList<String>();
     /** NAS 浏览弹窗的关闭按钮，出错时把焦点放到这里，避免焦点丢失。 */
-    private TextView nasCloseBtn;
 
     /** 载入目录：path 为空时先取授权根目录。 */
-    private void loadNasDirectory(final LinearLayout listBox, final TextView pathLabel,
-                                  final String path) {
-        showBrowserStatus(listBox, "正在读取…");
-        new Thread(new Runnable() {
-            public void run() {
-                final List<FsEntry> entries = new ArrayList<FsEntry>();
-                final List<String> roots = new ArrayList<String>();
-                String err = null;
-                try {
-                    if (path == null) {
-                        roots.addAll(api.authorizedDirs(cfg));
-                    } else {
-                        entries.addAll(api.listDirectory(cfg, path));
-                    }
-                } catch (Throwable t) {
-                    err = t.getMessage();
-                    L.w("Player", "NAS 目录读取失败：" + t);
-                }
-                final String error = err;
-                ui.post(new Runnable() {
-                    public void run() {
-                        if (osdDialog == null || !osdDialog.isShowing()) {
-                            return;
-                        }
-                        if (error != null) {
-                            showBrowserStatus(listBox, "读取失败：" + error);
-                            if (nasCloseBtn != null) {
-                                nasCloseBtn.requestFocus();
-                            }
-                            return;
-                        }
-                        while (listBox.getChildCount() > 0) {
-                            listBox.removeViewAt(0);
-                        }
-                        if (path == null) {
-                            nasCurPath = null;
-                            nasRoots.clear();
-                            nasRoots.addAll(roots);
-                            if (roots.isEmpty()) {
-                                pathLabel.setText("添加 NAS 字幕文件");
-                                showBrowserStatus(listBox, "没有可浏览的目录");
-                                return;
-                            }
-                            if (roots.size() == 1) {
-                                loadNasDirectory(listBox, pathLabel, roots.get(0));
-                                return;
-                            }
-                            pathLabel.setText("添加 NAS 字幕文件");
-                            addBrowserRoots(listBox, pathLabel, roots);
-                            return;
-                        }
-                        nasCurPath = path;
-                        pathLabel.setText(path);
-                        addBrowserEntries(listBox, pathLabel, path, entries);
-                    }
-                });
-            }
-        }, "fntv-nas-browse").start();
-    }
 
-    private void showBrowserStatus(LinearLayout listBox, String text) {
-        while (listBox.getChildCount() > 0) {
-            listBox.removeViewAt(0);
-        }
-        TextView t = pxText(text, 24, 0xA6FFFFFF);
-        t.setGravity(android.view.Gravity.CENTER);
-        listBox.addView(t, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, 80));
-    }
 
-    private void addBrowserRoots(final LinearLayout listBox, final TextView pathLabel,
-                                 List<String> roots) {
-        for (int i = 0; i < roots.size(); i++) {
-            final String p = roots.get(i);
-            listBox.addView(nasRow(p, true, new Runnable() {
-                public void run() {
-                    loadNasDirectory(listBox, pathLabel, p);
-                }
-            }));
-        }
-        if (listBox.getChildCount() > 0) {
-            listBox.getChildAt(0).requestFocus();
-        }
-    }
 
-    private void addBrowserEntries(final LinearLayout listBox, final TextView pathLabel,
-                                   final String dir, List<FsEntry> entries) {
-        int firstFile = -1;
-        for (int i = 0; i < entries.size(); i++) {
-            final FsEntry e = entries.get(i);
-            if (!e.isDir && !e.isSubtitleFile()) {
-                continue;
-            }
-            final String full = joinPath(dir, e.filename);
-            if (e.isDir) {
-                listBox.addView(nasRow(e.filename, true, new Runnable() {
-                    public void run() {
-                        loadNasDirectory(listBox, pathLabel, full);
-                    }
-                }));
-            } else {
-                if (firstFile < 0) {
-                    firstFile = listBox.getChildCount();
-                }
-                listBox.addView(nasRow(e.filename, false, new Runnable() {
-                    public void run() {
-                        markNasSubtitle(full);
-                    }
-                }));
-            }
-        }
-        if (listBox.getChildCount() == 0) {
-            showBrowserStatus(listBox, "该目录下没有字幕文件");
-            return;
-        }
-        listBox.getChildAt(firstFile >= 0 ? firstFile : 0).requestFocus();
-    }
 
     /** 官方 item_nas_file：92 高、padding 16、60×60 图标、28 粗体文件名。 */
-    private View nasRow(String label, boolean dir, final Runnable action) {
-        final LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setGravity(android.view.Gravity.CENTER_VERTICAL);
-        row.setPadding(16, 16, 16, 16);
-        row.setFocusable(true);
-        row.setFocusableInTouchMode(true);
-        row.setClickable(true);
-        HoloWidgets.setBackground(row, R.attr.holoRowBackground);
-
-        final TextView dirIcon;
-        if (dir) {
-            dirIcon = textGlyph("›", 40, 0xCCFFFFFF);
-            row.addView(dirIcon, new LinearLayout.LayoutParams(60, 60));
-        } else {
-            dirIcon = textGlyph("CC", 32, 0xCCFFFFFF);
-            row.addView(dirIcon, new LinearLayout.LayoutParams(60, 60));
-        }
-
-        final TextView name = pxText(label, 28, 0xFFFFFFFF);
-        name.setSingleLine(true);
-        name.setTypeface(Typeface.DEFAULT_BOLD);
-        name.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
-        LinearLayout.LayoutParams nlp = new LinearLayout.LayoutParams(0,
-                LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-        nlp.leftMargin = 18;
-        row.addView(name, nlp);
-
-        name.setTextColor(getResources().getColorStateList(R.color.holo_text_selector));
-        if (dirIcon != null) {
-            dirIcon.setTextColor(getResources().getColorStateList(R.color.holo_text_selector));
-        }
-        HoloWidgets.inheritParentState(dirIcon, name);
-        row.setOnClickListener(new View.OnClickListener() {
-            public void onClick(View v) {
-                action.run();
-            }
-        });
-        row.setLayoutParams(new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, 92));
-        return row;
-    }
 
     private static String joinPath(String dir, String name) {
         if (dir == null || dir.length() == 0) {
@@ -4842,21 +2296,9 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
     }
 
     /** 是否仍在授权根目录之下（含根目录本身）。 */
-    private boolean underNasRoot(String path) {
-        for (int i = 0; i < nasRoots.size(); i++) {
-            String r = nasRoots.get(i);
-            if (r == null || r.length() == 0) {
-                continue;
-            }
-            if (path.equals(r) || path.startsWith(r.endsWith("/") ? r : r + "/")) {
-                return true;
-            }
-        }
-        return false;
-    }
 
     private void markNasSubtitle(final String filepath) {
-        dismissOsdDialog();
+        dismissPlayerDialog();
         Ui.toast(this, "正在添加字幕…");
         new Thread(new Runnable() {
             public void run() {
@@ -4876,7 +2318,7 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
                             Ui.toast(PlayerActivity.this, "添加字幕失败：" + error);
                         } else {
                             Ui.toast(PlayerActivity.this, "字幕已添加");
-                            refreshSubtitleTracks();
+                            showNotice("字幕已添加");
                         }
                     }
                 });
@@ -4885,114 +2327,11 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
     }
 
     /** 重新拉取 subtitle_streams 并刷新当前字幕页。 */
-    private void refreshSubtitleTracks() {
-        subtitleTracksLoading = true;
-        subtitleTracksFetched = false;
-        subtitleTracksError = null;
-        final int token = ++subtitleLoadToken;
-        ui.postDelayed(new Runnable() {
-            public void run() {
-                if (token != subtitleLoadToken || !subtitleTracksLoading) {
-                    return;
-                }
-                subtitleTracksLoading = false;
-                subtitleTracksError = "读取超时";
-                if (expandedTabId == R.id.btn_subtitle) {
-                    rebuildTabList();
-                }
-            }
-        }, 9000L);
-        new Thread(new Runnable() {
-            public void run() {
-                final List<SubtitleTrack> fresh = new ArrayList<SubtitleTrack>();
-                try {
-                    fresh.addAll(api.listSubtitles(cfg, item));
-                } catch (Throwable t) {
-                    L.w("Player", "刷新字幕轨道失败：" + t);
-                }
-                ui.post(new Runnable() {
-                    public void run() {
-                        if (token != subtitleLoadToken) {
-                            return;
-                        }
-                        subtitleTracksLoading = false;
-                        subtitleTracksFetched = true;
-                        subtitleTracks.clear();
-                        subtitleTracks.addAll(fresh);
-                        if (expandedTabId == R.id.btn_subtitle) {
-                            rebuildTabList();
-                        }
-                    }
-                });
-            }
-        }, "fntv-sub-refresh").start();
-    }
 
     /** 官方 dialog_subtitle_delete：标题 + 文件名 + 删除/取消。 */
-    private void showDeleteSubtitleDialog(final SubtitleTrack track) {
-        if (track == null || track.guid.length() == 0) {
-            return;
-        }
-        final android.app.Dialog d = newOsdDialog();
-        FrameLayout root = dialogRoot(d);
-        LinearLayout panel = new LinearLayout(this);
-        panel.setOrientation(LinearLayout.VERTICAL);
-        HoloWidgets.setBackground(panel, R.attr.holoPanelBackground);
-        panel.setPadding(32, 32, 32, 32);
-        root.addView(panel, new FrameLayout.LayoutParams(534,
-                FrameLayout.LayoutParams.WRAP_CONTENT, android.view.Gravity.CENTER));
-
-        TextView title = new TextView(this);
-        title.setText("删除字幕");
-        title.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, 24);
-        title.setTextColor(0xA6FFFFFF);
-        title.setIncludeFontPadding(false);
-        panel.addView(title, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT));
-
-        TextView name = new TextView(this);
-        name.setText(track.displayName());
-        name.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, 28);
-        name.setTypeface(Typeface.DEFAULT_BOLD);
-        name.setTextColor(0xA6FFFFFF);
-        name.setMaxLines(2);
-        name.setIncludeFontPadding(false);
-        name.setGravity(android.view.Gravity.CENTER);
-        LinearLayout.LayoutParams nlp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT);
-        nlp.topMargin = 24;
-        panel.addView(name, nlp);
-
-        View divider = new View(this);
-        divider.setBackgroundColor(0x4DFFFFFF);
-        LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, 1);
-        dlp.topMargin = 28;
-        dlp.bottomMargin = 24;
-        panel.addView(divider, dlp);
-
-        final TextView del = holoButton("删除", new View.OnClickListener() {
-            public void onClick(View v) {
-                deleteSubtitleTrack(track);
-            }
-        });
-        panel.addView(del, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, 68));
-
-        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, 68);
-        clp.topMargin = 6;
-        panel.addView(dialogButton("取消", null), clp);
-
-        d.show();
-        UiScale.wrapDialog(d);
-        del.requestFocus();
-    }
 
     private void deleteSubtitleTrack(final SubtitleTrack track) {
-        dismissOsdDialog();
+        dismissPlayerDialog();
         new Thread(new Runnable() {
             public void run() {
                 String err = null;
@@ -5013,7 +2352,7 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
                             disableSubtitles();
                         }
                         Ui.toast(PlayerActivity.this, "字幕已删除");
-                        refreshSubtitleTracks();
+                        showNotice("字幕已删除");
                     }
                 });
             }
@@ -5021,55 +2360,8 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
     }
 
     /** 音频列表：来自内核暴露的音轨，默认勾选当前音轨。 */
-    private void buildAudioRows() {
-        List<String> labels = player == null
-                ? new ArrayList<String>() : player.audioTrackLabels();
-        if (labels.isEmpty()) {
-            labels.add("默认音轨");
-        }
-        int current = player == null ? -1 : player.currentAudioTrack();
-        for (int i = 0; i < labels.size(); i++) {
-            final int index = i;
-            final String label = labels.get(i);
-            boolean selected = current < 0 ? i == 0 : i == current;
-            osdTabList.addView(createTabRow(label, selected, true, false,
-                    new View.OnClickListener() {
-                        public void onClick(View v) {
-                            if (player != null) {
-                                player.selectAudioTrack(index);
-                            }
-                            showNotice("音轨：" + label);
-                            pendingRowFocus = index;
-                            rebuildTabList();
-                        }
-                    }));
-        }
-    }
 
     /** 倍速列表：官方 0.5 / 0.75 / 1.0 / 1.25 / 1.5x。 */
-    private void buildSpeedRows() {
-        final float[] speeds = {0.5f, 0.75f, 1f, 1.25f, 1.5f};
-        float current = player == null ? 1f : player.getSpeed();
-        for (int i = 0; i < speeds.length; i++) {
-            final int index = i;
-            final float speed = speeds[i];
-            final boolean supported = player != null && player.supportsSpeed();
-            osdTabList.addView(createTabRow(formatSpeed(speed),
-                    Math.abs(current - speed) < 0.01f, supported, true,
-                    new View.OnClickListener() {
-                        public void onClick(View v) {
-                            if (player != null && player.supportsSpeed()) {
-                                player.setSpeed(speed);
-                                updateSpeedTabLabel(speed);
-                                pendingRowFocus = index;
-                                rebuildTabList();
-                            } else {
-                                Ui.toast(PlayerActivity.this, "当前内核不支持倍速");
-                            }
-                        }
-                    }));
-        }
-    }
 
     private static String formatSpeed(float speed) {
         if (Math.abs(speed - Math.round(speed)) < 0.01f) {
@@ -5079,175 +2371,17 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
     }
 
     /** 官方倍速标签直接显示当前倍速（1.0x 时仍显示「倍速」，204 实测）。 */
-    private void updateSpeedTabLabel(float speed) {
-        TextView t = (TextView) findViewById(R.id.tab_speed);
-        if (t != null) {
-            t.setText(Math.abs(speed - 1f) < 0.01f ? "倍速" : formatSpeed(speed));
-        }
-    }
 
-    private void rebuildTabList() {
-        final View before = getCurrentFocus();
-        final boolean beforeTile = before == osdSubSelectTab || before == osdSubAdjustTab;
-        final boolean beforeTab = isTabView(before);
-        final int tab = expandedTabId;
-        // 重建期间先移除焦点控件，若让「焦点离开标签」检查立刻执行会误收起整个面板
-        tabsRebuilding = true;
-        try {
-            expandedTabId = 0;
-            applySubtitlePanelInsets();
-            osdTabList.removeAllViews();
-            tabListItems.clear();
-            expandTab(tab);
-            restoreTabFocusAfterRebuild(before, beforeTile, beforeTab, tab);
-        } finally {
-            tabsRebuilding = false;
-        }
-        // 弹窗关闭后焦点常在本帧末尾才被系统清掉，下一帧再补一次
-        ui.postDelayed(new Runnable() {
-            public void run() {
-                restoreTabFocusAfterRebuild(before, beforeTile, beforeTab, tab);
-            }
-        }, 32L);
-    }
 
     /** 列表重建会移除当时聚焦的行；这里把焦点放回左列、标签或新列表首行，避免焦点丢失。 */
-    private void restoreTabFocusAfterRebuild(View before, boolean beforeTile,
-                                             boolean beforeTab, int tab) {
-        if (!osdVisible) {
-            return;
-        }
-        View now = getCurrentFocus();
-        boolean lost = now == null || now.getParent() == null || !now.isShown()
-                || now == getWindow().getDecorView() || now.getId() == android.R.id.content;
-        if (!lost) {
-            return;
-        }
-        if (beforeTile) {
-            TextView tile = subMenu == 1 ? osdSubAdjustTab : osdSubSelectTab;
-            if (tile != null && tile.requestFocus()) {
-                return;
-            }
-        }
-        if (beforeTab && before != null && before.requestFocus()) {
-            return;
-        }
-        if (!tabListItems.isEmpty() && tabListItems.get(0).requestFocus()) {
-            return;
-        }
-        View t = findViewById(tab != 0 ? tab : lastTabId);
-        if (t != null) {
-            t.requestFocus();
-        }
-    }
 
     /** 统一 Holo 菜单行：选中勾选与焦点描边互不改变几何。 */
-    private View createTabRow(final String label, boolean selected, boolean enabled,
-                              boolean speedRow, View.OnClickListener click) {
-        return createTabRow(label, null, selected, enabled, speedRow, false, click);
-    }
 
-    private View createTabRow(final String label, final String detail, boolean selected,
-                              boolean enabled, boolean speedRow, View.OnClickListener click) {
-        return createTabRow(label, detail, selected, enabled, speedRow, false, click);
-    }
 
-    private View createTabRow(final String label, final String detail, boolean selected,
-                              boolean enabled, boolean speedRow, boolean optionGap,
-                              View.OnClickListener click) {
-        View row = android.view.LayoutInflater.from(this)
-                .inflate(R.layout.player_menu_row, null, false);
-        row.setLayoutParams(new android.widget.LinearLayout.LayoutParams(
-                android.widget.LinearLayout.LayoutParams.MATCH_PARENT, 96));
-        row.setId(TAB_ITEM_ID_BASE + tabListItems.size());
-        row.setEnabled(enabled);
-        row.setOnClickListener(click);
 
-        android.widget.CheckedTextView check =
-                (android.widget.CheckedTextView) row.findViewById(R.id.player_row_check);
-        check.setChecked(selected);
-        TextView text = (TextView) row.findViewById(R.id.player_row_label);
-        text.setText(label);
-        text.setEnabled(enabled);
-        TextView detailView = (TextView) row.findViewById(R.id.player_row_detail);
-        detailView.setEnabled(enabled);
-        if (detail != null) {
-            detailView.setText(detail);
-            detailView.setVisibility(View.VISIBLE);
-        } else {
-            detailView.setVisibility(View.GONE);
-        }
 
-        row.setOnFocusChangeListener(new View.OnFocusChangeListener() {
-            public void onFocusChange(View v, boolean hasFocus) {
-                // 高级页：副项获得焦点即切换右列（官方 204 行为）
-                if (hasFocus && setMidItems.contains(v)) {
-                    int at = setMidItems.indexOf(v);
-                    if (advancedItem != at) {
-                        advancedItem = at;
-                        rebuildAdvancedOptions();
-                    }
-                }
-                // 右列内容超过一屏（连播页的片尾时长）时随焦点滚动
-                if (hasFocus) {
-                    if (osdSetLeftClip != null && osdSetLeftClip.isShown()
-                            && !setLeftItems.contains(v)) {
-                        lastSettingFocus = v;
-                        int col = settingsColumn(v);
-                        if (col > 0) {
-                            lastSettingCol = col;
-                            lastSettingIndex = settingsColumnItems(col).indexOf(v);
-                        }
-                    }
-                    final View target = v;
-                    osdSetRight.post(new Runnable() {
-                        public void run() {
-                            scrollSettingRowIntoView(target);
-                        }
-                    });
-                }
-            }
-        });
-        tabListItems.add(row);
-        return row;
-    }
-
-    private void prepareControl(View v, View.OnClickListener click) {
-        v.setFocusable(true);
-        v.setFocusableInTouchMode(true);
-        v.setClickable(true);
-        v.setOnClickListener(click);
-        v.setOnTouchListener(new View.OnTouchListener() {
-            public boolean onTouch(View view, android.view.MotionEvent ev) {
-                if (ev.getAction() == android.view.MotionEvent.ACTION_UP) {
-                    view.requestFocus();
-                    resetOsdAutoHide();
-                    view.performClick();
-                }
-                return true;
-            }
-        });
-    }
-
-    private void bindControl(int id, View.OnClickListener click) {
-        View v = findViewById(id);
-        prepareControl(v, click);
-        controlButtons.add(v);
-    }
 
     /** Keep the transport icon aligned with startup, resume and engine-driven changes. */
-    private void syncPlayPauseButton() {
-        if (playPauseButton == null || player == null) {
-            return;
-        }
-        boolean playing = false;
-        try {
-            playing = prepared && player.isPlaying();
-        } catch (Throwable ignored) {
-        }
-        playPauseButton.setImageResource(playing
-                ? android.R.drawable.ic_media_pause : android.R.drawable.ic_media_play);
-    }
 
     private void togglePlay() {
         L.i("Osd", "togglePlay requested prepared=" + (player != null && prepared));
@@ -5259,16 +2393,9 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
             userPaused = true;
             bufferUiStalledSinceMs = 0L;
             hideLoading();
-            if (centerPlay != null) {
-                centerPlay.setImageResource(android.R.drawable.ic_media_play);
-                centerPlay.setVisibility(View.VISIBLE);
-            }
-            syncPlayPauseButton();
         } else {
             player.play();
             userPaused = false;
-            if (centerPlay != null) centerPlay.setVisibility(View.GONE);
-            syncPlayPauseButton();
             lastProgressMs = -1L;
             stalledTicks = 0;
             scheduleProgressCheck();
@@ -5279,7 +2406,7 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
 
     /** 左右键：单击 ±10 秒，长按重复事件累计显示总时长。 */
     private void seekBy(int seconds, boolean reveal, int displaySeconds) {
-        L.i("Osd", "seek-key=" + seconds + " osdVisible=" + osdVisible
+        L.i("Osd", "seek-key=" + seconds
                 + " prepared=" + (player != null && prepared) + " live=" + liveMode);
         if (player == null || !prepared || liveMode) {
             return; // 直播流没有时长，左右键不做无效 seek
@@ -5334,33 +2461,9 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
     // OSD 状态机：上/下键或 seek 唤出，焦点落在进度条；5 秒无操作或返回键收起。
     // ------------------------------------------------------------------
 
-    private OsdKeys.Panel currentPanel() {
-        if (isErrorPanelShowing()) return OsdKeys.Panel.ERROR;
-        if (playInfoShown) return OsdKeys.Panel.PLAY_INFO;
-        if (subAdjustShown) return OsdKeys.Panel.SUBTITLE_ADJUST;
-        if (expandedTabId == R.id.btn_episodes) return OsdKeys.Panel.EPISODES;
-        if (expandedTabId == R.id.btn_quality) return OsdKeys.Panel.QUALITY;
-        if (expandedTabId == R.id.btn_subtitle) return OsdKeys.Panel.SUBTITLE;
-        if (expandedTabId == R.id.tab_audio) return OsdKeys.Panel.AUDIO;
-        if (expandedTabId == R.id.tab_speed) return OsdKeys.Panel.SPEED;
-        if (expandedTabId == R.id.btn_settings) return OsdKeys.Panel.SETTINGS;
-        return OsdKeys.Panel.NONE;
-    }
 
-    private void closeTopPanel() {
-        if (isErrorPanelShowing()) {
-            exitPlayer();
-        } else if (playInfoShown) {
-            playerPrefs.edit().putBoolean("info_overlay", false).commit();
-            hidePlayInfo();
-        } else if (subAdjustShown) {
-            closeSubAdjust();
-        } else if (expandedTabId != 0) {
-            collapseTabs();
-        }
-    }
 
-    /** 展开 OSD，焦点落到进度条（官方模型），并把倍速标签刷新为当前值。 */
+    /** 唤出平台 MediaController。 */
     private void showOsd() {
         if (Looper.myLooper() != Looper.getMainLooper()) {
             ui.post(new Runnable() {
@@ -5368,103 +2471,890 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
             });
             return;
         }
-        osdVisible = true;
-        osdPanel.setVisibility(View.VISIBLE);
-        osdHeader.setVisibility(View.VISIBLE);
-        applyOsdMode();
-        updateSpeedTabLabel(player == null ? 1f : player.getSpeed());
-        View focused = validFocusedControl();
-        if (focused == null) {
-            focusDefaultControl();
-        } else {
-            lastOsdFocus = focused;
-        }
-        L.i("Osd", "show focus=" + controlText(validFocusedControl())
-                + " live=" + liveMode + " controls=" + visibleControlNames());
-        resetOsdAutoHide();
+        if (mediaController != null) mediaController.show();
     }
 
-    private void resetOsdAutoHide() {
-        ui.removeCallbacks(osdAutoHide);
-        if (osdVisible && !menuOpen && currentPanel() == OsdKeys.Panel.NONE) {
-            ui.postDelayed(osdAutoHide, OsdKeys.TIMEOUT_MS);
-        }
-    }
 
-    /** 收起 OSD：隐藏整个面板，清空残留焦点，但绝不改动播放状态。 */
+    /** 收起控制器：焦点交回画面，但不改动播放状态。 */
     private void collapseOsd() {
-        if (subAdjustShown) {
-            closeSubAdjust();
-            return;
+        if (mediaController != null && mediaController.isShowing()) {
+            mediaController.hide();
         }
-        if (!osdVisible || menuOpen) {
-            return;
-        }
-        ui.removeCallbacks(osdAutoHide);
-        View focused = validFocusedControl();
-        if (focused != null) {
-            lastOsdFocus = focused;
-            focused.clearFocus();
-        }
-        osdVisible = false;
-        collapseTabs();
-        osdPanel.setVisibility(View.GONE);
-        osdHeader.setVisibility(View.GONE);
-        // 焦点交给始终可见的画面，避免留在已隐藏的控件上
-        surface.requestFocus();
-        boolean playing = false;
-        try {
-            playing = player != null && prepared && player.isPlaying();
-        } catch (Throwable ignored) {
-        }
-        L.i("Osd", "hide timeout userPaused=" + userPaused + " playing=" + playing);
+        if (surface != null) surface.requestFocus();
     }
 
     /** 返回控件的简短名称，用于 OSD 焦点诊断日志。 */
-    private String controlText(View v) {
-        if (v == progressBox) {
-            return "进度条";
-        }
-        if (v instanceof TextView) {
-            return ((TextView) v).getText().toString().trim();
-        }
-        return v == null ? "surface" : "view";
-    }
 
     /** 当前「仍存在且可见」的 OSD 控件清单，用于验证焦点链没有残留项。 */
-    private String visibleControlNames() {
-        StringBuilder sb = new StringBuilder();
-        for (int i = 0; i < osdFocusOrder.size(); i++) {
-            View v = osdFocusOrder.get(i);
-            if (isFocusableControl(v)) {
-                if (sb.length() > 0) {
-                    sb.append(',');
-                }
-                sb.append(controlText(v));
-            }
-        }
-        return sb.toString();
-    }
 
     /** 控件是否仍在焦点表内、且当前可见可聚焦。 */
-    private boolean isFocusableControl(View v) {
-        // isShown() 会连同祖先可见性一起判断：顶栏隐藏时里面的「返回/信息」也必须跳过
-        return osdVisible && v != null && osdFocusOrder.contains(v)
-                && v.isShown() && v.isFocusable() && v.isEnabled();
-    }
 
-    private View validFocusedControl() {
-        View f = getCurrentFocus();
-        return isFocusableControl(f) ? f : null;
-    }
 
     /** OSD 唤出后优先聚焦播放/暂停，直播隐藏进度条时也有有效落点。 */
-    private void focusDefaultControl() {
-        View playPause = findViewById(R.id.player_play_pause);
-        if (playPause != null && isFocusableControl(playPause)) {
-            playPause.requestFocus();
-            lastOsdFocus = playPause;
+
+    // ------------------------------------------------------------------
+    // 原生播放器菜单与对话框：全部由系统 AlertDialog 承载。
+    // ------------------------------------------------------------------
+
+    private void dismissPlayerDialog() {
+        if (activeDialog != null && activeDialog.isShowing()) activeDialog.dismiss();
+        activeDialog = null;
+    }
+
+    private void showMenu(AlertDialog.Builder builder) {
+        dismissPlayerDialog();
+        activeDialog = builder.create();
+        activeDialog.show();
+    }
+
+    /** 功能菜单：所有播放器入口都从这里进入。 */
+    private void showOptions() {
+        if (activeDialog != null && activeDialog.isShowing()) return;
+        String[] options = {"选集", "画质", "字幕", "音轨", "倍速", "设置", "播放信息",
+                "切换为 NAS 解码流", "重新加载播放方案", "重新检测设备能力", "返回片库"};
+        showMenu(new AlertDialog.Builder(this)
+                .setTitle("播放器功能")
+                .setItems(options, new DialogInterface.OnClickListener() {
+                    public void onClick(DialogInterface dialog, int which) {
+                        if (which == 0) showEpisodesMenu();
+                        else if (which == 1) showQualityMenu();
+                        else if (which == 2) showSubtitleMenu();
+                        else if (which == 3) showAudioMenu();
+                        else if (which == 4) showSpeedMenu();
+                        else if (which == 5) showSettingsMenu();
+                        else if (which == 6) showPlayInfo();
+                        else if (which == 7) {
+                            if (fallback == null) return;
+                            fallback.onFailure(FailureReason.DECODER_ERROR, "用户在菜单里手动切换");
+                        } else if (which == 8) {
+                            releasePlayer();
+                            stallRecoveries = 0;
+                            degradeLevel = 0;
+                            resumeAtMs = 0L;
+                            playlistWindow = 0;
+                            playlistOffsetMs = 0L;
+                            userPaused = false;
+                            startRequested = false;
+                            buildPlan();
+                        } else if (which == 9) {
+                            App.from(PlayerActivity.this).config().invalidateCapability();
+                            Intent intent = new Intent(PlayerActivity.this, BootstrapActivity.class);
+                            intent.putExtra("redetect", true);
+                            intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP);
+                            startActivity(intent);
+                            finish();
+                        } else if (which == 10) {
+                            finish();
+                        }
+                    }
+                })
+                .setNegativeButton(R.string.cancel, null));
+    }
+
+    private void showAudioMenu() {
+        final List<String> labels = player == null
+                ? new ArrayList<String>() : player.audioTrackLabels();
+        if (labels.isEmpty()) labels.add("默认音轨");
+        final int current = player == null ? 0 : player.currentAudioTrack();
+        showMenu(new AlertDialog.Builder(this)
+                .setTitle(R.string.audio)
+                .setSingleChoiceItems(labels.toArray(new String[labels.size()]), current,
+                        new DialogInterface.OnClickListener() {
+                            public void onClick(DialogInterface dialog, int which) {
+                                if (player != null) player.selectAudioTrack(which);
+                                showNotice("音轨：" + labels.get(which));
+                                dialog.dismiss();
+                            }
+                        })
+                .setNegativeButton(R.string.cancel, null));
+    }
+
+    private void showSpeedMenu() {
+        final float[] speeds = {0.5f, 0.75f, 1f, 1.25f, 1.5f};
+        String[] labels = new String[speeds.length];
+        int selected = 2;
+        float current = player == null ? 1f : player.getSpeed();
+        for (int i = 0; i < speeds.length; i++) {
+            labels[i] = formatSpeed(speeds[i]);
+            if (Math.abs(current - speeds[i]) < 0.01f) selected = i;
         }
+        showMenu(new AlertDialog.Builder(this)
+                .setTitle(R.string.speed)
+                .setSingleChoiceItems(labels, selected, new DialogInterface.OnClickListener() {
+                    public void onClick(DialogInterface dialog, int which) {
+                        if (player != null && player.supportsSpeed()) {
+                            player.setSpeed(speeds[which]);
+                            showNotice("倍速：" + formatSpeed(speeds[which]));
+                        } else {
+                            Ui.toast(PlayerActivity.this, "当前内核不支持倍速");
+                        }
+                        dialog.dismiss();
+                    }
+                })
+                .setNegativeButton(R.string.cancel, null));
+    }
+
+    private void showSettingsMenu() {
+        String[] items = {"自动连播", "片头时长", "片尾时长", "画面比例", "播放信息", "解码方式", "高级"};
+        showMenu(new AlertDialog.Builder(this)
+                .setTitle(R.string.title_settings)
+                .setItems(items, new DialogInterface.OnClickListener() {
+                    public void onClick(DialogInterface dialog, int which) {
+                        if (which == 0) showAutoplayDialog();
+                        else if (which == 1) showTrailerDialog(false);
+                        else if (which == 2) showTrailerDialog(true);
+                        else if (which == 3) showAspectDialog();
+                        else if (which == 4) showPlayInfo();
+                        else if (which == 5) showDecodeDialog();
+                        else showAdvancedDialog();
+                    }
+                })
+                .setNegativeButton(R.string.cancel, null));
+    }
+
+    private void showAutoplayDialog() {
+        final boolean current = playerPrefs.getBoolean("autoplay", true);
+        showMenu(new AlertDialog.Builder(this)
+                .setTitle("自动连播")
+                .setSingleChoiceItems(new String[] {"开启", "关闭"}, current ? 0 : 1,
+                        new DialogInterface.OnClickListener() {
+                            public void onClick(DialogInterface dialog, int which) {
+                                playerPrefs.edit().putBoolean("autoplay", which == 0).commit();
+                                dialog.dismiss();
+                            }
+                        })
+                .setNegativeButton(R.string.cancel, null));
+    }
+
+    private void showAspectDialog() {
+        final String[] values = {"默认", "4:3", "16:9", "21:9"};
+        String current = playerPrefs.getString("aspect", "默认");
+        int selected = 0;
+        for (int i = 0; i < values.length; i++) if (values[i].equals(current)) selected = i;
+        showMenu(new AlertDialog.Builder(this)
+                .setTitle("画面比例")
+                .setSingleChoiceItems(values, selected, new DialogInterface.OnClickListener() {
+                    public void onClick(DialogInterface dialog, int which) {
+                        playerPrefs.edit().putString("aspect", values[which]).commit();
+                        applySurfaceAspect(values[which]);
+                        dialog.dismiss();
+                    }
+                })
+                .setNegativeButton(R.string.cancel, null));
+    }
+
+    private void showDecodeDialog() {
+        final boolean softOk = player != null && player.supportsSoftwareDecode();
+        final String[] values = softOk ? new String[] {"硬解", "软解"} : new String[] {"硬解"};
+        String current = softOk ? playerPrefs.getString("decode", "硬解") : "硬解";
+        int selected = 0;
+        for (int i = 0; i < values.length; i++) if (values[i].equals(current)) selected = i;
+        showMenu(new AlertDialog.Builder(this)
+                .setTitle("解码方式")
+                .setSingleChoiceItems(values, selected, new DialogInterface.OnClickListener() {
+                    public void onClick(DialogInterface dialog, int which) {
+                        playerPrefs.edit().putString("decode", values[which]).commit();
+                        dialog.dismiss();
+                        rebuildPlayback("解码方式：" + values[which]);
+                    }
+                })
+                .setNegativeButton(R.string.cancel, null));
+    }
+
+    private void showAdvancedDialog() {
+        showMenu(new AlertDialog.Builder(this)
+                .setTitle("高级")
+                .setItems(new String[] {"图像显示", "声道", "音频直通"},
+                        new DialogInterface.OnClickListener() {
+                            public void onClick(DialogInterface dialog, int which) {
+                                if (which == 0) showAdvancedValueDialog("image_mode",
+                                        new String[] {"自动", "SDR", "HDR"});
+                                else if (which == 1) showAdvancedValueDialog("audio_channel",
+                                        new String[] {"立体声", "环绕声"});
+                                else showAdvancedValueDialog("audio_passthrough",
+                                        new String[] {"自动", "强制开启", "关闭"});
+                            }
+                        })
+                .setNegativeButton(R.string.cancel, null));
+    }
+
+    private void showAdvancedValueDialog(final String key, final String[] values) {
+        String current = playerPrefs.getString(key, values[0]);
+        int selected = 0;
+        for (int i = 0; i < values.length; i++) if (values[i].equals(current)) selected = i;
+        showMenu(new AlertDialog.Builder(this)
+                .setTitle(key)
+                .setSingleChoiceItems(values, selected, new DialogInterface.OnClickListener() {
+                    public void onClick(DialogInterface dialog, int which) {
+                        playerPrefs.edit().putString(key, values[which]).commit();
+                        dialog.dismiss();
+                        rebuildPlayback("高级设置已更新");
+                    }
+                })
+                .setNegativeButton(R.string.cancel, null));
+    }
+
+    private void showTrailerDialog(final boolean outro) {
+        final SeekBar seek = new SeekBar(this);
+        seek.setMax(720);
+        seek.setProgress(trailerSeconds(outro) / 5);
+        final TextView value = new TextView(this);
+        value.setText(durationText(seek.getProgress() * 5));
+        LinearLayout content = new LinearLayout(this);
+        content.setOrientation(LinearLayout.VERTICAL);
+        content.setPadding(
+                getResources().getDimensionPixelSize(R.dimen.native_dialog_padding),
+                getResources().getDimensionPixelSize(R.dimen.native_dialog_padding_top),
+                getResources().getDimensionPixelSize(R.dimen.native_dialog_padding),
+                getResources().getDimensionPixelSize(R.dimen.native_dialog_padding_none));
+        content.addView(value);
+        content.addView(seek, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        seek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            public void onProgressChanged(SeekBar bar, int progress, boolean fromUser) {
+                value.setText(durationText(progress * 5));
+            }
+
+            public void onStartTrackingTouch(SeekBar bar) {
+            }
+
+            public void onStopTrackingTouch(SeekBar bar) {
+            }
+        });
+        showMenu(new AlertDialog.Builder(this)
+                .setTitle(outro ? "片尾时长" : "片头时长")
+                .setView(content)
+                .setPositiveButton("确定", new DialogInterface.OnClickListener() {
+                    public void onClick(DialogInterface dialog, int which) {
+                        setTrailerSeconds(outro, seek.getProgress() * 5);
+                    }
+                })
+                .setNeutralButton("设为当前" + (outro ? "剩余" : "播放") + "时间",
+                        new DialogInterface.OnClickListener() {
+                            public void onClick(DialogInterface dialog, int which) {
+                                setTrailerSeconds(outro, outro ? remainingSeconds() : playedSeconds());
+                            }
+                        })
+                .setNegativeButton(R.string.cancel, null));
+    }
+
+    private void showPlayInfo() {
+        showMenu(new AlertDialog.Builder(this)
+                .setTitle(R.string.play_info)
+                .setView(buildPlayInfoView())
+                .setPositiveButton(R.string.close, null));
+    }
+
+    private View buildPlayInfoView() {
+        ScrollView scroll = new ScrollView(this);
+        LinearLayout column = new LinearLayout(this);
+        column.setOrientation(LinearLayout.VERTICAL);
+        column.setPadding(
+                getResources().getDimensionPixelSize(R.dimen.native_dialog_padding),
+                getResources().getDimensionPixelSize(R.dimen.native_dialog_padding_vertical),
+                getResources().getDimensionPixelSize(R.dimen.native_dialog_padding),
+                getResources().getDimensionPixelSize(R.dimen.native_dialog_padding_vertical));
+        scroll.addView(column, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        String decode = "软解".equals(playerPrefs.getString("decode", "硬解")) ? "软解" : "硬解";
+        addInfoLine(column, "播放类型", currentTechnicalLine());
+        addInfoLine(column, "解码方式", decode);
+        addInfoLine(column, "转码原因", transcodeReason());
+        addInfoLine(column, "码率", lastCandidate == null ? "" : fmtBitrate(lastCandidate.bitrateKbps));
+        addInfoLine(column, "视频编码", lastCandidate == null ? "" : prettyCodec(lastCandidate.videoCodec));
+        addInfoLine(column, "音频编码", lastCandidate == null ? "" : prettyCodec(lastCandidate.audioCodec));
+        addInfoLine(column, "分辨率", lastCandidate == null ? ""
+                : lastCandidate.width + "×" + lastCandidate.height);
+        return scroll;
+    }
+
+    private void addInfoLine(LinearLayout parent, String key, String value) {
+        TextView line = new TextView(this);
+        line.setText(key + "：" + (value == null ? "" : value));
+        line.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+        line.setPadding(
+                getResources().getDimensionPixelSize(R.dimen.native_dialog_padding_none),
+                getResources().getDimensionPixelSize(R.dimen.native_dialog_padding_vertical),
+                getResources().getDimensionPixelSize(R.dimen.native_dialog_padding_none),
+                getResources().getDimensionPixelSize(R.dimen.native_dialog_padding_vertical));
+        parent.addView(line, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+    }
+
+    private void showEpisodesMenu() {
+        if (!episodesLoaded) {
+            showNotice("正在读取剧集…");
+            return;
+        }
+        if (siblingEpisodes.size() <= 1) {
+            Ui.toast(this, "当前条目没有选集");
+            return;
+        }
+        String[] labels = new String[siblingEpisodes.size()];
+        for (int i = 0; i < siblingEpisodes.size(); i++) {
+            MediaItem ep = siblingEpisodes.get(i);
+            labels[i] = ep.episodeCount > 0 ? "第 " + ep.episodeCount + " 集" : ep.displayTitle();
+        }
+        showMenu(new AlertDialog.Builder(this)
+                .setTitle("选集")
+                .setSingleChoiceItems(labels, episodeAt, new DialogInterface.OnClickListener() {
+                    public void onClick(DialogInterface dialog, int which) {
+                        dialog.dismiss();
+                        if (which == episodeAt) return;
+                        openEpisode(siblingEpisodes.get(which));
+                    }
+                })
+                .setNegativeButton(R.string.cancel, null));
+    }
+
+    private void showQualityMenu() {
+        if (nasQualities.isEmpty()) {
+            Ui.toast(this, "当前设备无可用的清晰度挡位");
+            loadNasLevels();
+            return;
+        }
+        final List<String> values = new ArrayList<String>();
+        final List<String> labels = new ArrayList<String>();
+        values.add("");
+        labels.add("自动（原画优先）");
+        for (int i = 0; i < nasQualities.size(); i++) {
+            QualityLevel q = nasQualities.get(i);
+            values.add(q.value);
+            labels.add(q.label);
+        }
+        L.i("Player", "quality-menu usable=" + nasQualities.size()
+                + " items=" + labels.size() + " values=" + joinCsv(values));
+        showMenu(new AlertDialog.Builder(this)
+                .setTitle("清晰度 · 当前 " + qualityLabel + " · 本机可选 " + nasQualities.size() + " 档")
+                .setItems(labels.toArray(new String[labels.size()]),
+                        new DialogInterface.OnClickListener() {
+                            public void onClick(DialogInterface dialog, int which) {
+                                String v = values.get(which);
+                                activeQualityValue = v;
+                                qualityLabel = v.length() == 0 ? "自动" : labels.get(which);
+                                // 画质变化 → 线路挡位随 NAS 重新同步
+                                routesSyncedSignature = null;
+                                selectQuality(v);
+                            }
+                        })
+                .setNegativeButton(R.string.cancel, null));
+    }
+
+    private void showRouteMenu() {
+        new Thread(new Runnable() {
+            public void run() {
+                final List<RouteOption> fresh = new ArrayList<RouteOption>();
+                try {
+                    fresh.addAll(api.liveRoutes(cfg, item));
+                } catch (Throwable t) {
+                    L.w("Player", "线路挡位刷新失败：" + t);
+                }
+                ui.post(new Runnable() {
+                    public void run() {
+                        if (destroyed) return;
+                        if (!fresh.isEmpty()) {
+                            syncRoutesFromNas(fresh);
+                            routesSyncedSignature = qualitySignature;
+                        }
+                        openRouteDialog();
+                    }
+                });
+            }
+        }, "fntv-routes").start();
+    }
+
+    private void openRouteDialog() {
+        if (nasRoutes.isEmpty()) {
+            Ui.toast(this, "暂无可切换线路");
+            return;
+        }
+        String[] labels = new String[nasRoutes.size()];
+        for (int i = 0; i < nasRoutes.size(); i++) {
+            RouteOption r = nasRoutes.get(i);
+            labels[i] = r.displayName() + (r.guid.equals(currentRouteGuid) ? " ✓" : "");
+        }
+        showMenu(new AlertDialog.Builder(this)
+                .setTitle("线路选择 · 当前 " + (routeLabel.length() > 0 ? routeLabel : "自动")
+                        + " · NAS 共 " + nasRoutes.size() + " 条")
+                .setItems(labels, new DialogInterface.OnClickListener() {
+                    public void onClick(DialogInterface dialog, int which) {
+                        switchLiveRoute(nasRoutes.get(which));
+                    }
+                })
+                .setNegativeButton(R.string.cancel, null));
+    }
+
+    private void showSubtitleMenu() {
+        new Thread(new Runnable() {
+            public void run() {
+                final List<SubtitleTrack> tracks = new ArrayList<SubtitleTrack>();
+                try {
+                    tracks.addAll(api.listSubtitles(cfg, item));
+                } catch (Throwable t) {
+                    L.w("Player", "字幕列表读取失败：" + t);
+                }
+                ui.post(new Runnable() {
+                    public void run() {
+                        if (destroyed) return;
+                        String current = activeSubtitle == null ? "" : activeSubtitle.guid;
+                        final List<String> labels = new ArrayList<String>();
+                        int selected = 0;
+                        labels.add("关闭字幕" + (current.length() == 0 ? " ✓" : ""));
+                        for (int i = 0; i < tracks.size(); i++) {
+                            SubtitleTrack track = tracks.get(i);
+                            if (track.guid.equals(current)) selected = i + 1;
+                            labels.add(track.displayName() + (track.guid.equals(current) ? " ✓" : ""));
+                        }
+                        L.i("Player", "subtitle-menu nas=" + tracks.size()
+                                + " current=" + (current.length() == 0 ? "off" : "on"));
+                        AlertDialog.Builder builder = new AlertDialog.Builder(PlayerActivity.this)
+                                .setTitle("字幕 · 来自 NAS" + (tracks.isEmpty() ? "（暂无轨道）" : ""))
+                                .setSingleChoiceItems(labels.toArray(new String[labels.size()]),
+                                        selected, new DialogInterface.OnClickListener() {
+                                            public void onClick(DialogInterface dialog, int which) {
+                                                dialog.dismiss();
+                                                if (which == 0) {
+                                                    disableSubtitles();
+                                                } else {
+                                                    selectSubtitle(tracks.get(which - 1));
+                                                }
+                                            }
+                                        })
+                                .setNeutralButton("调整字幕", new DialogInterface.OnClickListener() {
+                                    public void onClick(DialogInterface dialog, int which) {
+                                        showSubtitleAdjustMenu();
+                                    }
+                                })
+                                .setNegativeButton("添加字幕", new DialogInterface.OnClickListener() {
+                                    public void onClick(DialogInterface dialog, int which) {
+                                        showAddSubtitleActions();
+                                    }
+                                });
+                        if (activeSubtitle != null) {
+                            builder.setPositiveButton("删除当前", new DialogInterface.OnClickListener() {
+                                public void onClick(DialogInterface dialog, int which) {
+                                    showDeleteSubtitleDialog(activeSubtitle);
+                                }
+                            });
+                        }
+                        showMenu(builder);
+                    }
+                });
+            }
+        }, "fntv-subtitles").start();
+    }
+
+    private void showSubtitleAdjustMenu() {
+        final List<String> labels = new ArrayList<String>();
+        final List<Integer> kinds = new ArrayList<Integer>();
+        if (SubtitlePolicy.supportsPositionAdjustment(subtitleFormat)) {
+            labels.add("调整位置");
+            kinds.add(ADJ_POSITION);
+        }
+        labels.add("调整大小");
+        kinds.add(ADJ_SIZE);
+        labels.add("调整偏移");
+        kinds.add(ADJ_OFFSET);
+        labels.add("重置");
+        showMenu(new AlertDialog.Builder(this)
+                .setTitle("调整字幕")
+                .setItems(labels.toArray(new String[labels.size()]),
+                        new DialogInterface.OnClickListener() {
+                            public void onClick(DialogInterface dialog, int which) {
+                                if (which >= kinds.size()) {
+                                    subOffsetMs = 0L;
+                                    subScale = 1f;
+                                    subYOffset = 0;
+                                    saveSubtitleAdjust();
+                                    requestSubtitleFrame();
+                                    refreshSubtitleGeometry();
+                                    Ui.toast(PlayerActivity.this, "字幕设置已重置");
+                                } else {
+                                    showSubtitleAdjustDialog(kinds.get(which));
+                                }
+                            }
+                        })
+                .setNegativeButton(R.string.cancel, null));
+    }
+
+    private void showSubtitleAdjustDialog(final int kind) {
+        final String[] labels;
+        if (kind == ADJ_SIZE) {
+            labels = new String[] {"0.6x", "0.8x", "1.0x", "1.2x", "1.5x", "2.0x"};
+        } else if (kind == ADJ_POSITION) {
+            labels = new String[] {"-400", "-300", "-200", "-100", "0", "100", "200", "300", "400"};
+        } else {
+            labels = new String[] {"-30s", "-20s", "-10s", "-5s", "0", "+5s", "+10s", "+20s", "+30s"};
+        }
+        showMenu(new AlertDialog.Builder(this)
+                .setTitle(kind == ADJ_SIZE ? "字幕大小" : kind == ADJ_POSITION ? "字幕位置" : "时间偏移")
+                .setItems(labels, new DialogInterface.OnClickListener() {
+                    public void onClick(DialogInterface dialog, int which) {
+                        if (kind == ADJ_SIZE) {
+                            float[] values = {0.6f, 0.8f, 1f, 1.2f, 1.5f, 2f};
+                            subScale = values[which];
+                        } else if (kind == ADJ_POSITION) {
+                            int[] values = {-400, -300, -200, -100, 0, 100, 200, 300, 400};
+                            subYOffset = values[which];
+                        } else {
+                            long[] values = {-30000L, -20000L, -10000L, -5000L, 0L,
+                                    5000L, 10000L, 20000L, 30000L};
+                            subOffsetMs = values[which];
+                        }
+                        saveSubtitleAdjust();
+                        refreshSubtitleGeometry();
+                        requestSubtitleFrame();
+                        dialog.dismiss();
+                    }
+                })
+                .setNegativeButton(R.string.cancel, null));
+    }
+
+    private void showAddSubtitleActions() {
+        showMenu(new AlertDialog.Builder(this)
+                .setTitle("添加字幕")
+                .setItems(new String[] {"在线搜索", "NAS 文件", "关闭字幕"},
+                        new DialogInterface.OnClickListener() {
+                            public void onClick(DialogInterface dialog, int which) {
+                                if (which == 0) showSearchSubtitleDialog();
+                                else if (which == 1) showNasSubtitleBrowser();
+                                else disableSubtitles();
+                            }
+                        })
+                .setNegativeButton(R.string.cancel, null));
+    }
+
+    private void showSearchSubtitleDialog() {
+        if (item.mediaGuid == null || item.mediaGuid.length() == 0) {
+            Ui.toast(this, "当前媒体缺少 media_guid，无法搜索字幕");
+            return;
+        }
+        showMenu(new AlertDialog.Builder(this)
+                .setTitle("搜索字幕 · 选择语言")
+                .setSingleChoiceItems(new String[] {"简体中文", "English"},
+                        "zh".equals(subtitleSearchLan) ? 0 : 1,
+                        new DialogInterface.OnClickListener() {
+                            public void onClick(DialogInterface dialog, int which) {
+                                subtitleSearchLan = which == 0 ? "zh" : "en";
+                                dialog.dismiss();
+                                searchOnlineSubtitles();
+                            }
+                        })
+                .setNegativeButton(R.string.cancel, null));
+    }
+
+    private void searchOnlineSubtitles() {
+        final String lan = subtitleSearchLan;
+        Ui.toast(this, "正在搜索字幕…");
+        new Thread(new Runnable() {
+            public void run() {
+                final List<SubtitleSearchItem> results = new ArrayList<SubtitleSearchItem>();
+                String err = null;
+                try {
+                    results.addAll(api.searchSubtitles(cfg, item.mediaGuid, lan));
+                } catch (Throwable t) {
+                    err = t.getMessage();
+                    L.w("Player", "在线字幕搜索失败：" + t);
+                }
+                final String error = err;
+                ui.post(new Runnable() {
+                    public void run() {
+                        if (destroyed || !lan.equals(subtitleSearchLan)) return;
+                        if (error != null) {
+                            Ui.toast(PlayerActivity.this, "搜索失败：" + error);
+                            return;
+                        }
+                        if (results.isEmpty()) {
+                            Ui.toast(PlayerActivity.this, "当前没有字幕可设置");
+                            return;
+                        }
+                        String[] labels = new String[results.size()];
+                        for (int i = 0; i < results.size(); i++) {
+                            SubtitleSearchItem s = results.get(i);
+                            labels[i] = s.displayName() + " · " + s.detail();
+                        }
+                        showMenu(new AlertDialog.Builder(PlayerActivity.this)
+                                .setTitle("搜索字幕 · " + subtitleLanLabel())
+                                .setItems(labels, new DialogInterface.OnClickListener() {
+                                    public void onClick(DialogInterface dialog, int which) {
+                                        downloadOnlineSubtitle(results.get(which));
+                                    }
+                                })
+                                .setPositiveButton("更换语言", new DialogInterface.OnClickListener() {
+                                    public void onClick(DialogInterface dialog, int which) {
+                                        showSearchSubtitleDialog();
+                                    }
+                                })
+                                .setNegativeButton(R.string.cancel, null));
+                    }
+                });
+            }
+        }, "fntv-sub-search").start();
+    }
+
+    private void downloadOnlineSubtitle(final SubtitleSearchItem s) {
+        Ui.toast(this, "正在下载字幕…");
+        new Thread(new Runnable() {
+            public void run() {
+                String err = null;
+                try {
+                    api.downloadOnlineSubtitle(cfg, item.mediaGuid, s.trimId);
+                } catch (Throwable t) {
+                    err = t.getMessage();
+                    L.w("Player", "字幕下载失败：" + t);
+                }
+                final String error = err;
+                ui.post(new Runnable() {
+                    public void run() {
+                        if (destroyed) return;
+                        if (error != null) {
+                            Ui.toast(PlayerActivity.this, "字幕下载失败：" + error);
+                        } else {
+                            showNotice("字幕已下载：" + s.displayName());
+                            Ui.toast(PlayerActivity.this, "字幕已下载");
+                        }
+                    }
+                });
+            }
+        }, "fntv-sub-download").start();
+    }
+
+    /** NAS 授权根：目录浏览只在这些根之下导航。 */
+    private final List<String> nasBrowseRoots = new ArrayList<String>();
+    private int nasBrowseToken = 0;
+
+    private void showNasSubtitleBrowser() {
+        if (item.mediaGuid == null || item.mediaGuid.length() == 0) {
+            Ui.toast(this, "当前媒体缺少 media_guid，无法添加 NAS 字幕");
+            return;
+        }
+        nasBrowseRoots.clear();
+        loadNasDirectory(null);
+    }
+
+    private void loadNasDirectory(final String path) {
+        final int token = ++nasBrowseToken;
+        new Thread(new Runnable() {
+            public void run() {
+                final List<FsEntry> entries = new ArrayList<FsEntry>();
+                final List<String> roots = new ArrayList<String>();
+                String err = null;
+                try {
+                    if (path == null) {
+                        roots.addAll(api.authorizedDirs(cfg));
+                    } else {
+                        entries.addAll(api.listDirectory(cfg, path));
+                    }
+                } catch (Throwable t) {
+                    err = t.getMessage();
+                    L.w("Player", "NAS 目录读取失败：" + t);
+                }
+                final String error = err;
+                ui.post(new Runnable() {
+                    public void run() {
+                        if (destroyed || token != nasBrowseToken) return;
+                        if (error != null) {
+                            Ui.toast(PlayerActivity.this, "读取失败：" + error);
+                            return;
+                        }
+                        if (path == null) {
+                            nasBrowseRoots.clear();
+                            nasBrowseRoots.addAll(roots);
+                            if (roots.isEmpty()) {
+                                Ui.toast(PlayerActivity.this, "没有可浏览的目录");
+                                return;
+                            }
+                            if (roots.size() == 1) {
+                                loadNasDirectory(roots.get(0));
+                                return;
+                            }
+                            showNasRootChoice(roots);
+                            return;
+                        }
+                        showNasDirectory(path, entries);
+                    }
+                });
+            }
+        }, "fntv-nas-browse").start();
+    }
+
+    private void showNasRootChoice(List<String> roots) {
+        final List<String> labels = new ArrayList<String>();
+        addBrowserRoots(labels, roots);
+        showMenu(new AlertDialog.Builder(this)
+                .setTitle("添加 NAS 字幕文件")
+                .setItems(labels.toArray(new String[labels.size()]),
+                        new DialogInterface.OnClickListener() {
+                            public void onClick(DialogInterface dialog, int which) {
+                                loadNasDirectory(roots.get(which));
+                            }
+                        })
+                .setNegativeButton(R.string.cancel, null));
+    }
+
+    private void addBrowserRoots(List<String> labels, List<String> roots) {
+        for (int i = 0; i < roots.size(); i++) {
+            labels.add(roots.get(i));
+        }
+    }
+
+    private void showNasDirectory(final String dir, List<FsEntry> entries) {
+        final List<String> labels = new ArrayList<String>();
+        final List<String> dirs = new ArrayList<String>();
+        final List<String> files = new ArrayList<String>();
+        addBrowserEntries(labels, dirs, files, dir, entries);
+        if (labels.isEmpty()) {
+            Ui.toast(this, "该目录下没有字幕文件");
+            return;
+        }
+        final String parent = parentPath(dir);
+        AlertDialog.Builder builder = new AlertDialog.Builder(this)
+                .setTitle(dir)
+                .setItems(labels.toArray(new String[labels.size()]),
+                        new DialogInterface.OnClickListener() {
+                            public void onClick(DialogInterface dialog, int which) {
+                                if (which < dirs.size()) {
+                                    loadNasDirectory(dirs.get(which));
+                                } else {
+                                    markNasSubtitle(files.get(which - dirs.size()));
+                                }
+                            }
+                        })
+                .setNegativeButton(R.string.cancel, null);
+        if (parent != null && underNasRoot(parent)) {
+            builder.setNeutralButton("上级目录", new DialogInterface.OnClickListener() {
+                public void onClick(DialogInterface dialog, int which) {
+                    loadNasDirectory(parent);
+                }
+            });
+        }
+        showMenu(builder);
+    }
+
+    private void addBrowserEntries(List<String> labels, List<String> dirs, List<String> files,
+                                   String dir, List<FsEntry> entries) {
+        for (int i = 0; i < entries.size(); i++) {
+            FsEntry e = entries.get(i);
+            if (!e.isDir && !e.isSubtitleFile()) continue;
+            String full = joinPath(dir, e.filename);
+            if (e.isDir) {
+                dirs.add(full);
+                labels.add(e.filename + "/");
+            } else {
+                files.add(full);
+                labels.add(e.filename);
+            }
+        }
+    }
+
+    private boolean underNasRoot(String path) {
+        for (int i = 0; i < nasBrowseRoots.size(); i++) {
+            String r = nasBrowseRoots.get(i);
+            if (r == null || r.length() == 0) continue;
+            if (path.equals(r) || path.startsWith(r.endsWith("/") ? r : r + "/")) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private void showDeleteSubtitleDialog(final SubtitleTrack track) {
+        if (track == null || track.guid.length() == 0) return;
+        showMenu(new AlertDialog.Builder(this)
+                .setTitle("删除字幕")
+                .setMessage(track.displayName())
+                .setPositiveButton("删除", new DialogInterface.OnClickListener() {
+                    public void onClick(DialogInterface dialog, int which) {
+                        deleteSubtitleTrack(track);
+                    }
+                })
+                .setNegativeButton(R.string.cancel, null));
+    }
+
+    private void showPlaybackEndedDialog() {
+        if (activeDialog != null && activeDialog.isShowing()) return;
+        boolean hasNext = !liveMode && episodesLoaded && episodeAt >= 0
+                && episodeAt + 1 < siblingEpisodes.size();
+        AlertDialog.Builder builder = new AlertDialog.Builder(this)
+                .setTitle("播放结束")
+                .setMessage(hasNext ? "即将播放：" + siblingEpisodes.get(episodeAt + 1).displayTitle()
+                        : item.displayTitle())
+                .setPositiveButton("重新播放", new DialogInterface.OnClickListener() {
+                    public void onClick(DialogInterface dialog, int which) {
+                        if (player != null) {
+                            player.seekTo(0L);
+                            player.play();
+                        }
+                    }
+                })
+                .setNegativeButton("退出播放", new DialogInterface.OnClickListener() {
+                    public void onClick(DialogInterface dialog, int which) {
+                        exitPlayer();
+                    }
+                });
+        if (hasNext) {
+            builder.setNeutralButton("下个视频", new DialogInterface.OnClickListener() {
+                public void onClick(DialogInterface dialog, int which) {
+                    openEpisode(siblingEpisodes.get(episodeAt + 1));
+                }
+            });
+        }
+        activeDialog = builder.show();
+    }
+
+    private void showErrorPanel(FailureReason reason, String detail, final Runnable retry) {
+        retryOnError = retry;
+        hideLoading();
+        dismissPlayerDialog();
+        activeDialog = new AlertDialog.Builder(this)
+                .setTitle(reason.title())
+                .setMessage(reason.friendly(detail))
+                .setPositiveButton(R.string.retry, new DialogInterface.OnClickListener() {
+                    public void onClick(DialogInterface dialog, int which) {
+                        retryError();
+                    }
+                })
+                .setNegativeButton(R.string.exit, new DialogInterface.OnClickListener() {
+                    public void onClick(DialogInterface dialog, int which) {
+                        exitPlayer();
+                    }
+                })
+                .show();
+    }
+
+    private void showNetworkUnavailable(final Runnable retry) {
+        showErrorPanel(FailureReason.NETWORK_INTERRUPTED, "", retry);
+    }
+
+    private void showDirectLinkTip() {
+        activeDialog = new AlertDialog.Builder(this)
+                .setTitle("字幕提示")
+                .setMessage("当前直连流不包含客户端可读取的字幕轨，可尝试 NAS 解码流。")
+                .setPositiveButton(R.string.dialog_known, null)
+                .show();
+    }
+
+    private void hideErrorPanel() {
+        dismissPlayerDialog();
+        if (surface != null) surface.requestFocus();
+    }
+
+    private void showNotice(String text) {
+        if (osdNotice == null) return;
+        osdNotice.setText(text);
+        osdNotice.setVisibility(View.VISIBLE);
+        osdNotice.bringToFront();
+        ui.removeCallbacks(noticeClear);
+        ui.postDelayed(noticeClear, 2500L);
+    }
+
+    private void showSeekIndicator(final int seconds) {
+        if (seekText == null) return;
+        seekText.setText((seconds > 0 ? "+" : "") + seconds + " 秒");
+        seekText.setVisibility(View.VISIBLE);
+        seekText.bringToFront();
+        ui.removeCallbacks(seekIndicatorClear);
+        ui.postDelayed(seekIndicatorClear, 900L);
     }
 
     private long clampPosition(long ms) {
@@ -5492,457 +3382,51 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
     public boolean dispatchKeyEvent(KeyEvent event) {
         int code = event.getKeyCode();
         boolean down = event.getAction() == KeyEvent.ACTION_DOWN;
-        boolean repeat = event.getRepeatCount() > 0;
-        OsdKeys.Panel panel = currentPanel();
-
-        if (code == KeyEvent.KEYCODE_BACK) {
-            if (down && !repeat) {
-                executeOsdAction(OsdKeys.back(osdVisible, panel), code);
-            }
-            return true;
-        }
-        if (!down) {
-            if ((code == OsdKeys.KEY_DPAD_LEFT || code == OsdKeys.KEY_DPAD_RIGHT)
-                    && seekHeld) {
-                ui.removeCallbacks(seekHoldStop);
-                ui.postDelayed(seekHoldStop, 200L);
+        if (code == KeyEvent.KEYCODE_BACK && down && event.getRepeatCount() == 0) {
+            if (mediaController != null && mediaController.isShowing()) {
+                mediaController.hide();
                 return true;
             }
-            return super.dispatchKeyEvent(event);
-        }
-
-        OsdKeys.Action action = OsdKeys.action(osdVisible, panel, code);
-        if (action == OsdKeys.Action.SEEK_BACK || action == OsdKeys.Action.SEEK_FORWARD) {
-            int direction = action == OsdKeys.Action.SEEK_FORWARD ? 1 : -1;
-            long now = SystemClock.elapsedRealtime();
-            if (!seekHeld || seekDirection != direction || now - lastSeekDownAt > 800L) {
-                seekHoldSeconds = 10;
-            } else {
-                seekHoldSeconds += 10;
-            }
-            seekHeld = true;
-            seekDirection = direction;
-            lastSeekDownAt = now;
-            ui.removeCallbacks(seekHoldStop);
-            seekBy(direction * 10, false, direction * seekHoldSeconds);
-            resetOsdAutoHide();
-            return true;
-        }
-        if (repeat && action != OsdKeys.Action.ADJUST_SUBTITLE) {
-            return true;
-        }
-        return executeOsdAction(action, code) || super.dispatchKeyEvent(event);
-    }
-
-    private boolean executeOsdAction(OsdKeys.Action action, int keyCode) {
-        if (action == OsdKeys.Action.NONE) {
-            return currentPanel() != OsdKeys.Panel.NONE;
-        }
-        if (action == OsdKeys.Action.EXIT) {
             exitPlayer();
-        } else if (action == OsdKeys.Action.SHOW_OSD) {
-            showOsd();
-        } else if (action == OsdKeys.Action.HIDE_OSD) {
-            collapseOsd();
-        } else if (action == OsdKeys.Action.TOGGLE_PLAY) {
-            togglePlay();
-            resetOsdAutoHide();
-        } else if (action == OsdKeys.Action.ACTIVATE) {
-            View focused = getCurrentFocus();
-            if (currentPanel() == OsdKeys.Panel.ERROR) {
-                // 错误面板显示时 OSD 已收起，但 OK 仍必须触发当前错误按钮。
-                if (focused == btnErrorRetry || focused == btnErrorExit) {
-                    focused.performClick();
-                } else {
-                    focusErrorPanel();
-                }
-            } else if (!osdVisible || focused == null || focused == progressBox || focused == surface) {
-                togglePlay();
-            } else if (focused.isShown() && focused.isEnabled()) {
-                focused.performClick();
-            }
-            resetOsdAutoHide();
-        } else if (action == OsdKeys.Action.CLOSE_PANEL) {
-            closeTopPanel();
-            resetOsdAutoHide();
-        } else if (action == OsdKeys.Action.SHOW_INFO) {
-            if (playInfoShown) {
-                closeTopPanel();
-            } else {
-                showPlayInfo();
-            }
-        } else if (action == OsdKeys.Action.SHOW_MENU) {
-            showOsd();
+            return true;
+        }
+        if (down && event.getRepeatCount() == 0 && TvKeys.isMenu(code)) {
             showOptions();
-        } else if (action == OsdKeys.Action.FOCUS_UP) {
-            if (currentPanel() == OsdKeys.Panel.ERROR) {
-                moveErrorFocus(-1);
-            } else if (currentPanel() == OsdKeys.Panel.SUBTITLE_ADJUST) {
-                moveSubAdjustFocus(-1);
-            } else {
-                focusUpInOsd();
-            }
-            resetOsdAutoHide();
-        } else if (action == OsdKeys.Action.FOCUS_DOWN) {
-            if (currentPanel() == OsdKeys.Panel.ERROR) {
-                moveErrorFocus(1);
-            } else if (currentPanel() == OsdKeys.Panel.SUBTITLE_ADJUST) {
-                moveSubAdjustFocus(1);
-            } else {
-                focusDownInOsd();
-            }
-            resetOsdAutoHide();
-        } else if (action == OsdKeys.Action.FOCUS_LEFT) {
-            if (currentPanel() == OsdKeys.Panel.SUBTITLE_ADJUST) {
-                stepSubAdjust(-1);
-            } else {
-                moveHorizontalFocus(-1);
-            }
-            resetOsdAutoHide();
-        } else if (action == OsdKeys.Action.FOCUS_RIGHT) {
-            if (currentPanel() == OsdKeys.Panel.SUBTITLE_ADJUST) {
-                stepSubAdjust(1);
-            } else {
-                moveHorizontalFocus(1);
-            }
-            resetOsdAutoHide();
-        } else if (action == OsdKeys.Action.ADJUST_SUBTITLE) {
-            int direction = keyCode == OsdKeys.KEY_DPAD_LEFT || keyCode == OsdKeys.KEY_DPAD_UP ? -1 : 1;
-            stepSubAdjust(direction);
+            return true;
         }
-        return true;
+        if (down && event.getRepeatCount() == 0
+                && (mediaController == null || !mediaController.isShowing())) {
+            if (code == KeyEvent.KEYCODE_DPAD_UP || code == KeyEvent.KEYCODE_DPAD_DOWN) {
+                showOsd();
+                return true;
+            }
+            int delta = TvKeys.seekDelta(code);
+            if (delta != 0 && prepared && !liveMode) {
+                seekBy(delta, true, delta);
+                showOsd();
+                return true;
+            }
+            if (code == KeyEvent.KEYCODE_DPAD_CENTER || TvKeys.isPlayPause(code)) {
+                togglePlay();
+                return true;
+            }
+        }
+        return super.dispatchKeyEvent(event);
     }
 
-    private void moveErrorFocus(int direction) {
-        View target = getCurrentFocus() == btnErrorRetry ? btnErrorExit : btnErrorRetry;
-        if (target != null && target.isShown() && target.isEnabled()) {
-            target.requestFocus();
-        }
-    }
 
-    private void moveSubAdjustFocus(int direction) {
-        if (subAdjustPanel == null) {
-            return;
-        }
-        View focused = getCurrentFocus();
-        int current = -1;
-        int count = 0;
-        for (int i = 0; i < subAdjustPanel.getChildCount(); i++) {
-            View child = subAdjustPanel.getChildAt(i);
-            if (child.isShown() && child.isFocusable() && child.isEnabled()) {
-                if (child == focused) {
-                    current = count;
-                }
-                count++;
-            }
-        }
-        int target = current < 0 ? (direction > 0 ? 0 : count - 1)
-                : Math.max(0, Math.min(count - 1, current + direction));
-        if (target < 0) {
-            return;
-        }
-        for (int i = 0; i < subAdjustPanel.getChildCount(); i++) {
-            View child = subAdjustPanel.getChildAt(i);
-            if (child.isShown() && child.isFocusable() && child.isEnabled() && target-- == 0) {
-                child.requestFocus();
-                return;
-            }
-        }
-    }
 
-    private void moveHorizontalFocus(int direction) {
-        OsdKeys.Panel panel = currentPanel();
-        if (panel == OsdKeys.Panel.ERROR) {
-            moveErrorFocus(direction);
-            return;
-        }
-        if (panel == OsdKeys.Panel.PLAY_INFO || panel == OsdKeys.Panel.SUBTITLE_ADJUST) {
-            return;
-        }
-        View focused = getCurrentFocus();
-        if (isTabView(focused)) {
-            moveTabFocus(direction);
-            return;
-        }
-        if (isEpisodeArrow(focused)) {
-            if (direction > 0 && focused == osdEpPrev && !tabListItems.isEmpty()) {
-                tabListItems.get(0).requestFocus();
-            } else if (direction < 0 && focused == osdEpNext && !tabListItems.isEmpty()) {
-                tabListItems.get(tabListItems.size() - 1).requestFocus();
-            }
-            return;
-        }
-        if (tabListItems.contains(focused)) {
-            if (expandedTabId == R.id.btn_episodes) {
-                moveGridFocus(direction);
-            } else if (!setLeftItems.isEmpty()) {
-                moveSettingsPaneFocus(direction > 0);
-            } else if (expandedTabId == R.id.btn_subtitle && direction < 0) {
-                TextView tile = subMenu == 1 ? osdSubAdjustTab : osdSubSelectTab;
-                if (tile != null) {
-                    tile.requestFocus();
-                }
-            }
-            return;
-        }
-        if (focused == osdSubSelectTab || focused == osdSubAdjustTab) {
-            if (direction > 0 && !tabListItems.isEmpty()) {
-                focusRow(0);
-            } else if (direction < 0) {
-                findViewById(R.id.btn_subtitle).requestFocus();
-            }
-            return;
-        }
-        moveVisibleOsdFocus(direction);
-    }
 
-    private void moveVisibleOsdFocus(int direction) {
-        List<View> visible = new ArrayList<View>();
-        for (View view : osdFocusOrder) {
-            if (view != null && view.isShown() && view.isFocusable() && view.isEnabled()) {
-                visible.add(view);
-            }
-        }
-        if (visible.isEmpty()) {
-            return;
-        }
-        View current = getCurrentFocus();
-        int at = visible.indexOf(current);
-        if (at < 0) {
-            visible.get(direction > 0 ? 0 : visible.size() - 1).requestFocus();
-            return;
-        }
-        int next = Math.max(0, Math.min(visible.size() - 1, at + direction));
-        visible.get(next).requestFocus();
-    }
 
-    private void focusRow(int index) {
-        if (index >= 0 && index < tabListItems.size()) {
-            if (tabListItems.get(index).requestFocus()) {
-                return;
-            }
-            // 首行可能是不可聚焦的空态提示，顺序找下一个可聚焦行
-            for (int i = index + 1; i < tabListItems.size(); i++) {
-                if (tabListItems.get(i).requestFocus()) {
-                    return;
-                }
-            }
-            for (int i = index - 1; i >= 0; i--) {
-                if (tabListItems.get(i).requestFocus()) {
-                    return;
-                }
-            }
-        }
-        // 列表里没有可聚焦项时留在标签上，避免焦点掉到根视图
-        View tab = findViewById(expandedTabId);
-        if (tab != null) {
-            tab.requestFocus();
-        }
-    }
+
 
     /** ↓：进度条 → 上次停留的标签（焦点监听会自动展开列表）；标签 → 列表首行；列表 → 下一行。 */
-    private void focusDownInOsd() {
-        View f = getCurrentFocus();
-        // 字幕页左列：选择字幕 ↓ 调整字幕 ↓ 右侧列表首行
-        if (f == osdSubSelectTab) {
-            if (osdSubAdjustTab != null) {
-                osdSubAdjustTab.requestFocus();
-            }
-            return;
-        }
-        if (f == osdSubAdjustTab) {
-            if (!tabListItems.isEmpty()) {
-                focusRow(0);
-            }
-            return;
-        }
-        if (isEpisodeArrow(f)) {
-            if (!tabListItems.isEmpty()) {
-                focusRow(f == osdEpPrev ? 0 : tabListItems.size() - 1);
-            }
-            return;
-        }
-        if (isTabView(f)) {
-            // 官方：设置标签 ↓ 回到上次停留的设置项；首次进入落到右列首项
-            if (f.getId() == R.id.btn_settings && osdSetLeftClip != null
-                    && osdSetLeftClip.isShown()) {
-                View remembered = rememberedSettingView();
-                if (remembered != null) {
-                    remembered.requestFocus();
-                    return;
-                }
-                if (focusFirstInColumn(2)) {
-                    return;
-                }
-            }
-            if (!tabListItems.isEmpty()) {
-                focusRow(0);
-            }
-            return;
-        }
-        if (f != null && tabListItems.contains(f)) {
-            if (expandedTabId == R.id.btn_episodes) {
-                moveGridFocusVertical(1);
-                return;
-            }
-            if (!setLeftItems.isEmpty()) {
-                // 设置页各列独立上下移动，不跨列（tabListItems 按列交错，不能用线性下标）
-                java.util.List<View> same = settingsColumnItems(settingsColumn(f));
-                int at = same.indexOf(f);
-                if (at >= 0 && at + 1 < same.size()) {
-                    focusRow(tabListItems.indexOf(same.get(at + 1)));
-                }
-                return;
-            }
-            int at = tabListItems.indexOf(f);
-            int next = at + 1;
-            if (next < tabListItems.size()) {
-                focusRow(next);
-            }
-            return;
-        }
-        View tab = findViewById(lastTabId != 0 ? lastTabId : R.id.btn_episodes);
-        if (tab == null || !tab.isShown()) {
-            tab = findViewById(R.id.btn_quality);
-        }
-        if (tab == null || !tab.isShown()) {
-            return;
-        }
-        lastTabId = tab.getId();
-        tab.requestFocus();
-    }
 
     /** ↑：列表 → 所在标签；标签 → 进度条并收起面板；进度条上官方无响应。 */
-    private void focusUpInOsd() {
-        View f = getCurrentFocus();
-        // 字幕页左列：调整字幕 ↑ 选择字幕 ↑ 标签行「字幕」
-        if (f == osdSubAdjustTab) {
-            if (osdSubSelectTab != null) {
-                osdSubSelectTab.requestFocus();
-            }
-            return;
-        }
-        if (f == osdSubSelectTab) {
-            View tab = findViewById(R.id.btn_subtitle);
-            if (tab != null) {
-                tab.requestFocus();
-            }
-            return;
-        }
-        if (isEpisodeArrow(f)) {
-            findViewById(R.id.btn_episodes).requestFocus();
-            return;
-        }
-        if (f != null && tabListItems.contains(f)) {
-            if (isLeftRow(f)) {
-                int at = setLeftItems.indexOf(f);
-                if (at <= 0) {
-                    // 官方 181 实测：左列首行 ↑ 回到标签行「设置」，标签保持展开并显示胶囊
-                    osdSetLeft.setTranslationY(0);
-                    osdSetRight.setTranslationY(0);
-                    View tab = findViewById(R.id.btn_settings);
-                    if (tab != null) {
-                        tab.requestFocus();
-                    }
-                    return;
-                }
-                focusRow(tabListItems.indexOf(setLeftItems.get(at - 1)));
-                return;
-            }
-            if (!setLeftItems.isEmpty()) {
-                int col = settingsColumn(f);
-                // 同列优先上行（官方 GridView 行为），到顶后再退回上一列
-                java.util.List<View> same = settingsColumnItems(col);
-                int at0 = same.indexOf(f);
-                if (at0 > 0) {
-                    focusRow(tabListItems.indexOf(same.get(at0 - 1)));
-                    return;
-                }
-                // 列首行 ↑：官方原生 focusSearch 落到标签行「设置」
-                osdSetLeft.setTranslationY(0);
-                osdSetRight.setTranslationY(0);
-                View tab = findViewById(expandedTabId != 0 ? expandedTabId : R.id.btn_settings);
-                if (tab != null) {
-                    tab.requestFocus();
-                }
-                return;
-            }
-            int at = tabListItems.indexOf(f);
-            if (expandedTabId == R.id.btn_episodes) {
-                if (moveGridFocusVertical(-1)) {
-                    return;
-                }
-                View tab = findViewById(expandedTabId != 0 ? expandedTabId : lastTabId);
-                if (tab != null) {
-                    tab.requestFocus();
-                }
-                return;
-            }
-            if (at <= 0) {
-                View tab = findViewById(expandedTabId != 0 ? expandedTabId : lastTabId);
-                if (tab != null) {
-                    tab.requestFocus();
-                }
-                return;
-            }
-            if (!isLeftRow(tabListItems.get(at - 1))) {
-                focusRow(at - 1);
-                return;
-            }
-            View left = setGroup < setLeftItems.size() ? setLeftItems.get(setGroup) : null;
-            if (left != null) {
-                int li = tabListItems.indexOf(left);
-                if (li >= 0) {
-                    focusRow(li);
-                }
-            }
-            return;
-        }
-        if (isTabView(f)) {
-            collapseTabs();
-            if (progressBox != null && progressBox.isShown()) {
-                progressBox.requestFocus();
-            }
-        }
-    }
 
     /** ←/→ 在标签行内移动；焦点监听会把内容区切到新标签。 */
-    private void moveTabFocus(int dir) {
-        View cur = getCurrentFocus();
-        List<Integer> visible = new ArrayList<Integer>();
-        int at = -1;
-        for (int i = 0; i < TAB_IDS.length; i++) {
-            View v = findViewById(TAB_IDS[i]);
-            if (v != null && v.isShown()) {
-                if (v == cur) {
-                    at = visible.size();
-                }
-                visible.add(TAB_IDS[i]);
-            }
-        }
-        if (visible.isEmpty()) {
-            return;
-        }
-        // 官方标签行到两端即停，不循环
-        int next = visible.get(at < 0 ? 0 : Math.max(0, Math.min(visible.size() - 1, at + dir)));
-        View tab = findViewById(next);
-        lastTabId = next;
-        tab.requestFocus();
-    }
 
     /** 菜单统一入口：打开期间返回键交给弹窗处理。 */
-    private void showMenu(AlertDialog.Builder builder) {
-        final AlertDialog dialog = builder.create();
-        dialog.setOnDismissListener(new DialogInterface.OnDismissListener() {
-            public void onDismiss(DialogInterface d) {
-                menuOpen = false;
-                showOsd();
-            }
-        });
-        menuOpen = true;
-        dialog.show();
-        UiScale.wrapDialog(dialog);
-    }
 
     // ------------------------------------------------------------------
     // NAS 挡位：画质来自 tag/list + stream/list，线路来自 play/info.live_channels。
@@ -6031,10 +3515,6 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
             routesSyncedSignature = sig;
             L.i("Player", "画质挡位 " + sig + "，线路挡位已同步 " + nasRoutes.size() + " 条");
         }
-        updateQualityButton();
-        if (expandedTabId == R.id.btn_quality) {
-            rebuildTabList();
-        }
     }
 
     private void syncRoutesFromNas(List<RouteOption> fresh) {
@@ -6047,12 +3527,6 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
         }
     }
 
-    private void updateQualityButton() {
-        TextView q = (TextView) findViewById(R.id.btn_quality);
-        if (q != null && q.getVisibility() == View.VISIBLE) {
-            q.setText(qualityLabel);
-        }
-    }
 
     /**
      * 画质菜单选择入口：所有档位都交 NAS 转码，客户端不再做本地显示缩放。
@@ -6065,7 +3539,6 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
         showNotice("清晰度：" + qualityLabel);
         loadNasLevels();
         rebuildPlayback("清晰度：" + qualityLabel);
-        rebuildTabList();
     }
 
     /**
@@ -6093,91 +3566,15 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
     }
 
     /** 清晰度菜单：挡位项完全来自 NAS，只有「自动」是一个开关而非固定挡位。 */
-    private void showQualityMenu() {
-        if (nasQualities.isEmpty()) {
-            Ui.toast(this, "当前设备无可用的清晰度挡位");
-            loadNasLevels();
-            return;
-        }
-        final List<String> values = new ArrayList<String>();
-        final List<String> labels = new ArrayList<String>();
-        values.add("");
-        labels.add("自动（原画优先）");
-        for (int i = 0; i < nasQualities.size(); i++) {
-            QualityLevel q = nasQualities.get(i);
-            values.add(q.value);
-            labels.add(q.label);
-        }
-        L.i("Osd", "quality-menu usable=" + nasQualities.size()
-                + " items=" + labels.size() + " values=" + joinCsv(values));
-        showMenu(new AlertDialog.Builder(UiScale.dialogContext(this))
-                .setTitle("清晰度 · 当前 " + qualityLabel + " · 本机可选 " + nasQualities.size() + " 档")
-                .setItems(labels.toArray(new String[labels.size()]),
-                        new DialogInterface.OnClickListener() {
-                            public void onClick(DialogInterface d, int which) {
-                                String v = values.get(which);
-                                activeQualityValue = v;
-                                qualityLabel = v.length() == 0 ? "自动" : labels.get(which);
-                                // 画质变化 → 线路挡位随 NAS 重新同步
-                                routesSyncedSignature = null;
-                                selectQuality(v);
-                            }
-                        })
-                .setNegativeButton("取消", null));
-    }
 
     /** 线路菜单：每次打开都重新从 NAS 拉取，保证挡位与服务端同步。 */
-    private void showRouteMenu() {
-        new Thread(new Runnable() {
-            public void run() {
-                final List<RouteOption> fresh = new ArrayList<RouteOption>();
-                try {
-                    fresh.addAll(api.liveRoutes(cfg, item));
-                } catch (Throwable t) {
-                    L.w("Player", "线路挡位刷新失败：" + t);
-                }
-                ui.post(new Runnable() {
-                    public void run() {
-                        if (!fresh.isEmpty()) {
-                            syncRoutesFromNas(fresh);
-                            routesSyncedSignature = qualitySignature;
-                        }
-                        openRouteDialog();
-                    }
-                });
-            }
-        }, "fntv-routes").start();
-    }
 
-    private void openRouteDialog() {
-        if (nasRoutes.isEmpty()) {
-            L.i("Osd", "route-menu nas=0 unavailable");
-            Ui.toast(this, "暂无可切换线路");
-            return;
-        }
-        L.i("Osd", "route-menu nas=" + nasRoutes.size() + " active=" + routeLabel);
-        String[] labels = new String[nasRoutes.size()];
-        for (int i = 0; i < nasRoutes.size(); i++) {
-            RouteOption r = nasRoutes.get(i);
-            labels[i] = r.displayName()
-                    + (r.guid.equals(currentRouteGuid) ? " ✓" : "");
-        }
-        showMenu(new AlertDialog.Builder(UiScale.dialogContext(this))
-                .setTitle("线路选择 · 当前 " + (routeLabel.length() > 0 ? routeLabel : "自动")
-                        + " · NAS 共 " + nasRoutes.size() + " 条")
-                .setItems(labels, new DialogInterface.OnClickListener() {
-                    public void onClick(DialogInterface d, int which) {
-                        switchLiveRoute(nasRoutes.get(which));
-                    }
-                })
-                .setNegativeButton("取消", null));
-    }
 
     private void switchLiveRoute(final RouteOption r) {
         currentRouteGuid = r.guid;
         routeLabel = r.name;
         item.mediaGuid = r.guid;
-        osdNotice.setText("切换线路至 " + labelOfRoute(r));
+        showNotice("切换线路至 " + labelOfRoute(r));
         showOsd();
         releasePlayer();
         prepared = false;
@@ -6253,13 +3650,7 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
                         outroTriggered = false;
                     }
                     applyTrailerSkip(pos, dur);
-                    syncPlayPauseButton();
-                    if (dur > 0) {
-                        int permille = (int) (1000L * pos / dur);
-                        playerProgress.setProgress(permille);
-                    }
                     currentPositionText = clock(pos) + " / " + clock(dur);
-                    playerTime.setText(currentPositionText);
                     if (System.currentTimeMillis() - lastReportAt >= 10000L) {
                         lastReportAt = System.currentTimeMillis();
                         reportProgressAsync((int) (pos / 1000L), false);
@@ -6616,44 +4007,6 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
     }
 
     /** 字幕轨道固定从 NAS 的 stream/list 读取，菜单内用 ✓ 标出当前状态。 */
-    private void showSubtitleMenu() {
-        new Thread(new Runnable() {
-            public void run() {
-                final List<SubtitleTrack> tracks = new ArrayList<SubtitleTrack>();
-                try {
-                    tracks.addAll(api.listSubtitles(cfg, item));
-                } catch (Throwable t) {
-                    L.w("Player", "字幕列表读取失败：" + t);
-                }
-                ui.post(new Runnable() {
-                    public void run() {
-                        String current = activeSubtitle == null ? "" : activeSubtitle.guid;
-                        final List<String> labels = new ArrayList<String>();
-                        labels.add("关闭字幕" + (current.length() == 0 ? " ✓" : ""));
-                        for (int i = 0; i < tracks.size(); i++) {
-                            String name = tracks.get(i).displayName();
-                            labels.add(name + (tracks.get(i).guid.equals(current) ? " ✓" : ""));
-                        }
-                        L.i("Osd", "subtitle-menu nas=" + tracks.size()
-                                + " current=" + (current.length() == 0 ? "off" : "on"));
-                        showMenu(new AlertDialog.Builder(UiScale.dialogContext(PlayerActivity.this))
-                                .setTitle("字幕 · 来自 NAS" + (tracks.isEmpty() ? "（暂无轨道）" : ""))
-                                .setItems(labels.toArray(new String[labels.size()]),
-                                        new DialogInterface.OnClickListener() {
-                                            public void onClick(DialogInterface d, int which) {
-                                                if (which == 0) {
-                                                    disableSubtitles();
-                                                } else {
-                                                    selectSubtitle(tracks.get(which - 1));
-                                                }
-                                            }
-                                        })
-                                .setNegativeButton("取消", null));
-                    }
-                });
-            }
-        }, "fntv-subtitles").start();
-    }
 
     /** 关闭字幕：静默删除，不弹提示、不往画面写字；内嵌烧录字幕需重建会话去掉烧录。 */
     private void disableSubtitles() {
@@ -7145,17 +4498,6 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
                         if (destroyed) {
                             return;
                         }
-                        // 起播阶段已经拿到完整轨道，直接缓存给字幕页用，避免二次请求
-                        if (subtitleTracks.isEmpty()) {
-                            subtitleTracks.clear();
-                            subtitleTracks.addAll(tracks);
-                            subtitleTracksFetched = true;
-                            subtitleTracksError = null;
-                            subtitleTracksLoading = false;
-                            if (expandedTabId == R.id.btn_subtitle) {
-                                rebuildTabList();
-                            }
-                        }
                         // 用户在等待期间已手动改选 / 关闭，就丢弃这次自动恢复
                         if (found == null || activeSubtitle != null
                                 || !wanted.equals(item.subtitleGuid)) {
@@ -7211,16 +4553,6 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
                                 break;
                             }
                         }
-                        updateEpisodeControls();
-                        if (expandedTabId == R.id.btn_episodes) {
-                            epPage = Math.max(0, episodeAt / EPISODE_PAGE_SIZE);
-                            buildEpisodeGrid();
-                            pendingRowFocus = episodeAt >= 0 ? episodeAt % EPISODE_PAGE_SIZE : 0;
-                            if (pendingRowFocus >= 0 && pendingRowFocus < tabListItems.size()) {
-                                tabListItems.get(pendingRowFocus).requestFocus();
-                            }
-                            pendingRowFocus = -1;
-                        }
                         L.i("Player", "选集加载 " + siblingEpisodes.size() + " 集，当前第 "
                                 + (episodeAt + 1) + " 集");
                     }
@@ -7229,50 +4561,28 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
         }, "fntv-siblings").start();
     }
 
-    /** 只有「同一季里确实有多集」才显示选集入口；单集片源整体隐藏。 */
-    private void updateEpisodeControls() {
-        View list = findViewById(R.id.btn_episodes);
-        boolean multi = !liveMode && episodesLoaded && siblingEpisodes.size() > 1 && episodeAt >= 0;
-        if (!multi) {
-            list.setVisibility(View.GONE);
-            relinkFocus();
-            if (osdVisible && validFocusedControl() == null) {
-                focusDefaultControl();
-            }
-            return;
-        }
-        // 官方 OSD 不再显示「上一集 / 下一集」独立按钮（切换走「选集」弹层）
-        list.setVisibility(View.VISIBLE);
-        ((TextView) list).setText("选集");
-        // 可见控件变化后重设焦点兜底链；当前焦点若已隐藏，立刻修正
-        relinkFocus();
-        if (osdVisible && validFocusedControl() == null) {
-            focusDefaultControl();
-        }
-    }
-
     /** 上一集 / 下一集：按兄弟集顺序切换，边界只提示不切。 */
     private void switchEpisode(int delta) {
         if (!episodesLoaded) {
             L.w("Player", "切集失败：选集尚未加载 delta=" + delta);
-            osdNotice.setText("正在读取剧集…");
+            showNotice("正在读取剧集…");
             return;
         }
         if (siblingEpisodes.size() <= 1 || episodeAt < 0) {
             L.w("Player", "切集失败：兄弟集=" + siblingEpisodes.size()
                     + " 当前序号=" + episodeAt);
-            osdNotice.setText("当前没有可切换的剧集");
+            showNotice("当前没有可切换的剧集");
             return;
         }
         int next = episodeAt + delta;
         if (next < 0) {
             L.i("Player", "切集忽略：已经是第一集");
-            osdNotice.setText("已经是第一集");
+            showNotice("已经是第一集");
             return;
         }
         if (next >= siblingEpisodes.size()) {
             L.i("Player", "切集忽略：已经是最后一集（共 " + siblingEpisodes.size() + " 集）");
-            osdNotice.setText("已经是最后一集");
+            showNotice("已经是最后一集");
             return;
         }
         openEpisode(siblingEpisodes.get(next));
@@ -7304,170 +4614,11 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
     }
 
     /** 官方 dialog_play_end：全屏遮罩 + 播放结束 + 490×280 封面 + 标题/副标题 + 三按钮。 */
-    private void showPlaybackEndedDialog() {
-        if (osdDialog != null) {
-            return;
-        }
-        final android.app.Dialog d = newOsdDialog();
-        FrameLayout root = dialogRoot(d);
 
-        View mask = new View(this);
-        mask.setBackgroundColor(0xCC000000);
-        root.addView(mask, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-        LinearLayout panel = new LinearLayout(this);
-        panel.setOrientation(LinearLayout.VERTICAL);
-        panel.setGravity(android.view.Gravity.CENTER_HORIZONTAL);
-        HoloWidgets.setBackground(panel, R.attr.holoPanelBackground);
-        FrameLayout.LayoutParams panelLp = new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
-                android.view.Gravity.CENTER);
-        root.addView(panel, panelLp);
-
-        TextView ended = pxText("播放结束", 48, 0xCCFFFFFF);
-        ended.setGravity(android.view.Gravity.CENTER);
-        panel.addView(ended, marginLp(900, ViewGroup.LayoutParams.WRAP_CONTENT, 0, 0, 36));
-
-        // 490×280 圆角封面（官方 play_end_image_bg：16px 圆角、占位色 #ff23242b）
-        FrameLayout imageBox = new FrameLayout(this);
-        HoloWidgets.setBackground(imageBox, R.attr.holoPanelBackground);
-        ImageView cover = new ImageView(this);
-        cover.setScaleType(ImageView.ScaleType.CENTER_CROP);
-        cover.setImageResource(R.drawable.big_video_placeholder);
-        imageBox.addView(cover, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        panel.addView(imageBox, new LinearLayout.LayoutParams(490, 280));
-        loadEndedBackdrop(cover, d);
-
-        MediaItem next = null;
-        if (!liveMode && episodesLoaded && episodeAt >= 0
-                && episodeAt + 1 < siblingEpisodes.size()) {
-            next = siblingEpisodes.get(episodeAt + 1);
-        }
-
-        TextView title = pxText(item.displayTitle(), 28, 0xCCFFFFFF);
-        title.setTypeface(Typeface.DEFAULT_BOLD);
-        title.setGravity(android.view.Gravity.CENTER);
-        title.setSingleLine(true);
-        title.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        panel.addView(title, marginLp(700, ViewGroup.LayoutParams.WRAP_CONTENT, 0, 16, 0));
-
-        TextView sub = pxText(next == null ? ""
-                : "即将播放下个视频 " + next.displayTitle(), 24, 0xCCFFFFFF);
-        sub.setGravity(android.view.Gravity.CENTER);
-        sub.setSingleLine(true);
-        sub.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        panel.addView(sub, marginLp(900, ViewGroup.LayoutParams.WRAP_CONTENT, 0, 16, 0));
-        sub.setVisibility(next == null ? View.GONE : View.VISIBLE);
-
-        LinearLayout buttons = new LinearLayout(this);
-        buttons.setOrientation(LinearLayout.HORIZONTAL);
-        buttons.setGravity(android.view.Gravity.CENTER);
-        panel.addView(buttons, marginLp(ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT, 0, 60, 0));
-
-        final MediaItem nextFinal = next;
-        TextView nextBtn = null;
-        if (next != null) {
-            nextBtn = playEndButton("下个视频", new Runnable() {
-                public void run() {
-                    dismissOsdDialog();
-                    openEpisode(nextFinal);
-                }
-            });
-            buttons.addView(nextBtn, playEndButtonLp());
-        }
-        final TextView replay = playEndButton("重新播放", new Runnable() {
-            public void run() {
-                dismissOsdDialog();
-                if (player != null) {
-                    player.seekTo(0L);
-                    player.play();
-                }
-            }
-        });
-        buttons.addView(replay, playEndButtonLp());
-        TextView exit = playEndButton("退出播放", new Runnable() {
-            public void run() {
-                dismissOsdDialog();
-                finish();
-            }
-        });
-        buttons.addView(exit, playEndButtonLp());
-
-        final TextView focusTarget = nextBtn != null ? nextBtn : replay;
-        d.setOnKeyListener(new DialogInterface.OnKeyListener() {
-            public boolean onKey(DialogInterface dialog, int keyCode, KeyEvent event) {
-                if (keyCode == KeyEvent.KEYCODE_BACK && event.getAction() == KeyEvent.ACTION_UP) {
-                    dismissOsdDialog();
-                    finish();
-                    return true;
-                }
-                return false;
-            }
-        });
-        d.show();
-        UiScale.wrapDialog(d);
-        focusTarget.requestFocus();
-    }
-
-    private void loadEndedBackdrop(final ImageView cover, final android.app.Dialog owner) {
-        final String existing = item.backdropPath;
-        if (existing != null && existing.length() > 0) {
-            new ImageLoader(this).load(api.imageUrl(cfg, existing, 980), cover,
-                    api.authorizationHeader(cfg));
-            return;
-        }
-        new Thread(new Runnable() {
-            public void run() {
-                try {
-                    final String backdrop = api.showBackdrop(cfg, item.guid);
-                    if (backdrop == null || backdrop.length() == 0) {
-                        return;
-                    }
-                    item.backdropPath = backdrop;
-                    ui.post(new Runnable() {
-                        public void run() {
-                            if (owner == osdDialog && owner.isShowing() && !isFinishing()) {
-                                new ImageLoader(PlayerActivity.this).load(
-                                        api.imageUrl(cfg, backdrop, 980), cover,
-                                        api.authorizationHeader(cfg));
-                            }
-                        }
-                    });
-                } catch (Throwable ignored) {
-                }
-            }
-        }, "fntv-ended-backdrop").start();
-    }
-
-    private LinearLayout.LayoutParams marginLp(int w, int h, int left, int top, int right) {
-        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(w, h);
-        p.leftMargin = left;
-        p.topMargin = top;
-        p.rightMargin = right;
-        return p;
-    }
 
     /** 播放结束按钮统一使用 Holo Button。 */
-    private TextView playEndButton(String label, final Runnable action) {
-        TextView button = holoButton(label, new View.OnClickListener() {
-            public void onClick(View v) {
-                action.run();
-            }
-        });
-        button.setPadding(44, 0, 44, 0);
-        return button;
-    }
 
-    private LinearLayout.LayoutParams playEndButtonLp() {
-        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, 80);
-        p.leftMargin = 20;
-        p.rightMargin = 20;
-        return p;
-    }
 
     /** 与详情页一致：新开一个播放器 Activity，退出前上报当前集进度。 */
     private void openEpisode(MediaItem ep) {
@@ -7480,33 +4631,6 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
         finish();
     }
 
-    private void showEpisodesMenu() {
-        if (!episodesLoaded) {
-            osdNotice.setText("正在读取剧集…");
-            return;
-        }
-        if (siblingEpisodes.size() <= 1) {
-            Ui.toast(this, "当前条目没有选集");
-            return;
-        }
-        String[] labels = new String[siblingEpisodes.size()];
-        for (int i = 0; i < siblingEpisodes.size(); i++) {
-            MediaItem ep = siblingEpisodes.get(i);
-            String name = ep.episodeCount > 0 ? "第 " + ep.episodeCount + " 集" : ep.displayTitle();
-            labels[i] = (i == episodeAt ? "▶ " : "　 ") + name;
-        }
-        showMenu(new AlertDialog.Builder(UiScale.dialogContext(this))
-                .setTitle("选集")
-                .setItems(labels, new DialogInterface.OnClickListener() {
-                    public void onClick(DialogInterface d, int which) {
-                        if (which == episodeAt) {
-                            return;
-                        }
-                        openEpisode(siblingEpisodes.get(which));
-                    }
-                })
-                .setNegativeButton("取消", null));
-    }
 
     /** 字幕/清晰度切换后重建播放会话并从当前位置续播。 */
     private void rebuildPlayback(String notice) {
@@ -7528,7 +4652,7 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
         userPaused = false;
         startRequested = false;
         prepared = false;
-        osdNotice.setText(notice);
+        showNotice(notice);
         loading.setText("正在应用设置…");
         showLoading();
         showOsd();
@@ -8105,43 +5229,6 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
         buildPlan();
     }
 
-    private void showOptions() {
-        String[] opts = {"切换为 NAS 解码流", "重新加载播放方案", "重新检测设备能力", "返回片库"};
-        showMenu(new AlertDialog.Builder(UiScale.dialogContext(this))
-                .setTitle("播放设置")
-                .setItems(opts, new DialogInterface.OnClickListener() {
-                    public void onClick(DialogInterface d, int which) {
-                        switch (which) {
-                            case 0:
-                                if (fallback != null) {
-                                    fallback.onFailure(FailureReason.DECODER_ERROR, "用户在菜单里手动切换");
-                                }
-                                break;
-                            case 1:
-                                releasePlayer();
-                                stallRecoveries = 0;
-                                degradeLevel = 0;
-                                resumeAtMs = 0L;
-                                playlistWindow = 0;
-                                playlistOffsetMs = 0L;
-                                userPaused = false;
-                                startRequested = false;
-                                buildPlan();
-                                break;
-                            case 2:
-                                App.from(PlayerActivity.this).config().invalidateCapability();
-                                Intent i = new Intent(PlayerActivity.this, BootstrapActivity.class);
-                                i.putExtra("redetect", true);
-                                i.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP);
-                                startActivity(i);
-                                finish();
-                                break;
-                            default:
-                                finish();
-                        }
-                    }
-                }));
-    }
 
     protected void onPause() {
         super.onPause();
@@ -8197,7 +5284,6 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
             }
             scheduleProgressCheck();
         }
-        syncPlayPauseButton();
     }
 
     protected void onStop() {
@@ -8246,11 +5332,12 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
         jellyfinRoute.reset();
         directFailures.clear();
         reportOnExit(false);
-        dismissOsdDialog();
+        dismissPlayerDialog();
         hideErrorPanel();
+        if (mediaController != null) mediaController.hide();
         stopSeekHold();
         ui.removeCallbacks(seekIndicatorClear);
-        ui.removeCallbacks(osdAutoHide);
+        ui.removeCallbacks(noticeClear);
         ui.removeCallbacks(progressTicker);
         ui.removeCallbacks(subtitleTicker);
         ui.removeCallbacks(prepareWatchdog);

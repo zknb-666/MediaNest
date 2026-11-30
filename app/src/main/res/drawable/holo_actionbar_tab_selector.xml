@@ -1,8 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<selector xmlns:android="http://schemas.android.com/apk/res/android">
-    <item android:state_enabled="false" android:drawable="@color/holo_disabled" />
-    <item android:state_selected="true" android:drawable="@color/holo_accent" />
-    <item android:state_focused="true" android:drawable="@color/holo_focused" />
-    <item android:state_pressed="true" android:drawable="@color/holo_surface_raised" />
-    <item android:drawable="@color/holo_actionbar" />
-</selector>

@@ -9,36 +9,10 @@ import android.view.ViewGroup;
 import android.widget.ArrayAdapter;
 import android.widget.TextView;
 
-import com.juying.medianest.core.model.MediaItem;
-
 import java.util.List;
 
-/** 大屏列表适配器：大字号、焦点高亮由 row_* 布局的 selector drawable 提供。 */
+/** 大屏服务器列表适配器，行布局由平台 ListView 与原生控件组成。 */
 public final class Adapters {
-
-    public static final class MediaAdapter extends ArrayAdapter<MediaItem> {
-        private final LayoutInflater inflater;
-
-        public MediaAdapter(Context ctx, List<MediaItem> items) {
-            super(ctx, R.layout.row_media, items);
-            inflater = LayoutInflater.from(ctx);
-        }
-
-        public View getView(int position, View convertView, ViewGroup parent) {
-            View v = convertView;
-            if (v == null) {
-                v = inflater.inflate(R.layout.row_media, parent, false);
-            }
-            MediaItem item = getItem(position);
-            TextView title = (TextView) v.findViewById(R.id.row_title);
-            TextView meta = (TextView) v.findViewById(R.id.row_meta);
-            TextView badge = (TextView) v.findViewById(R.id.row_badge);
-            title.setText(item.displayTitle());
-            meta.setText(item.technicalLine());
-            badge.setText(item.canPlay ? "可播放" : item.playError);
-            return v;
-        }
-    }
 
     public static final class ServerRow {
         public final String title;

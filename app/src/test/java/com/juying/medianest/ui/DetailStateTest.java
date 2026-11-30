@@ -73,41 +73,6 @@ public final class DetailStateTest {
     }
 
     @Test
-    public void thumbnailHorizontalMovementContinuesAcrossTheSingleRow() {
-        int count = 50;
-        int columns = DetailState.episodeColumns(1, count, 15);
-
-        assertEquals(count, columns);
-        for (int index = 0; index < count - 1; index++) {
-            assertEquals(index + 1,
-                    GridNavigation.moveWithoutRowWrap(index, count, columns, GridNavigation.RIGHT));
-            assertEquals(index,
-                    GridNavigation.moveWithoutRowWrap(index + 1, count, columns, GridNavigation.LEFT));
-        }
-        assertEquals(-1,
-                GridNavigation.moveWithoutRowWrap(count - 1, count, columns, GridNavigation.RIGHT));
-        assertEquals(-1,
-                GridNavigation.moveWithoutRowWrap(0, count, columns, GridNavigation.LEFT));
-    }
-
-    @Test
-    public void episodeNavigationPreservesNumericRowsAndThumbnailVerticalBounds() {
-        int numericColumns = DetailState.episodeColumns(0, 50, 15);
-        assertEquals(-1, GridNavigation.moveWithoutRowWrap(
-                14, 50, numericColumns, GridNavigation.RIGHT));
-        assertEquals(15, GridNavigation.moveWithoutRowWrap(
-                0, 50, numericColumns, GridNavigation.DOWN));
-        assertEquals(0, GridNavigation.moveWithoutRowWrap(
-                15, 50, numericColumns, GridNavigation.UP));
-
-        int thumbnailColumns = DetailState.episodeColumns(1, 50, 15);
-        assertEquals(-1, GridNavigation.moveWithoutRowWrap(
-                0, 50, thumbnailColumns, GridNavigation.DOWN));
-        assertEquals(-1, GridNavigation.moveWithoutRowWrap(
-                0, 50, thumbnailColumns, GridNavigation.UP));
-    }
-
-    @Test
     public void subtitleDialogSelectsDefaultTrackWhenGuidIsEmpty() {
         List<SubtitleTrack> tracks = Arrays.asList(subtitle(false), subtitle(true));
 

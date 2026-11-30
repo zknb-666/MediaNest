@@ -50,12 +50,12 @@ public final class UiScale {
                 metrics.setTo(baseResources.getDisplayMetrics());
                 metrics.density = 2f;
                 metrics.scaledDensity = 2f;
-                metrics.densityDpi = 320;
+                metrics.densityDpi = DisplayMetrics.DENSITY_XHIGH;
 
                 dialogResources = new Resources(getBaseContext().getAssets(), metrics, config);
                 dialogResources.getDisplayMetrics().density = 2f;
                 dialogResources.getDisplayMetrics().scaledDensity = 2f;
-                dialogResources.getDisplayMetrics().densityDpi = 320;
+                dialogResources.getDisplayMetrics().densityDpi = DisplayMetrics.DENSITY_XHIGH;
             }
             return dialogResources;
         }
@@ -80,50 +80,60 @@ public final class UiScale {
         return Math.round(sp * 2f);
     }
 
-    private CanvasMetrics metrics;
+    private final float scale;
+    private final int offsetX;
+    private final int offsetY;
 
     public UiScale(int screenWidth, int screenHeight) {
         this(screenWidth, screenHeight, 0);
     }
 
     public UiScale(int screenWidth, int screenHeight, int topInset) {
-        metrics = new CanvasMetrics(screenWidth, screenHeight, topInset);
+        int safeWidth = Math.max(1, screenWidth);
+        int safeHeight = Math.max(1, screenHeight);
+        int safeInset = Math.max(0, topInset);
+        int availableHeight = Math.max(1, safeHeight - safeInset);
+        float widthScale = safeWidth / (float) DESIGN_WIDTH;
+        float heightScale = availableHeight / (float) DESIGN_HEIGHT;
+        scale = Math.max(0.0001f, Math.min(widthScale, heightScale));
+        offsetX = Math.round((safeWidth - DESIGN_WIDTH * scale) / 2f);
+        offsetY = safeInset + Math.round((availableHeight - DESIGN_HEIGHT * scale) / 2f);
     }
 
     public float scale() {
-        return metrics.scale();
+        return scale;
     }
 
     public int offsetX() {
-        return metrics.offsetX();
+        return offsetX;
     }
 
     public int offsetY() {
-        return metrics.offsetY();
+        return offsetY;
     }
 
     public int designWidth() {
-        return CanvasMetrics.DESIGN_WIDTH;
+        return DESIGN_WIDTH;
     }
 
     public int designHeight() {
-        return CanvasMetrics.DESIGN_HEIGHT;
+        return DESIGN_HEIGHT;
     }
 
     public float toDesignX(float screenX) {
-        return metrics.toDesignX(screenX);
+        return (screenX - offsetX) / scale;
     }
 
     public float toDesignY(float screenY) {
-        return metrics.toDesignY(screenY);
+        return (screenY - offsetY) / scale;
     }
 
     public int toScreenX(float designX) {
-        return metrics.toScreenX(designX);
+        return Math.round(offsetX + designX * scale);
     }
 
     public int toScreenY(float designY) {
-        return metrics.toScreenY(designY);
+        return Math.round(offsetY + designY * scale);
     }
 
     /** Wrap a child in a design-coordinate canvas while retaining its layout parameters. */

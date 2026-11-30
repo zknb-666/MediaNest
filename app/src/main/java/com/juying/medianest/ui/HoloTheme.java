@@ -7,15 +7,10 @@ import android.content.Intent;
 import com.juying.medianest.app.R;
 
 public final class HoloTheme {
-    public static final int PLAYER_STYLE = R.style.PlayerTheme;
+    public static final int PLAYER_STYLE = R.style.Native_PlayerTheme;
     public static final int BOOTSTRAP_STYLE = R.style.Native_Bootstrap;
 
     private HoloTheme() {
-    }
-
-    public static int contentStyle(ThemeChoice choice) {
-        return choice == ThemeChoice.LIGHT
-                ? R.style.AppTheme_HoloLight : R.style.AppTheme_HoloDark;
     }
 
     public static int platformStyle(ThemeChoice choice) {

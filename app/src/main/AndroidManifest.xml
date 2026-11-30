@@ -69,7 +69,7 @@
         <activity
             android:name="com.juying.medianest.ui.PlayerActivity"
             android:label="@string/title_player"
-            android:theme="@style/PlayerTheme"
+            android:theme="@style/Native.PlayerTheme"
             android:screenOrientation="landscape"
             android:configChanges="orientation|screenSize|keyboardHidden" />
     </application>

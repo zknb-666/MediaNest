@@ -913,7 +913,8 @@ public final class MainActivity extends PlatformActivity {
         GridView grid = new GridView(this);
         int columns = ViewRules.columnsFor(contentWidthDp(), ViewRules.VIEW_VERTICAL,
                 ViewRules.COLUMNS_AUTO);
-        configureRowGrid(grid, columns, new MediaGridAdapter(items), R.dimen.native_card_h);
+        configureRowGrid(grid, columns, new MediaGridAdapter(items),
+                R.dimen.native_card_w, R.dimen.native_card_h);
         if (items.isEmpty()) contentList.addView(buildEmptyView());
     }
 
@@ -937,19 +938,23 @@ public final class MainActivity extends PlatformActivity {
         GridView grid = new GridView(this);
         int columns = ViewRules.columnsFor(contentWidthDp(), ViewRules.VIEW_VERTICAL,
                 ViewRules.COLUMNS_AUTO);
-        configureRowGrid(grid, columns, new LibraryAdapter(libraries), R.dimen.native_library_h);
+        configureRowGrid(grid, columns, new LibraryAdapter(libraries),
+                R.dimen.native_library_w, R.dimen.native_library_h);
     }
 
     private void addContinueRow(List<MediaItem> cont) {
         GridView grid = new GridView(this);
         int columns = ViewRules.columnsFor(contentWidthDp(), ViewRules.VIEW_VERTICAL,
                 ViewRules.COLUMNS_AUTO);
-        configureRowGrid(grid, columns, new ContinueAdapter(cont), R.dimen.native_continue_h);
+        configureRowGrid(grid, columns, new ContinueAdapter(cont),
+                R.dimen.native_continue_w, R.dimen.native_continue_h);
         if (cont.isEmpty()) contentList.addView(buildEmptyView());
     }
 
-    private void configureRowGrid(GridView grid, int columns, BaseAdapter adapter, int itemHeightRes) {
+    private void configureRowGrid(GridView grid, int columns, BaseAdapter adapter,
+                                  int itemWidthRes, int itemHeightRes) {
         grid.setNumColumns(columns);
+        grid.setColumnWidth(getResources().getDimensionPixelSize(itemWidthRes));
         grid.setHorizontalSpacing(dp(ViewRules.GRID_GAP_DP));
         grid.setVerticalSpacing(dp(ViewRules.GRID_GAP_DP));
         grid.setStretchMode(GridView.NO_STRETCH);

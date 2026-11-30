@@ -1,24 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Cards and content use 1920×1080 design pixels. -->
-    <dimen name="poster_w">300px</dimen>
-    <dimen name="poster_h">440px</dimen>
-    <dimen name="continue_w">480px</dimen>
-    <dimen name="continue_h">252px</dimen>
-    <dimen name="library_w">480px</dimen>
-    <dimen name="library_h">300px</dimen>
-    <dimen name="content_gap_small">24px</dimen>
-    <dimen name="content_gap_medium">32px</dimen>
-    <dimen name="content_gap_large">80px</dimen>
-    <!-- Player: DesignCanvasLayout scales the 1920×1080 design canvas uniformly. -->
-    <dimen name="player_pad_h">96px</dimen>
-    <dimen name="player_control_h">104px</dimen>
-    <dimen name="player_osd_h">280px</dimen>
-    <dimen name="player_btn_min">112px</dimen>
-    <dimen name="player_btn_text">36px</dimen>
-    <dimen name="player_title_text">44px</dimen>
-    <dimen name="player_progress_h">12px</dimen>
-    <dimen name="player_gap">32px</dimen>
     <dimen name="native_page_padding">24dp</dimen>
     <dimen name="native_card_w">120dp</dimen>
     <dimen name="native_card_h">196dp</dimen>
@@ -29,4 +10,8 @@
     <dimen name="native_library_h">120dp</dimen>
     <dimen name="native_continue_w">180dp</dimen>
     <dimen name="native_continue_h">132dp</dimen>
+    <dimen name="native_dialog_padding">24dp</dimen>
+    <dimen name="native_dialog_padding_top">16dp</dimen>
+    <dimen name="native_dialog_padding_vertical">8dp</dimen>
+    <dimen name="native_dialog_padding_none">0dp</dimen>
 </resources>

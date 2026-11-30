@@ -2,6 +2,7 @@
     android:id="@+id/continue_root"
     android:layout_width="@dimen/native_continue_w"
     android:layout_height="@dimen/native_continue_h"
+    android:background="?android:attr/selectableItemBackground"
     android:focusable="true"
     android:focusableInTouchMode="true"
     android:clickable="true"

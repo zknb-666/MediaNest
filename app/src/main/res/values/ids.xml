@@ -13,9 +13,6 @@
     <item name="detail_view_cards" type="id" />
     <item name="detail_view_list" type="id" />
     <item name="search_input" type="id" />
-    <item name="search_keyboard" type="id" />
     <item name="search_results" type="id" />
     <item name="search_history" type="id" />
-    <item name="theme_dark" type="id" />
-    <item name="theme_light" type="id" />
 </resources>

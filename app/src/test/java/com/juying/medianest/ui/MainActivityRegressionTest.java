@@ -191,6 +191,16 @@ public final class MainActivityRegressionTest {
                 "private void addLibraryRow(", "private void addContinueRow("}) {
             assertTrue(signature, method(source, signature).contains("configureRowGrid("));
         }
+        assertTrue("Poster row must pin the card width",
+                posterRow.contains("R.dimen.native_card_w"));
+        assertTrue("Library row must pin the library width",
+                libraryRow.contains("R.dimen.native_library_w"));
+        assertTrue("Continue row must pin the continue width",
+                continueRow.contains("R.dimen.native_continue_w"));
+        String rowGrid = method(source, "private void configureRowGrid(");
+        assertTrue("Row grids without a pinned column width overlap their items",
+                rowGrid.contains("getDimensionPixelSize(itemWidthRes)"));
+        assertTrue(rowGrid.contains("grid.setColumnWidth("));
         assertTrue(method(source, "private void configureRowGrid(").contains("configureGrid("));
         assertTrue(method(source, "private void configureGrid(").contains("grid.post("));
         assertTrue(method(source, "private void showFilterDialog(").contains(".setItems("));

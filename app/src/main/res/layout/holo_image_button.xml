@@ -1,7 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<ImageButton xmlns:android="http://schemas.android.com/apk/res/android"
-    style="@style/Holo.ImageButton"
-    android:layout_width="112px"
-    android:layout_height="112px"
-    android:padding="24px"
-    android:scaleType="centerInside" />

@@ -2,6 +2,7 @@
     android:id="@+id/lib_root"
     android:layout_width="@dimen/native_library_w"
     android:layout_height="@dimen/native_library_h"
+    android:background="?android:attr/selectableItemBackground"
     android:focusable="true"
     android:focusableInTouchMode="true"
     android:clickable="true"
