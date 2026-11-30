@@ -9,6 +9,7 @@ import android.app.ActionBar;
 import android.app.AlertDialog;
 import android.content.DialogInterface;
 import android.content.Intent;
+import android.graphics.PorterDuff;
 import android.graphics.Rect;
 import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
@@ -23,6 +24,7 @@ import android.view.ViewTreeObserver;
 import android.widget.AdapterView;
 import android.widget.BaseAdapter;
 import android.widget.Button;
+import android.widget.FrameLayout;
 import android.widget.GridView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
@@ -61,6 +63,8 @@ public final class DetailActivity extends PlatformActivity {
     private MediaItem item;
 
     private ScrollView scroll;
+    private FrameLayout backdropLayer;
+    private ImageView backdropView;
     private ImageView logo;
     private ImageView posterView;
     private TextView titleText;
@@ -171,6 +175,8 @@ public final class DetailActivity extends PlatformActivity {
     private void buildUi() {
         setContentView(R.layout.activity_detail_native);
         scroll = (ScrollView) findViewById(R.id.detail_scroll);
+        backdropLayer = (FrameLayout) findViewById(R.id.detail_backdrop_layer);
+        backdropView = (ImageView) findViewById(R.id.detail_backdrop);
         logo = (ImageView) findViewById(R.id.detail_logo);
         posterView = (ImageView) findViewById(R.id.detail_poster);
         titleText = (TextView) findViewById(R.id.detail_title);
@@ -398,10 +404,14 @@ public final class DetailActivity extends PlatformActivity {
         if (isSeason()) {
             return;
         }
+        ImageView typeIcon = new ImageView(this);
+        typeIcon.setImageResource(mediaTypeIcon());
+        typeIcon.setColorFilter(HoloTheme.iconColor(), PorterDuff.Mode.SRC_IN);
+        badgeRow.addView(typeIcon, lp(px(32), px(32), 0, 0));
         if (isMovie()) {
             List<String> resolutions = QualityBadges.from(item.resolutions);
             for (int i = 0; i < resolutions.size(); i++) {
-                addBadge(resolutions.get(i), QualityBadges.inverted(resolutions.get(i)), i == 0);
+                addBadge(resolutions.get(i), QualityBadges.inverted(resolutions.get(i)), false);
             }
             for (int i = 0; i < item.colorRanges.size() && i < 1; i++) {
                 addBadge(item.colorRanges.get(i), false, false);
@@ -411,19 +421,25 @@ public final class DetailActivity extends PlatformActivity {
             }
         }
         if (item.libraryName != null && item.libraryName.length() > 0) {
-            if (isMovie() && badgeRow.getChildCount() > 0) {
+            if (isMovie() && badgeRow.getChildCount() > 1) {
                 badgeRow.addView(text("/", 32, false, false), lp(
                         ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
                         px(16), 0));
             }
-            ImageView icon = new ImageView(this);
-            icon.setImageResource(android.R.drawable.ic_menu_gallery);
-            badgeRow.addView(icon, lp(px(32), px(32),
-                    badgeRow.getChildCount() == 0 ? 0 : px(12), 0));
             badgeRow.addView(text(item.libraryName, 36, true, false), lp(
                     ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
                     px(12), 0));
         }
+    }
+
+    private int mediaTypeIcon() {
+        if (isLive()) {
+            return R.drawable.ic_media_live;
+        }
+        if (isTv()) {
+            return R.drawable.ic_media_series;
+        }
+        return R.drawable.ic_media_movie;
     }
 
     private void addAudioBadge(String raw, boolean first) {
@@ -487,6 +503,14 @@ public final class DetailActivity extends PlatformActivity {
     // ---------------- 图片 ----------------
 
     private void loadImages() {
+        if (item.backdropPath != null && item.backdropPath.length() > 0) {
+            backdropLayer.setVisibility(View.VISIBLE);
+            imageLoader.load(api.imageUrl(cfg, item.backdropPath, 1280), backdropView,
+                    api.authorizationHeader(cfg));
+        } else {
+            backdropLayer.setVisibility(View.GONE);
+            imageLoader.clear(backdropView);
+        }
         if (isSeason()) {
             if (item.posterPath != null && item.posterPath.length() > 0) {
                 imageLoader.load(api.imageUrl(cfg, item.posterPath, 500), posterView,
@@ -640,7 +664,7 @@ public final class DetailActivity extends PlatformActivity {
         label.setText(item.seasonCount > 0
                 ? getString(R.string.seasons_label, item.seasonCount) : "");
         int columns = ViewRules.columnsFor(gridContentWidthDp(episodeGrid),
-                ViewRules.VIEW_VERTICAL, ViewRules.COLUMNS_AUTO);
+                ViewRules.VIEW_VERTICAL);
         episodeGrid.setNumColumns(columns);
         episodeGrid.setColumnWidth(getResources().getDimensionPixelSize(R.dimen.native_card_w));
         episodeGrid.setStretchMode(GridView.NO_STRETCH);

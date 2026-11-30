@@ -1,8 +1,10 @@
 package com.juying.medianest.ui;
 
+import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 import org.junit.Test;
@@ -64,7 +66,7 @@ public final class MainActivityRegressionTest {
     }
 
     @Test
-    public void loadCompletionErrorsAndMetadataRejectStaleCategories() throws Exception {
+    public void loadCompletionErrorsRejectStaleCategories() throws Exception {
         String source = source(projectRoot().resolve(
                 "app/src/main/java/com/juying/medianest/ui/MainActivity.java"));
         String load = method(source, "private void loadData(");
@@ -75,13 +77,12 @@ public final class MainActivityRegressionTest {
         assertTrue(load.contains("startPendingLoad();"));
         assertFalse("A tab switch must queue rather than drop its request",
                 load.contains("if (loading) {\n            return;"));
-        assertEquals("Success, both failure callbacks, and metadata must reject stale responses",
-                4, occurrences(load, "if (!loadState.isCurrent(loadToken, key, currentCategory))"));
+        assertEquals("Success and both failure callbacks must reject stale responses",
+                3, occurrences(load, "if (!loadState.isCurrent(loadToken, key, currentCategory))"));
         assertEquals("Success and both failure callbacks must reconcile the latest category",
                 3, occurrences(load, "reconcileLoad(loadToken);"));
-        assertTrue("Filter metadata needs its own stale-response guard",
-                load.replaceAll("\\s+", " ").contains(
-                        "if (!loadState.isCurrent(loadToken, key, currentCategory)) { return;"));
+        assertFalse("筛选元数据线程随筛选功能一起删除",
+                load.contains("fntv-filter-meta"));
     }
 
     @Test
@@ -129,7 +130,7 @@ public final class MainActivityRegressionTest {
     public void homeCardsAndStatesUseNativeResources() throws Exception {
         Path root = projectRoot();
         Path layouts = root.resolve("app/src/main/res/layout");
-        for (String name : new String[] {"item_media_grid", "item_media_row",
+        for (String name : new String[] {"item_media_grid",
                 "item_media_horizontal", "item_continue", "item_library"}) {
             Element card = xml(layouts.resolve(name + ".xml")).getDocumentElement();
             assertEquals(name, "true", card.getAttribute("android:focusable"));
@@ -153,7 +154,7 @@ public final class MainActivityRegressionTest {
             assertFalse(removed, source.contains(removed));
         }
         assertTrue(source.contains("R.layout.item_media_grid"));
-        assertTrue(source.contains("R.layout.item_media_row"));
+        assertFalse(source.contains("R.layout.item_media_row"));
         assertTrue(source.contains("R.layout.item_library"));
         assertTrue(source.contains("R.layout.item_continue"));
         assertTrue(method(source, "private View buildEmptyView(").contains("new TextView(this)"));
@@ -232,6 +233,20 @@ public final class MainActivityRegressionTest {
     }
 
     @Test
+    public void verticalPosterWatchedBadgeOverlaysArtworkBottomStart() throws Exception {
+        Document card = xml(projectRoot().resolve("app/src/main/res/layout/item_media_grid.xml"));
+        Element image = named(card, "ImageView", "card_image");
+        assertNotNull(image);
+        Element overlay = (Element) image.getParentNode();
+        Element watched = namedIn(overlay, "ImageView", "card_watched");
+        assertNotNull("Watched badge must overlay the artwork instead of taking a card row", watched);
+        assertEquals("bottom|start", watched.getAttribute("android:layout_gravity"));
+        assertEquals("6dp", watched.getAttribute("android:layout_margin"));
+        assertEquals("24dp", watched.getAttribute("android:layout_width"));
+        assertEquals("24dp", watched.getAttribute("android:layout_height"));
+    }
+
+    @Test
     public void verticalPosterInsetsContentToRevealHoloFocusFrame() throws Exception {
         Document card = xml(projectRoot().resolve("app/src/main/res/layout/item_media_grid.xml"));
         Element root = card.getDocumentElement();
@@ -243,13 +258,33 @@ public final class MainActivityRegressionTest {
     }
 
     @Test
+    public void libraryCardsInsetContentToRevealHoloFocusFrame() throws Exception {
+        Document card = xml(projectRoot().resolve("app/src/main/res/layout/item_library.xml"));
+        Element root = card.getDocumentElement();
+        assertEquals("LinearLayout", root.getTagName());
+        assertEquals("lib_root", idOf(root));
+        assertEquals("6dp", root.getAttribute("android:padding"));
+        assertEquals("?android:attr/selectableItemBackground",
+                root.getAttribute("android:background"));
+    }
+
+    @Test
+    public void continueCardsInsetContentToRevealHoloFocusFrame() throws Exception {
+        Document card = xml(projectRoot().resolve("app/src/main/res/layout/item_continue.xml"));
+        Element root = card.getDocumentElement();
+        assertEquals("LinearLayout", root.getTagName());
+        assertEquals("continue_root", idOf(root));
+        assertEquals("6dp", root.getAttribute("android:padding"));
+        assertEquals("?android:attr/selectableItemBackground",
+                root.getAttribute("android:background"));
+    }
+
+    @Test
     public void tvPosterGridUsesFiveLargeColumnsAndDropsPersonUi() throws Exception {
         assertEquals(240, ViewRules.cardWidthDp(ViewRules.VIEW_VERTICAL));
         assertEquals(400, ViewRules.cardWidthDp(ViewRules.VIEW_HORIZONTAL));
-        assertEquals(5, ViewRules.columnsFor(1200, ViewRules.VIEW_VERTICAL,
-                ViewRules.COLUMNS_AUTO));
-        assertEquals(3, ViewRules.columnsFor(1200, ViewRules.VIEW_HORIZONTAL,
-                ViewRules.COLUMNS_AUTO));
+        assertEquals(5, ViewRules.columnsFor(1200, ViewRules.VIEW_VERTICAL));
+        assertEquals(3, ViewRules.columnsFor(1200, ViewRules.VIEW_HORIZONTAL));
         Path root = projectRoot();
         assertEquals("228dp", dimen(root, "values-w1280dp", "native_card_w"));
         assertEquals("342dp", dimen(root, "values-w1280dp", "native_card_h"));
@@ -288,30 +323,79 @@ public final class MainActivityRegressionTest {
         assertTrue(rowGrid.contains("grid.setColumnWidth("));
         assertTrue(method(source, "private void configureRowGrid(").contains("configureGrid("));
         assertTrue(method(source, "private void configureGrid(").contains("grid.post("));
-        assertTrue(method(source, "private void showFilterDialog(").contains(".setItems("));
-        assertTrue(method(source, "private void showFilterGroupDialog(").contains(".setSingleChoiceItems("));
         assertTrue(method(source, "private void showSortDialog(").contains(".setSingleChoiceItems("));
         assertTrue(method(source, "private void showLayoutDialog(").contains(".setSingleChoiceItems("));
-        assertTrue(source.contains("class MediaRowAdapter extends MediaGridAdapter"));
+        assertFalse(source.contains("MediaRowAdapter"));
     }
 
     @Test
-    public void dismissedFilterDialogReleasesReferenceAndAllowsMetadataRefresh() throws Exception {
+    public void filterFeatureIsRemovedEverywhere() throws Exception {
+        Path root = projectRoot();
+        String source = source(root.resolve(
+                "app/src/main/java/com/juying/medianest/ui/MainActivity.java"));
+        for (String removed : new String[] {"筛选", "filterSelection", "filterTags",
+                "FilterEngine", "showFilterDialog", "showFilterGroupDialog",
+                "closeFilterDialogQuietly", "enrichFilterMeta", "fntv-filter",
+                "R.string.filter_label", "COLUMNS_AUTO", "savedColumns"}) {
+            assertFalse(removed, source.contains(removed));
+        }
+        assertFalse(method(source, "public boolean onKeyDown(").contains("filterDialog"));
+        assertTrue("Backdrop enrichment replaces the filter metadata pass",
+                source.contains("enrichBackdrops"));
+
+        String viewRules = source(root.resolve(
+                "app/src/main/java/com/juying/medianest/core/policy/ViewRules.java"));
+        for (String removed : new String[] {"VIEW_LIST", "COLUMNS_AUTO", "columnChoices",
+                "tagScope", "viewModeSwitch", "filterGroups", "G_GENRE", "ALL ="}) {
+            assertFalse(removed, viewRules.contains(removed));
+        }
+        assertFalse("FilterEngine only sorted; the sorter now lives on its own",
+                Files.exists(root.resolve(
+                        "app/src/main/java/com/juying/medianest/core/policy/FilterEngine.java")));
+        assertTrue(Files.exists(root.resolve(
+                "app/src/main/java/com/juying/medianest/core/policy/MediaSorter.java")));
+
+        assertFalse("列表视图已一并删除",
+                Files.exists(root.resolve("app/src/main/res/layout/item_media_row.xml")));
+        assertFalse(source(root.resolve("app/src/main/res/values/strings.xml"))
+                .contains("filter_label"));
+
+        String port = source(root.resolve(
+                "app/src/main/java/com/juying/medianest/domain/port/MediaApi.java"));
+        assertTrue(port.contains("int enrichBackdrops("));
+        assertFalse(port.contains("filterTags"));
+        assertFalse(port.contains("enrichFilterMeta"));
+        for (String provider : new String[] {
+                "app/src/main/java/com/juying/medianest/data/provider/fnos/FnNasApi.java",
+                "app/src/main/java/com/juying/medianest/data/provider/jellyfin/JellyfinApi.java"}) {
+            String body = source(root.resolve(provider));
+            assertTrue(provider, body.contains("enrichBackdrops"));
+            assertFalse(provider, body.contains("filterTags"));
+            assertFalse(provider, body.contains("enrichFilterMeta"));
+        }
+    }
+
+    @Test
+    public void layoutMenuOffersOnlyPosterAndBackdrop() throws Exception {
+        for (ViewRules.Kind kind : new ViewRules.Kind[] {ViewRules.Kind.MIXED,
+                ViewRules.Kind.MOVIE, ViewRules.Kind.TV, ViewRules.Kind.LIVE,
+                ViewRules.Kind.VIDEO, ViewRules.Kind.SEARCH}) {
+            assertArrayEquals(kind.name(),
+                    new int[] {ViewRules.VIEW_VERTICAL, ViewRules.VIEW_HORIZONTAL},
+                    ViewRules.specOf(kind).layoutViews);
+        }
+        assertEquals("收藏页没有布局按钮", 0,
+                ViewRules.specOf(ViewRules.Kind.FAVORITE).layoutViews.length);
+        assertEquals("竖幅海报", ViewRules.viewLabel(ViewRules.VIEW_VERTICAL));
+        assertEquals("横幅海报", ViewRules.viewLabel(ViewRules.VIEW_HORIZONTAL));
+
         String source = source(projectRoot().resolve(
                 "app/src/main/java/com/juying/medianest/ui/MainActivity.java"));
-        String filter = method(source, "private void showFilterDialog(");
-        assertTrue("The shown dialog must own its dismiss listener",
-                filter.contains(".setOnDismissListener("));
-        assertTrue("Dismissal must release the reopen guard",
-                filter.contains("filterDialog = null;"));
-        assertTrue("An old dismissal must not clear a newer dialog",
-                filter.contains("if (filterDialog == dialog)"));
-        assertTrue("Programmatic close must still avoid metadata-triggered redraws",
-                method(source, "private void closeFilterDialogQuietly(")
-                        .contains("filterDialog.setOnDismissListener(null);"));
-        String back = method(source, "public boolean onKeyDown(");
-        assertTrue(back.contains("if (filterDialog != null)"));
-        assertTrue(back.contains("closeFilterDialogQuietly();"));
+        String layout = method(source, "private void showLayoutDialog(");
+        assertTrue(layout.contains(".setSingleChoiceItems("));
+        assertTrue(layout.contains("ViewRules.viewLabel("));
+        assertFalse("列数选择已删除", layout.contains("列数"));
+        assertFalse(layout.contains("columnChoices"));
     }
 
     @Test
@@ -366,13 +450,13 @@ public final class MainActivityRegressionTest {
     }
 
     @Test
-    public void mediaLayoutPolicySeparatesPosterBackdropAndListModes() {
+    public void mediaLayoutPolicyOffersPosterAndBackdropOnly() {
         assertEquals(R.layout.item_media_grid,
                 MainActivity.mediaLayoutRes(ViewRules.VIEW_VERTICAL));
         assertEquals(R.layout.item_media_horizontal,
                 MainActivity.mediaLayoutRes(ViewRules.VIEW_HORIZONTAL));
-        assertEquals(R.layout.item_media_row,
-                MainActivity.mediaLayoutRes(ViewRules.VIEW_LIST));
+        assertFalse("列表视图已删除", Files.exists(projectRoot().resolve(
+                "app/src/main/res/layout/item_media_row.xml")));
     }
 
     @Test
@@ -384,8 +468,6 @@ public final class MainActivityRegressionTest {
                 MainActivity.mediaImagePath(item, ViewRules.VIEW_HORIZONTAL));
         assertEquals("/poster.jpg",
                 MainActivity.mediaImagePath(item, ViewRules.VIEW_VERTICAL));
-        assertEquals("/poster.jpg",
-                MainActivity.mediaImagePath(item, ViewRules.VIEW_LIST));
 
         item.backdropPath = "";
         assertEquals("/poster.jpg",
@@ -393,6 +475,37 @@ public final class MainActivityRegressionTest {
         item.backdropPath = null;
         assertEquals("/poster.jpg",
                 MainActivity.mediaImagePath(item, ViewRules.VIEW_HORIZONTAL));
+    }
+
+    @Test
+    public void continueCardsPreferThumbArtworkLikeWeb() {
+        MediaItem movie = new MediaItem();
+        movie.mediaType = "Movie";
+        movie.posterPath = "/poster.jpg";
+        movie.thumbPath = "/thumb.jpg";
+        movie.backdropPath = "/backdrop.jpg";
+        assertEquals("/thumb.jpg", MainActivity.continueImagePath(movie));
+
+        movie.thumbPath = "";
+        assertEquals("/backdrop.jpg", MainActivity.continueImagePath(movie));
+        movie.thumbPath = null;
+        assertEquals("/backdrop.jpg", MainActivity.continueImagePath(movie));
+
+        movie.backdropPath = "";
+        assertEquals("/poster.jpg", MainActivity.continueImagePath(movie));
+        movie.backdropPath = null;
+        assertEquals("/poster.jpg", MainActivity.continueImagePath(movie));
+
+        MediaItem episode = new MediaItem();
+        episode.mediaType = "Episode";
+        episode.posterPath = "/still.jpg";
+        episode.thumbPath = "/episode-thumb.jpg";
+        episode.backdropPath = "/series-backdrop.jpg";
+        assertEquals("/still.jpg", MainActivity.continueImagePath(episode));
+
+        MediaItem empty = new MediaItem();
+        empty.mediaType = "Movie";
+        assertEquals("", MainActivity.continueImagePath(empty));
     }
 
     @Test
@@ -430,6 +543,53 @@ public final class MainActivityRegressionTest {
                 "app/src/main/java/com/juying/medianest/ui/MainActivity.java"));
         assertTrue(main.contains("PlayerActivity.playbackChanged"));
         assertTrue(main.contains("PlayerActivity.playbackChanged = false;"));
+    }
+
+    @Test
+    public void actionBarUsesProvidedIconsTintedByTheme() throws Exception {
+        Path root = projectRoot();
+        Document menu = xml(root.resolve("app/src/main/res/menu/main.xml"));
+        String[][] expected = {
+                {"action_refresh", "@drawable/ic_action_refresh"},
+                {"action_search", "@drawable/ic_action_search"},
+                {"action_account", "@drawable/ic_action_account"},
+                {"action_settings", "@drawable/ic_action_settings"},
+        };
+        for (String[] pair : expected) {
+            Element item = named(menu, "item", pair[0]);
+            assertNotNull(pair[0], item);
+            assertEquals(pair[1], item.getAttribute("android:icon"));
+        }
+        assertNull(named(menu, "item", "action_more"));
+
+        String[] buckets = {"mdpi", "hdpi", "xhdpi", "xxhdpi"};
+        String[] icons = {"ic_action_refresh", "ic_action_search",
+                "ic_action_account", "ic_action_settings"};
+        for (String iconName : icons) {
+            for (String bucket : buckets) {
+                Path png = root.resolve(
+                        "app/src/main/res/drawable-" + bucket + "/" + iconName + ".png");
+                assertTrue(iconName + "." + bucket + " missing", Files.exists(png));
+                assertTrue(iconName + "." + bucket + " is empty", Files.size(png) > 100);
+            }
+        }
+
+        String main = source(root.resolve(
+                "app/src/main/java/com/juying/medianest/ui/MainActivity.java"));
+        String create = method(main, "public boolean onCreateOptionsMenu(");
+        assertTrue(create.contains("getMenuInflater().inflate(R.menu.main, menu);"));
+        assertTrue(create.contains("applyIconTint(menu);"));
+        String tint = method(main, "private void applyIconTint(");
+        assertTrue(tint.contains("HoloTheme.iconColor()"));
+        assertTrue(tint.contains("PorterDuff.Mode.SRC_IN"));
+        assertTrue(tint.contains("icon.mutate().setColorFilter("));
+        assertTrue(tint.contains("entry.setIcon(icon);"));
+
+        String theme = source(root.resolve(
+                "app/src/main/java/com/juying/medianest/ui/HoloTheme.java"));
+        String color = method(theme, "public static int iconColor(");
+        assertTrue(color.contains("0xFFFFFFFF"));
+        assertFalse("both themes keep a dark ActionBar", color.contains("0xFF333333"));
     }
 
     private static String method(String source, String signature) {

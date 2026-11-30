@@ -6,12 +6,10 @@ import com.juying.medianest.core.model.AudioTrack;
 import com.juying.medianest.core.util.CodecNames;
 import com.juying.medianest.core.model.ConfigCodec;
 import com.juying.medianest.core.model.FailureReason;
-import com.juying.medianest.core.policy.FilterEngine;
 import com.juying.medianest.core.model.FnException;
 import com.juying.medianest.core.model.FsEntry;
 import com.juying.medianest.core.util.Json;
 import com.juying.medianest.core.model.SubtitleSearchItem;
-import com.juying.medianest.core.policy.ViewRules;
 import com.juying.medianest.core.model.Library;
 import com.juying.medianest.core.model.MediaItem;
 import com.juying.medianest.core.model.Person;
@@ -564,7 +562,7 @@ public final class FnNasApi implements MediaApi {
     }
 
     // ------------------------------------------------------------------
-    // 筛选面板：tag/list 按范围返回可用维度，item/{guid} 补齐条目的实际取值
+    // 横幅海报：item/{guid} 是列表之外唯一带 backdrops 的响应
     // ------------------------------------------------------------------
 
     /** genre id → 中文名、ISO3166 → 中文名、详情响应缓存，避免每次切页重复请求。 */
@@ -574,39 +572,19 @@ public final class FnNasApi implements MediaApi {
             new LinkedHashMap<String, Map<String, Object>>();
 
     /**
-     * 网页端各库「筛选」下拉项不同的根源：GET /tag/list?&lt;scope&gt; 只返回当前范围内
-     * 有值的维度（例如 type=LiveChannel 只有 genres，自定义其他视频库只有 3 个流媒体维度）。
-     * 这里把服务端返回的 id/枚举值映射成中文显示文本，交给 FilterEngine 生成面板。
+     * 横幅视图需要 16:9 剧照，而列表响应不含 backdrops：从 item/{guid} 详情补齐，
+     * 已有背景图的条目跳过。单条失败不影响其它条目，返回成功补齐的条数。
      */
-    public FilterEngine.TagSet filterTags(ServerConfig cfg, String scope) throws FnException {
-        ensureToken(cfg);
-        Object data = call(cfg, "GET", cfg.tagListPath, scopeParams(scope), null);
-        Map<String, Object> m = Json.map(data);
-        Map<String, String> genres = genreNames(cfg);
-        Map<String, String> countries = countryNames(cfg);
-
-        FilterEngine.TagSet out = new FilterEngine.TagSet();
-        out.put(ViewRules.G_GENRE, mapped(m.get("genres"), genres, 'g'));
-        out.put(ViewRules.G_RESOLUTION, mapped(m.get("resolutions"), null, 'r'));
-        out.put(ViewRules.G_COLOR, mapped(m.get("color_range"), null, 'c'));
-        out.put(ViewRules.G_AUDIO, mapped(m.get("audio_type"), null, 'a'));
-        out.put(ViewRules.G_COUNTRY, mapped(m.get("locate"), countries, 'g'));
-        out.put(ViewRules.G_YEAR, mapped(m.get("decades"), decadeNames(), 'g'));
-        out.put(ViewRules.G_MATCH, mapped(m.get("recognition_status"), matchNames(), 'g'));
-        return out;
-    }
-
-    /** 补齐条目用于本地筛选的元数据；单条失败不影响其它条目与页面渲染。 */
-    public void enrichFilterMeta(ServerConfig cfg, List<MediaItem> items) {
+    public int enrichBackdrops(ServerConfig cfg, List<MediaItem> items) {
         if (items == null) {
-            return;
+            return 0;
         }
-        Map<String, String> genres = genreNamesQuiet(cfg);
-        Map<String, String> countries = countryNamesQuiet(cfg);
-        int n = 0;
-        for (int i = 0; i < items.size() && n < 120; i++, n++) {
+        int filled = 0;
+        int fetched = 0;
+        for (int i = 0; i < items.size() && fetched < 120; i++) {
             MediaItem item = items.get(i);
-            if (item == null || item.guid.length() == 0) {
+            if (item == null || item.guid == null || item.guid.length() == 0
+                    || (item.backdropPath != null && item.backdropPath.length() > 0)) {
                 continue;
             }
             Map<String, Object> d = detailCache.get(item.guid);
@@ -615,36 +593,18 @@ public final class FnNasApi implements MediaApi {
                     d = Json.map(call(cfg, "GET", cfg.itemInfoPath + item.guid, null, null));
                     detailCache.put(item.guid, d);
                 } catch (Throwable t) {
-                    L.w("FnNasApi", "筛选元数据读取失败 " + item.guid + "：" + t.getMessage());
+                    L.w("FnNasApi", "背景图读取失败 " + item.guid + "：" + t.getMessage());
                     continue;
                 }
+                fetched++;
             }
-            List<Object> gs = Json.list(d.get("genres"));
-            for (int k = 0; k < gs.size(); k++) {
-                String name = genres.get(String.valueOf(gs.get(k)));
-                if (name != null) {
-                    item.genres.add(name);
-                }
-            }
-            List<Object> cs = Json.list(d.get("production_countries"));
-            for (int k = 0; k < cs.size(); k++) {
-                String name = countries.get(String.valueOf(cs.get(k)));
-                if (name != null) {
-                    item.countries.add(name);
-                }
-            }
-            Map<String, Object> ms = Json.map(d.get("media_stream"));
-            addStrings(item.resolutions, ms.get("resolutions"));
-            addStrings(item.colorRanges, ms.get("color_range_type"));
-            addStrings(item.audioTypes, ms.get("audio_type"));
-            item.watched = watchedOf(d, item.progressPercent);
-            item.matchState = Json.str(d, "trim_id", "").length() > 0 ? 1 : 0;
-            // 横幅视图用 16:9 剧照，避免把竖版海报裁成横条
             String backdrop = Json.str(d, "backdrops", "");
             if (backdrop.length() > 0) {
                 item.backdropPath = backdrop;
+                filled++;
             }
         }
+        return filled;
     }
 
     private Map<String, String> genreNames(ServerConfig cfg) throws FnException {
@@ -691,46 +651,6 @@ public final class FnNasApi implements MediaApi {
             String value = Json.str(m, "value", "");
             if (key != null && value.length() > 0) {
                 out.put(String.valueOf(key), value);
-            }
-        }
-        return out;
-    }
-
-    private static Map<String, String> decadeNames() {
-        Map<String, String> m = new LinkedHashMap<String, String>();
-        m.put("Recent", "今年");
-        m.put("2020s", "2020年代");
-        m.put("2010s", "2010年代");
-        m.put("2000s", "其他");
-        m.put("Others", "其他");
-        return m;
-    }
-
-    private static Map<String, String> matchNames() {
-        Map<String, String> m = new LinkedHashMap<String, String>();
-        m.put("1", "未匹配");
-        m.put("2", "已匹配");
-        m.put("3", "读取 NFO");
-        return m;
-    }
-
-    /** 'g' 字典直取 / 'r' 分辨率 / 'c' 动态范围 / 'a' 音频规格。 */
-    private static List<String> mapped(Object raw, Map<String, String> dict, char kind) {
-        List<Object> arr = Json.list(raw);
-        List<String> out = new ArrayList<String>();
-        for (int i = 0; i < arr.size(); i++) {
-            String s = String.valueOf(arr.get(i));
-            if (dict != null && dict.containsKey(s)) {
-                s = dict.get(s);
-            } else if (kind == 'r') {
-                s = FilterEngine.normalizeResolution(s);
-            } else if (kind == 'c') {
-                s = FilterEngine.normalizeColor(s);
-            } else if (kind == 'a') {
-                s = FilterEngine.normalizeAudio(s);
-            }
-            if (s.length() > 0 && !out.contains(s)) {
-                out.add(s);
             }
         }
         return out;

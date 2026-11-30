@@ -5,7 +5,6 @@
     <dimen name="native_card_h">342dp</dimen>
     <dimen name="native_backdrop_w">388dp</dimen>
     <dimen name="native_backdrop_h">259dp</dimen>
-    <dimen name="native_row_h">104dp</dimen>
     <dimen name="native_library_w">228dp</dimen>
     <dimen name="native_library_h">152dp</dimen>
     <dimen name="native_continue_w">228dp</dimen>

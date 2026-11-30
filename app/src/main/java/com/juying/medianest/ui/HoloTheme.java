@@ -18,6 +18,11 @@ public final class HoloTheme {
                 ? R.style.AppTheme_NativeLight : R.style.AppTheme_NativeDark;
     }
 
+    public static int iconColor() {
+        // Both themes use a dark ActionBar and the detail badges sit on a black scrim.
+        return 0xFFFFFFFF;
+    }
+
     public static void restart(Context context) {
         Intent launch = context.getPackageManager().getLaunchIntentForPackage(context.getPackageName());
         if (launch == null) {

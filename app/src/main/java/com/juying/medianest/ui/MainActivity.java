@@ -10,6 +10,8 @@ import android.app.AlertDialog;
 import android.content.DialogInterface;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.graphics.PorterDuff;
+import android.graphics.drawable.Drawable;
 import android.os.Bundle;
 import android.util.TypedValue;
 import android.view.KeyEvent;
@@ -31,17 +33,16 @@ import com.juying.medianest.ui.ImageLoader;
 import com.juying.medianest.domain.repository.ConfigRepository;
 import com.juying.medianest.core.model.ConfigCodec;
 import com.juying.medianest.core.model.FailureReason;
-import com.juying.medianest.core.policy.FilterEngine;
 import com.juying.medianest.core.model.FnException;
 import com.juying.medianest.core.model.Library;
 import com.juying.medianest.core.model.MediaItem;
+import com.juying.medianest.core.policy.MediaSorter;
 import com.juying.medianest.core.policy.QualityBadges;
 import com.juying.medianest.core.model.ServerConfig;
 import com.juying.medianest.core.policy.ViewRules;
 import com.juying.medianest.domain.usecase.MediaUseCases;
 
 import java.util.ArrayList;
-import java.util.Calendar;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -81,17 +82,13 @@ public final class MainActivity extends PlatformActivity {
     private boolean selectingTabProgrammatically;
     private long lastOpenAt = 0L;
 
-    // ---- 筛选 / 排序 / 布局：按页面类型区分，布局偏好按分类持久化 ----
+    // ---- 排序 / 布局：按页面类型区分，布局偏好按分类持久化 ----
     private static final String VIEW_PREFS = "fntv_view_prefs";
-    /** 当前范围可用的筛选维度，来自 tag/list（不同库返回的维度不同）。 */
-    private FilterEngine.TagSet filterTags = new FilterEngine.TagSet();
-    /** 用户在筛选面板里选中的值；key 为维度 id，值为「全部」时等同于未选。 */
-    private Map<String, String> filterSelection = new LinkedHashMap<String, String>();
-    /** 筛选以系统列表弹窗呈现，不持有自绘视图或显式焦点链。 */
-    private AlertDialog filterDialog = null;
     /** null 表示使用该类型的默认排序字段。 */
     private String sortField = null;
     private boolean sortAscending = false;
+    /** 正在为其异步补齐横幅背景图的分类；同一分类只跑一个请求。 */
+    private String backdropRequestKey = null;
     /** onResume 会多次调用（从详情/播放/设置返回），只在首次初始化分类，避免被重置回首页。 */
     private static final String STATE_CATEGORY = "fntv.category";
     private boolean categoryInitialized = false;
@@ -245,10 +242,8 @@ public final class MainActivity extends PlatformActivity {
     }
 
     void selectCategory(String key) {
-        closeFilterDialogQuietly();
         if (!key.equals(currentCategory)) {
-            // 切页重置筛选与排序；布局偏好按分类独立保留（readView 从 SharedPreferences 读取）
-            filterSelection.clear();
+            // 切页重置排序；布局偏好按分类独立保留（savedView 从 SharedPreferences 读取）
             sortField = null;
             sortAscending = false;
         }
@@ -288,7 +283,21 @@ public final class MainActivity extends PlatformActivity {
     @Override
     public boolean onCreateOptionsMenu(android.view.Menu menu) {
         getMenuInflater().inflate(R.menu.main, menu);
+        applyIconTint(menu);
         return true;
+    }
+
+    private void applyIconTint(android.view.Menu menu) {
+        int color = HoloTheme.iconColor();
+        for (int i = 0; i < menu.size(); i++) {
+            android.view.MenuItem entry = menu.getItem(i);
+            Drawable icon = entry.getIcon();
+            if (icon == null) {
+                continue;
+            }
+            icon.mutate().setColorFilter(color, PorterDuff.Mode.SRC_IN);
+            entry.setIcon(icon);
+        }
     }
 
     @Override
@@ -306,10 +315,6 @@ public final class MainActivity extends PlatformActivity {
             startActivity(new Intent(this, OfficialAccountActivity.class));
             return true;
         }
-        if (id == R.id.action_more) {
-            startActivity(new Intent(this, OfficialMoreActivity.class));
-            return true;
-        }
         if (id == R.id.action_settings) {
             startActivity(new Intent(this, OfficialSettingsActivity.class));
             return true;
@@ -319,7 +324,7 @@ public final class MainActivity extends PlatformActivity {
 
     // ---------------- 视图规则 / 屏幕自适应 ----------------
 
-    /** 按当前分类 key 与媒体库 category 判定页面类型，决定筛选/排序/布局配置。 */
+    /** 按当前分类 key 与媒体库 category 判定页面类型，决定排序/布局配置。 */
     private ViewRules.Kind currentKind() {
         String cat = "";
         if (currentCategory.startsWith("lib:")) {
@@ -342,13 +347,10 @@ public final class MainActivity extends PlatformActivity {
         return getSharedPreferences(VIEW_PREFS, MODE_PRIVATE);
     }
 
+    /** 只认竖幅/横幅；旧版本持久化的列表视图（2）与其它脏值都退回竖幅。 */
     private int savedView() {
         int v = viewPrefs().getInt(prefsKey() + ".view", ViewRules.VIEW_VERTICAL);
-        return (v < 0 || v > ViewRules.VIEW_LIST) ? ViewRules.VIEW_VERTICAL : v;
-    }
-
-    private int savedColumns() {
-        return viewPrefs().getInt(prefsKey() + ".columns", ViewRules.COLUMNS_AUTO);
+        return v == ViewRules.VIEW_HORIZONTAL ? ViewRules.VIEW_HORIZONTAL : ViewRules.VIEW_VERTICAL;
     }
 
     private void saveView(int view) {
@@ -357,10 +359,9 @@ public final class MainActivity extends PlatformActivity {
         e.commit();
     }
 
-    private void saveColumns(int columns) {
-        SharedPreferences.Editor e = viewPrefs().edit();
-        e.putInt(prefsKey() + ".columns", columns);
-        e.commit();
+    /** 当前分类是否使用横幅视图；背景图补齐只在横幅下需要。 */
+    private boolean isHorizontalView() {
+        return savedView() == ViewRules.VIEW_HORIZONTAL;
     }
 
     /** 内容区可用宽度（dp）：优先使用原生布局测量值，首帧退回屏幕宽度。 */
@@ -376,27 +377,13 @@ public final class MainActivity extends PlatformActivity {
         return Math.round(value * getResources().getDisplayMetrics().density);
     }
 
-    private int currentYear() {
-        return Calendar.getInstance().get(Calendar.YEAR);
-    }
-
     private String effectiveSortField(ViewRules.Spec spec) {
         return sortField == null ? spec.defaultSort : sortField;
     }
 
-    private boolean hasActiveFilter() {
-        for (Map.Entry<String, String> e : filterSelection.entrySet()) {
-            String v = e.getValue();
-            if (v != null && v.length() > 0 && !ViewRules.ALL.equals(v)) {
-                return true;
-            }
-        }
-        return false;
-    }
-
     // ---------------- 内容渲染 ----------------
 
-    /** 不重新请求网络、只按当前筛选/排序/布局偏好重绘内容区。 */
+    /** 不重新请求网络、只按当前排序/布局偏好重绘内容区。 */
     private void refreshContent() {
         if ("favorite".equals(currentCategory)) {
             renderFavorite();
@@ -474,51 +461,6 @@ public final class MainActivity extends PlatformActivity {
                             startPendingLoad();
                         }
                     });
-
-                    // 首屏已渲染；筛选维度与条目元数据异步补齐，不阻塞画面。
-                    // tag/list 按范围返回不同的可用维度，这正是各库下拉项不同的来源。
-                    String libCat = "";
-                    if (key.startsWith("lib:")) {
-                        String guid = key.substring(4);
-                        for (int i = 0; i < libs.size(); i++) {
-                            if (libs.get(i).guid.equals(guid)) {
-                                libCat = libs.get(i).category;
-                                break;
-                            }
-                        }
-                    }
-                    final ViewRules.Kind metaKind = ViewRules.kindOf(key, libCat);
-                    final String metaScope = ViewRules.tagScope(metaKind, key,
-                            "favorite".equals(key));
-                    new Thread(new Runnable() {
-                        public void run() {
-                            final FilterEngine.TagSet tags = new FilterEngine.TagSet();
-                            try {
-                                tags.putAll(api.filterTags(cfg, metaScope));
-                            } catch (Throwable t) {
-                                L.w("MainActivity", "筛选维度加载失败：" + t.getMessage());
-                            }
-                            try {
-                                api.enrichFilterMeta(cfg, items);
-                            } catch (Throwable t) {
-                                L.w("MainActivity", "筛选元数据补齐失败：" + t.getMessage());
-                            }
-                            runOnUiThread(new Runnable() {
-                                public void run() {
-                                    if (!loadState.isCurrent(loadToken, key, currentCategory)) {
-                                        return;
-                                    }
-                                    filterTags = tags;
-                                    // 弹窗打开时只更新数据、不重建弹窗，避免打断用户正在做的操作。
-                                    if (filterDialog == null
-                                            && !"home".equals(currentCategory)
-                                            && savedView() != ViewRules.VIEW_VERTICAL) {
-                                        refreshContent();
-                                    }
-                                }
-                            });
-                        }
-                    }, "fntv-filter-meta").start();
                 } catch (final FnException ex) {
                     L.e("MainActivity", "加载片库失败：" + ex.getMessage());
                     runOnUiThread(new Runnable() {
@@ -605,23 +547,21 @@ public final class MainActivity extends PlatformActivity {
         } else {
             ViewRules.Spec spec = ViewRules.specOf(currentKind());
             addSection(titleOf(key), false, null);
-            // 筛选与排序都在本地真实执行，不重新请求网络
-            shown = FilterEngine.apply(shown, filterSelection, currentYear());
-            FilterEngine.sort(shown, effectiveSortField(spec), sortAscending);
+            // 排序在本地真实执行，不重新请求网络
+            MediaSorter.sort(shown, effectiveSortField(spec), sortAscending);
             int realCount = shown.size();
-            // 未筛选时用 mediadb/sum 的服务端真实总数；一旦筛选，网页端「共 N 项」变为结果数
-            if (!hasActiveFilter()) {
-                if ("all".equals(key)) realCount = countOf(serverCounts, "total", realCount);
-                else if ("movie".equals(key)) realCount = countOf(serverCounts, "movie", realCount);
-                else if ("tv".equals(key)) realCount = countOf(serverCounts, "tv", realCount);
-                else if ("live".equals(key)) realCount = countOf(serverCounts, "live", realCount);
-                else if ("other".equals(key)) realCount = countOf(serverCounts, "video", realCount);
-                else if (key.startsWith("lib:")) {
-                    realCount = countOf(serverCounts, key.substring(4), realCount);
-                }
+            // 优先用 mediadb/sum 的服务端真实总数，比本地已加载条数准确
+            if ("all".equals(key)) realCount = countOf(serverCounts, "total", realCount);
+            else if ("movie".equals(key)) realCount = countOf(serverCounts, "movie", realCount);
+            else if ("tv".equals(key)) realCount = countOf(serverCounts, "tv", realCount);
+            else if ("live".equals(key)) realCount = countOf(serverCounts, "live", realCount);
+            else if ("other".equals(key)) realCount = countOf(serverCounts, "video", realCount);
+            else if (key.startsWith("lib:")) {
+                realCount = countOf(serverCounts, key.substring(4), realCount);
             }
-            addFilterBar(realCount, spec);
+            addControlBar(realCount, spec);
             addPosterGrid(shown);
+            requestBackdrops(shown);
         }
     }
 
@@ -680,33 +620,23 @@ public final class MainActivity extends PlatformActivity {
     }
 
     /**
-     * 筛选栏按页面类型生成：影视页 3 个按钮；直播/其他视频页排序没有字段下拉；
+     * 排序/布局栏按页面类型生成：直播/其他视频页排序没有字段下拉；
      * 收藏页没有布局按钮；所有页面右侧都有「共 N 项」。
      */
-    private void addFilterBar(int count, final ViewRules.Spec spec) {
+    private void addControlBar(int count, final ViewRules.Spec spec) {
         LinearLayout bar = new LinearLayout(this);
         bar.setOrientation(LinearLayout.HORIZONTAL);
         bar.setPadding(0, dp(4), 0, 0);
 
-        if (spec.showFilter) {
-            addFilterButton(bar, getString(R.string.filter_label) + " ▾",
-                    new View.OnClickListener() {
-                        public void onClick(View v) {
-                            showFilterDialog(spec);
-                        }
-                    });
-        }
-        if (spec.showSort) {
-            String label = effectiveSortField(spec) + (sortAscending ? " ↑" : " ↓")
-                    + (spec.sortFieldDropdown ? " ▾" : "");
-            addFilterButton(bar, label, new View.OnClickListener() {
-                public void onClick(View v) {
-                    showSortDialog(spec);
-                }
-            });
-        }
+        String label = effectiveSortField(spec) + (sortAscending ? " ↑" : " ↓")
+                + (spec.sortFieldDropdown ? " ▾" : "");
+        addControlButton(bar, label, new View.OnClickListener() {
+            public void onClick(View v) {
+                showSortDialog(spec);
+            }
+        });
         if (spec.showLayout) {
-            addFilterButton(bar, getString(R.string.layout_label) + " ▾",
+            addControlButton(bar, getString(R.string.layout_label) + " ▾",
                     new View.OnClickListener() {
                         public void onClick(View v) {
                             showLayoutDialog(spec);
@@ -730,7 +660,7 @@ public final class MainActivity extends PlatformActivity {
         contentList.addView(bar, barLp);
     }
 
-    private View addFilterButton(LinearLayout parent, String text, View.OnClickListener click) {
+    private View addControlButton(LinearLayout parent, String text, View.OnClickListener click) {
         Button b = new Button(this);
         b.setText(text);
         b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
@@ -744,88 +674,6 @@ public final class MainActivity extends PlatformActivity {
         b.setOnClickListener(click);
         parent.addView(b);
         return b;
-    }
-
-    /** 筛选按原生系统列表分组呈现；每个维度内单选并立即应用真实过滤。 */
-    private void showFilterDialog(final ViewRules.Spec spec) {
-        if (filterDialog != null) {
-            return;
-        }
-        List<MediaItem> unfiltered = filterByCategory(currentCategory, allItems);
-        List<FilterEngine.Group> groups =
-                FilterEngine.groups(spec.kind, filterTags, unfiltered, currentYear());
-        if (groups.isEmpty()) {
-            new AlertDialog.Builder(this)
-                    .setTitle("筛选 · " + titleOf(currentCategory))
-                    .setMessage("正在读取可用筛选条件…")
-                    .setPositiveButton(R.string.close, null)
-                    .show();
-            return;
-        }
-        String[] labels = new String[groups.size()];
-        for (int i = 0; i < groups.size(); i++) {
-            FilterEngine.Group group = groups.get(i);
-            String selected = filterSelection.get(group.id);
-            labels[i] = group.label + (selected == null ? "" : "：" + selected);
-        }
-        filterDialog = new AlertDialog.Builder(this)
-                .setTitle("筛选 · " + titleOf(currentCategory))
-                .setItems(labels, new DialogInterface.OnClickListener() {
-                    public void onClick(DialogInterface dialog, int which) {
-                        showFilterGroupDialog(spec, which);
-                    }
-                })
-                .setPositiveButton(R.string.close, null)
-                .show();
-        filterDialog.setOnDismissListener(new DialogInterface.OnDismissListener() {
-            public void onDismiss(DialogInterface dialog) {
-                // A delayed dismissal from an older dialog must not release a newer one.
-                if (filterDialog == dialog) {
-                    filterDialog = null;
-                }
-            }
-        });
-    }
-
-    private void showFilterGroupDialog(final ViewRules.Spec spec, int groupIndex) {
-        List<MediaItem> unfiltered = filterByCategory(currentCategory, allItems);
-        List<FilterEngine.Group> groups =
-                FilterEngine.groups(spec.kind, filterTags, unfiltered, currentYear());
-        if (groupIndex < 0 || groupIndex >= groups.size()) {
-            return;
-        }
-        final FilterEngine.Group group = groups.get(groupIndex);
-        List<String> values = new ArrayList<String>();
-        values.add(ViewRules.ALL);
-        values.addAll(group.values);
-        final String[] labels = values.toArray(new String[values.size()]);
-        String current = filterSelection.get(group.id);
-        int checked = current == null ? 0 : values.indexOf(current);
-        new AlertDialog.Builder(this)
-                .setTitle(group.label)
-                .setSingleChoiceItems(labels, checked, new DialogInterface.OnClickListener() {
-                    public void onClick(DialogInterface dialog, int which) {
-                        filterSelection.put(group.id, labels[which]);
-                        refreshContent();
-                    }
-                })
-                .setNeutralButton("清空筛选", new DialogInterface.OnClickListener() {
-                    public void onClick(DialogInterface dialog, int which) {
-                        filterSelection.clear();
-                        refreshContent();
-                    }
-                })
-                .setNegativeButton(R.string.cancel, null)
-                .show();
-    }
-
-    /** 切页/搜索时静默关闭弹窗，不触发额外重绘。 */
-    private void closeFilterDialogQuietly() {
-        if (filterDialog != null) {
-            filterDialog.setOnDismissListener(null);
-            filterDialog.dismiss();
-            filterDialog = null;
-        }
     }
 
     /** 排序字段与升降序均保留，通过系统单选列表修改。 */
@@ -862,61 +710,72 @@ public final class MainActivity extends PlatformActivity {
                 .show();
     }
 
-    /** 布局视图与列数均持久化，使用同一个系统单选列表。 */
+    /** 布局只提供竖幅/横幅海报两种视图，选择结果按分类持久化。 */
     private void showLayoutDialog(final ViewRules.Spec spec) {
-        final List<String> labels = new ArrayList<String>();
-        final List<Integer> kinds = new ArrayList<Integer>(); // 1=视图 2=列数
-        final List<Integer> values = new ArrayList<Integer>();
-        int curView = savedView();
-        int curCols = savedColumns();
+        final int[] views = spec.layoutViews;
+        String[] labels = new String[views.length];
         int checked = 0;
-        for (int i = 0; i < spec.layoutViews.length; i++) {
-            int v = spec.layoutViews[i];
-            String prefix = "";
-            if (spec.viewModeSwitch) {
-                prefix = v == ViewRules.VIEW_LIST ? "[列表] " : "[海报墙] ";
+        int currentView = savedView();
+        for (int i = 0; i < views.length; i++) {
+            labels[i] = ViewRules.viewLabel(views[i]);
+            if (views[i] == currentView) {
+                checked = i;
             }
-            labels.add(prefix + ViewRules.viewLabel(v));
-            if (v == curView) checked = labels.size() - 1;
-            kinds.add(Integer.valueOf(1));
-            values.add(Integer.valueOf(v));
-        }
-        List<Integer> choices = ViewRules.columnChoices();
-        for (int i = 0; i < choices.size(); i++) {
-            int c = choices.get(i).intValue();
-            String text = c == ViewRules.COLUMNS_AUTO
-                    ? "列数：自动（按屏幕 "
-                            + ViewRules.columnsFor(contentWidthDp(), curView, 0) + " 列）"
-                    : "列数：" + c + " 列";
-            labels.add(text);
-            if (c == curCols) checked = labels.size() - 1;
-            kinds.add(Integer.valueOf(2));
-            values.add(Integer.valueOf(c));
         }
         new AlertDialog.Builder(this)
                 .setTitle("布局")
-                .setSingleChoiceItems(labels.toArray(new String[labels.size()]), checked,
-                        new DialogInterface.OnClickListener() {
-                            public void onClick(DialogInterface d, int which) {
-                                int v = values.get(which).intValue();
-                                if (kinds.get(which).intValue() == 1) {
-                                    saveView(v);
-                                } else {
-                                    saveColumns(v);
-                                }
-                                refreshContent();
-                            }
-                        })
+                .setSingleChoiceItems(labels, checked, new DialogInterface.OnClickListener() {
+                    public void onClick(DialogInterface d, int which) {
+                        saveView(views[which]);
+                        refreshContent();
+                    }
+                })
                 .setNegativeButton(R.string.cancel, null)
                 .show();
+    }
+
+    /**
+     * 横幅视图需要 16:9 剧照，而 fnOS 列表接口不带 backdrops：按需从详情异步补齐，
+     * 补齐后重绘一次。竖幅视图与已带背景图的服务端不产生任何请求。
+     */
+    private void requestBackdrops(final List<MediaItem> items) {
+        if (!isHorizontalView() || items == null || items.isEmpty()) {
+            return;
+        }
+        final String key = currentCategory;
+        if (key.equals(backdropRequestKey)) {
+            return;
+        }
+        backdropRequestKey = key;
+        new Thread(new Runnable() {
+            public void run() {
+                int filled = 0;
+                try {
+                    filled = api.enrichBackdrops(cfg, items);
+                } catch (Throwable t) {
+                    L.w("MainActivity", "背景图补齐失败：" + t.getMessage());
+                }
+                final int filledCount = filled;
+                runOnUiThread(new Runnable() {
+                    public void run() {
+                        if (key.equals(backdropRequestKey)) {
+                            backdropRequestKey = null;
+                        }
+                        if (filledCount > 0 && key.equals(currentCategory)
+                                && isHorizontalView()) {
+                            refreshContent();
+                        }
+                    }
+                });
+            }
+        }, "fntv-backdrop").start();
     }
 
     // ---------------- 原生 GridView 行 ----------------
 
     private void addPosterRow(List<MediaItem> items) {
         GridView grid = new GridView(this);
-        int columns = ViewRules.columnsFor(contentWidthDp(), ViewRules.VIEW_VERTICAL,
-                ViewRules.COLUMNS_AUTO);
+        int columns = ViewRules.columnsFor(contentWidthDp(), ViewRules.VIEW_VERTICAL);
         configureRowGrid(grid, columns, new MediaGridAdapter(items),
                 R.dimen.native_card_w, R.dimen.native_card_h);
         if (items.isEmpty()) contentList.addView(buildEmptyView());
@@ -940,16 +799,14 @@ public final class MainActivity extends PlatformActivity {
             return;
         }
         GridView grid = new GridView(this);
-        int columns = ViewRules.columnsFor(contentWidthDp(), ViewRules.VIEW_VERTICAL,
-                ViewRules.COLUMNS_AUTO);
+        int columns = ViewRules.columnsFor(contentWidthDp(), ViewRules.VIEW_VERTICAL);
         configureRowGrid(grid, columns, new LibraryAdapter(libraries),
                 R.dimen.native_library_w, R.dimen.native_library_h);
     }
 
     private void addContinueRow(List<MediaItem> cont) {
         GridView grid = new GridView(this);
-        int columns = ViewRules.columnsFor(contentWidthDp(), ViewRules.VIEW_VERTICAL,
-                ViewRules.COLUMNS_AUTO);
+        int columns = ViewRules.columnsFor(contentWidthDp(), ViewRules.VIEW_VERTICAL);
         configureRowGrid(grid, columns, new ContinueAdapter(cont),
                 R.dimen.native_continue_w, R.dimen.native_continue_h);
         if (cont.isEmpty()) contentList.addView(buildEmptyView());
@@ -1045,7 +902,7 @@ public final class MainActivity extends PlatformActivity {
 
     private void addPosterGrid(List<MediaItem> items) {
         int view = savedView();
-        int columns = ViewRules.columnsFor(contentWidthDp(), view, savedColumns());
+        int columns = ViewRules.columnsFor(contentWidthDp(), view);
         GridView grid = new GridView(this);
         grid.setNumColumns(columns);
         grid.setHorizontalSpacing(dp(ViewRules.GRID_GAP_DP));
@@ -1053,9 +910,8 @@ public final class MainActivity extends PlatformActivity {
         grid.setStretchMode(GridView.NO_STRETCH);
         int cardWidthRes = view == ViewRules.VIEW_HORIZONTAL
                 ? R.dimen.native_backdrop_w : R.dimen.native_card_w;
-        int cardHeightRes = view == ViewRules.VIEW_LIST ? R.dimen.native_row_h
-                : view == ViewRules.VIEW_HORIZONTAL ? R.dimen.native_backdrop_h
-                : R.dimen.native_card_h;
+        int cardHeightRes = view == ViewRules.VIEW_HORIZONTAL
+                ? R.dimen.native_backdrop_h : R.dimen.native_card_h;
         grid.setColumnWidth(getResources().getDimensionPixelSize(cardWidthRes));
         grid.setAdapter(new MediaGridAdapter(items, view));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
@@ -1081,7 +937,6 @@ public final class MainActivity extends PlatformActivity {
     }
 
     static int mediaLayoutRes(int view) {
-        if (view == ViewRules.VIEW_LIST) return R.layout.item_media_row;
         if (view == ViewRules.VIEW_HORIZONTAL) return R.layout.item_media_horizontal;
         return R.layout.item_media_grid;
     }
@@ -1092,6 +947,22 @@ public final class MainActivity extends PlatformActivity {
             return item.backdropPath;
         }
         return item.posterPath;
+    }
+
+    /** 继续观看是横卡：电影按网页端取图顺序 Thumb → Backdrop → 海报，单集保留自己的剧照。 */
+    static String continueImagePath(MediaItem item) {
+        if (item == null) {
+            return "";
+        }
+        if ("Movie".equalsIgnoreCase(item.mediaType)) {
+            if (item.thumbPath != null && item.thumbPath.length() > 0) {
+                return item.thumbPath;
+            }
+            if (item.backdropPath != null && item.backdropPath.length() > 0) {
+                return item.backdropPath;
+            }
+        }
+        return item.posterPath == null ? "" : item.posterPath;
     }
 
     private class MediaGridAdapter extends BaseAdapter {
@@ -1142,10 +1013,6 @@ public final class MainActivity extends PlatformActivity {
             });
             return row;
         }
-    }
-
-    private final class MediaRowAdapter extends MediaGridAdapter {
-        MediaRowAdapter(List<MediaItem> items) { super(items, ViewRules.VIEW_LIST); }
     }
 
     private final class LibraryAdapter extends BaseAdapter {
@@ -1199,8 +1066,13 @@ public final class MainActivity extends PlatformActivity {
             final MediaItem media = items.get(position);
             ImageView image = (ImageView) row.findViewById(R.id.continue_image);
             imageLoader.clear(image);
-            if (media.posterPath != null && media.posterPath.length() > 0) {
-                imageLoader.load(api.imageUrl(cfg, media.posterPath, 640), image,
+            String imagePath = continueImagePath(media);
+            boolean wideArtwork = imagePath.length() > 0
+                    && (imagePath.equals(media.thumbPath) || imagePath.equals(media.backdropPath));
+            image.setScaleType(wideArtwork ? ImageView.ScaleType.CENTER_CROP
+                    : ImageView.ScaleType.FIT_CENTER);
+            if (imagePath.length() > 0) {
+                imageLoader.load(api.imageUrl(cfg, imagePath, 640), image,
                         api.authorizationHeader(cfg));
             }
             String subtitle = "";
@@ -1315,10 +1187,10 @@ public final class MainActivity extends PlatformActivity {
             }
         }
         ViewRules.Spec spec = ViewRules.specOf(ViewRules.Kind.FAVORITE);
-        fav = FilterEngine.apply(fav, filterSelection, currentYear());
-        FilterEngine.sort(fav, effectiveSortField(spec), sortAscending);
-        addFilterBar(fav.size(), spec); // 收藏页 spec.showLayout=false，网页端也没有布局按钮
+        MediaSorter.sort(fav, effectiveSortField(spec), sortAscending);
+        addControlBar(fav.size(), spec); // 收藏页 spec.showLayout=false，网页端也没有布局按钮
         addPosterGrid(fav);
+        requestBackdrops(fav);
         if (allItems.isEmpty()) {
             loadData("favorite");
         }
@@ -1434,10 +1306,6 @@ public final class MainActivity extends PlatformActivity {
         }
         if (TvKeys.isBack(keyCode)) {
             // 系统弹窗先由框架消费；回到普通列表态才处理页面返回。
-            if (filterDialog != null) {
-                closeFilterDialogQuietly();
-                return true;
-            }
             if (!"home".equals(currentCategory)) {
                 selectCategory("home");
                 return true;

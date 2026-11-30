@@ -2,6 +2,7 @@ package com.juying.medianest.data.provider.jellyfin;
 
 import com.juying.medianest.core.model.FailureReason;
 import com.juying.medianest.core.model.FnException;
+import com.juying.medianest.core.model.MediaItem;
 import com.juying.medianest.core.model.ServerConfig;
 import okhttp3.mockwebserver.Dispatcher;
 import okhttp3.mockwebserver.MockResponse;
@@ -156,6 +157,70 @@ public class JellyfinApiTest {
         assertLegacyTransport(request);
     }
 
+    @Test
+    public void resumeMoviesExposeWebThumbArtwork() throws Exception {
+        server.setDispatcher(new Dispatcher() {
+            @Override
+            public MockResponse dispatch(RecordedRequest request) {
+                requests.add(request);
+                if (request.getPath().startsWith("/UserItems/Resume")) {
+                    return new MockResponse().setBody("{\"Items\":[{"
+                            + "\"Id\":\"m1\",\"Name\":\"电影\",\"Type\":\"Movie\","
+                            + "\"ImageTags\":{\"Primary\":\"ptag\",\"Thumb\":\"ttag\"},"
+                            + "\"BackdropImageTags\":[\"btag\"],\"UserData\":{}}]}");
+                }
+                return new MockResponse().setResponseCode(404);
+            }
+        });
+        List<MediaItem> items = new JellyfinApi().listContinue(authenticatedConfig());
+        assertEquals(1, items.size());
+        MediaItem movie = items.get(0);
+        assertEquals("/Items/m1/Images/Primary", movie.posterPath);
+        assertEquals("/Items/m1/Images/Thumb", movie.thumbPath);
+        assertEquals("/Items/m1/Images/Backdrop", movie.backdropPath);
+    }
+
+    @Test
+    public void episodeResumeMapsSeasonNumberFromParentIndexNumber() throws Exception {
+        server.setDispatcher(new Dispatcher() {
+            @Override
+            public MockResponse dispatch(RecordedRequest request) {
+                requests.add(request);
+                if (request.getPath().startsWith("/UserItems/Resume")) {
+                    return new MockResponse().setBody("{\"Items\":[{"
+                            + "\"Id\":\"e19\",\"Name\":\"白鲸攻略战\",\"Type\":\"Episode\","
+                            + "\"ParentIndexNumber\":1,\"IndexNumber\":19,"
+                            + "\"SeriesName\":\"Re:Zero\",\"UserData\":{}}]}");
+                }
+                return new MockResponse().setResponseCode(404);
+            }
+        });
+        List<MediaItem> items = new JellyfinApi().listContinue(authenticatedConfig());
+        assertEquals(1, items.size());
+        MediaItem episode = items.get(0);
+        assertEquals(1, episode.seasonCount);
+        assertEquals(19, episode.episodeCount);
+    }
+
+    @Test
+    public void seasonListMapsSeasonNumberOfEachSeason() throws Exception {
+        server.setDispatcher(new Dispatcher() {
+            @Override
+            public MockResponse dispatch(RecordedRequest request) {
+                requests.add(request);
+                if (request.getPath().startsWith("/Shows/show-1/Seasons")) {
+                    return new MockResponse().setBody("{\"Items\":[{"
+                            + "\"Id\":\"s2\",\"Name\":\"第 2 季\",\"Type\":\"Season\","
+                            + "\"IndexNumber\":2,\"ChildCount\":12}]}");
+                }
+                return new MockResponse().setResponseCode(404);
+            }
+        });
+        List<MediaItem> seasons = new JellyfinApi().listSeasons(authenticatedConfig(), "show-1");
+        assertEquals(1, seasons.size());
+        assertEquals(2, seasons.get(0).seasonCount);
+    }
+
     private static void assertLegacyTransport(RecordedRequest request) {
         assertEquals("close", request.getHeader("Connection"));
         assertEquals("identity", request.getHeader("Accept-Encoding"));
@@ -170,6 +235,13 @@ public class JellyfinApiTest {
         cfg.deviceId = "test-device";
         cfg.connectTimeoutMs = 3000;
         cfg.readTimeoutMs = 3000;
+        return cfg;
+    }
+
+    private ServerConfig authenticatedConfig() {
+        ServerConfig cfg = config();
+        cfg.token = "test-token";
+        cfg.userId = "user-1";
         return cfg;
     }
 

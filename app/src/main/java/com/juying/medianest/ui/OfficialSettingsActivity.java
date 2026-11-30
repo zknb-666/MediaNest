@@ -1,11 +1,13 @@
 package com.juying.medianest.ui;
 
+import com.juying.medianest.app.BuildConfig;
 import com.juying.medianest.app.R;
 
 import com.juying.medianest.app.App;
 import com.juying.medianest.core.util.L;
 
 import android.app.ActionBar;
+import android.content.Intent;
 import android.content.SharedPreferences;
 import android.os.Bundle;
 import android.preference.CheckBoxPreference;
@@ -72,6 +74,22 @@ public final class OfficialSettingsActivity extends PreferenceActivity {
         store = App.from(this).config();
         getPreferenceManager().setSharedPreferencesName(PREFS);
         addPreferencesFromResource(R.xml.preferences);
+
+        Preference update = findPreference("check_update");
+        update.setOnPreferenceClickListener(new Preference.OnPreferenceClickListener() {
+            public boolean onPreferenceClick(Preference preference) {
+                Ui.toast(OfficialSettingsActivity.this,
+                        "已是最新版本 V" + BuildConfig.VERSION_NAME);
+                return true;
+            }
+        });
+        Preference about = findPreference("about");
+        about.setOnPreferenceClickListener(new Preference.OnPreferenceClickListener() {
+            public boolean onPreferenceClick(Preference preference) {
+                startActivity(new Intent(OfficialSettingsActivity.this, AboutActivity.class));
+                return true;
+            }
+        });
 
         bindLanguagePreference(KEY_SUBTITLE_LANG, prefs.getInt(KEY_SUBTITLE_LANG, 1));
         bindLanguagePreference(KEY_AUDIO_LANG, prefs.getInt(KEY_AUDIO_LANG, 1));

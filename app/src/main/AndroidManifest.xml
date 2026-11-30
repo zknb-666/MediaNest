@@ -50,8 +50,6 @@
         <activity android:name="com.juying.medianest.ui.MainActivity" android:label="@string/app_name" />
         <activity android:name="com.juying.medianest.ui.OfficialSearchActivity" android:label="@string/search"
             android:configChanges="keyboard|keyboardHidden|navigation" />
-        <activity android:name="com.juying.medianest.ui.OfficialMoreActivity" android:label="@string/title_more"
-            android:configChanges="keyboard|keyboardHidden|navigation" />
         <activity android:name="com.juying.medianest.ui.AboutActivity" android:label="@string/title_about"
             android:configChanges="keyboard|keyboardHidden|navigation" />
         <activity android:name="com.juying.medianest.ui.OfficialSettingsActivity" android:label="@string/title_settings"

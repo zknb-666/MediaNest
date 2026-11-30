@@ -3,7 +3,6 @@ package com.juying.medianest.domain.port;
 import com.juying.medianest.core.model.AudioTrack;
 import com.juying.medianest.core.model.Capability;
 import com.juying.medianest.core.model.ConfigCodec;
-import com.juying.medianest.core.policy.FilterEngine;
 import com.juying.medianest.core.model.FnException;
 import com.juying.medianest.core.model.FsEntry;
 import com.juying.medianest.core.model.SubtitleSearchItem;
@@ -82,17 +81,10 @@ public interface MediaApi {
     Map<String, Integer> libraryCounts(ServerConfig cfg) throws FnException;
 
     /**
-     * 筛选面板的可用维度：GET /tag/list?&lt;scope&gt;，scope 由 ViewRules.tagScope 生成。
-     * 网页端各库下拉项不同，正是因为不同 scope 返回的非空维度不同。
-     * 返回值里的 id 已由 tag/genres、tag/iso3166 映射为中文显示文本。
+     * 横幅海报视图的背景图补齐：列表响应不带 backdrops 的服务端（fnOS）从 item/{guid}
+     * 详情补齐，已有背景图的条目跳过。失败不抛异常，返回成功补齐的条数。
      */
-    FilterEngine.TagSet filterTags(ServerConfig cfg, String scope) throws FnException;
-
-    /**
-     * 补齐条目用于本地筛选的元数据（流派 / 国家 / 分辨率 / 音轨 / 动态范围 / 观看与匹配状态）。
-     * 数据来自 item/{guid} 详情，失败时退回 item/list 自带的 media_stream，不抛异常中断页面。
-     */
-    void enrichFilterMeta(ServerConfig cfg, List<MediaItem> items);
+    int enrichBackdrops(ServerConfig cfg, List<MediaItem> items);
 
     /**
      * 网页端详情页的横版背景图：GET /item/{guid} 的 backdrops 字段。

@@ -16,7 +16,6 @@ import com.juying.medianest.core.model.ServerConfig;
 import com.juying.medianest.core.model.StreamCandidate;
 import com.juying.medianest.core.model.SubtitleSearchItem;
 import com.juying.medianest.core.model.SubtitleTrack;
-import com.juying.medianest.core.policy.FilterEngine;
 import com.juying.medianest.domain.port.MediaApi;
 
 import java.util.List;
@@ -107,13 +106,8 @@ public final class MediaUseCases implements MediaApi {
     }
 
     @Override
-    public FilterEngine.TagSet filterTags(ServerConfig cfg, String scope) throws FnException {
-        return delegate.filterTags(cfg, scope);
-    }
-
-    @Override
-    public void enrichFilterMeta(ServerConfig cfg, List<MediaItem> items) {
-        delegate.enrichFilterMeta(cfg, items);
+    public int enrichBackdrops(ServerConfig cfg, List<MediaItem> items) {
+        return delegate.enrichBackdrops(cfg, items);
     }
 
     @Override

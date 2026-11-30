@@ -58,6 +58,8 @@ public final class MediaItem {
     public String libraryGuid = "";
     /** 剧集详情横版背景图（16:9 剧照），与竖版封面 poster 不同源。 */
     public String backdropPath = "";
+    /** 16:9 官方缩略图（带标题 key art），Jellyfin 网页端继续观看取此图。 */
+    public String thumbPath = "";
     /** item 详情的 logos：官方详情页左上角的透明标题字图，无值时退回文本标题。 */
     public String logoPath = "";
     /** 分级（TV-MA / PG 等），来自 item 详情 content_ratings，官方元信息行第一项。 */

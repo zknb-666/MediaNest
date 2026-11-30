@@ -37,7 +37,7 @@ public final class DetailHoloRegressionTest {
         assertFalse(source.contains("configureCastFocus"));
 
         Document layout = xml(projectRoot().resolve("app/src/main/res/layout/activity_detail_native.xml"));
-        assertEquals("ScrollView", layout.getDocumentElement().getTagName());
+        assertEquals("FrameLayout", layout.getDocumentElement().getTagName());
         assertNotNull(named(layout, "Button", "detail_play"));
         assertNotNull(named(layout, "Button", "detail_favorite"));
         assertNotNull(named(layout, "Button", "detail_watched"));
@@ -48,6 +48,39 @@ public final class DetailHoloRegressionTest {
         assertEquals("@dimen/native_card_h", poster.getAttribute("android:layout_height"));
         assertFalse(source(projectRoot().resolve(
                 "app/src/main/res/layout/activity_detail_native.xml")).contains("detail_cast"));
+    }
+
+    @Test
+    public void detailBackdropSitsBehindBlackScrimAndContent() throws Exception {
+        Document layout = xml(projectRoot().resolve("app/src/main/res/layout/activity_detail_native.xml"));
+        Element root = layout.getDocumentElement();
+        assertEquals("FrameLayout", root.getTagName());
+
+        Element layer = namedIn(root, "FrameLayout", "detail_backdrop_layer");
+        assertNotNull(layer);
+        Element backdrop = namedIn(layer, "ImageView", "detail_backdrop");
+        assertNotNull(backdrop);
+        assertEquals("match_parent", backdrop.getAttribute("android:layout_width"));
+        assertEquals("match_parent", backdrop.getAttribute("android:layout_height"));
+        assertEquals("centerCrop", backdrop.getAttribute("android:scaleType"));
+
+        Element scrim = namedIn(layer, "View", "detail_scrim");
+        assertNotNull(scrim);
+        assertEquals("match_parent", scrim.getAttribute("android:layout_width"));
+        assertEquals("match_parent", scrim.getAttribute("android:layout_height"));
+        assertEquals("#B3000000", scrim.getAttribute("android:background"));
+
+        assertNotNull(namedIn(root, "ScrollView", "detail_scroll"));
+        assertTrue("backdrop layer must be declared before the content ScrollView",
+                childIndex(root, "detail_backdrop_layer") < childIndex(root, "detail_scroll"));
+
+        String source = detail();
+        String ui = method(source, "private void buildUi(");
+        assertTrue(ui.contains("R.id.detail_backdrop"));
+        assertTrue(ui.contains("R.id.detail_backdrop_layer"));
+        String images = method(source, "private void loadImages(");
+        assertTrue(images.contains("item.backdropPath"));
+        assertTrue(images.contains("backdropView"));
     }
 
     @Test
@@ -185,6 +218,25 @@ public final class DetailHoloRegressionTest {
     }
 
     @Test
+    public void seasonLogoSitsAboveTitleInInfoColumn() throws Exception {
+        Document layout = xml(projectRoot().resolve("app/src/main/res/layout/activity_detail_native.xml"));
+        Element title = named(layout, "TextView", "detail_title");
+        assertNotNull(title);
+        Element column = (Element) title.getParentNode();
+        assertEquals("LinearLayout", column.getTagName());
+        assertEquals("vertical", column.getAttribute("android:orientation"));
+
+        Element logo = namedIn(column, "ImageView", "detail_logo");
+        assertNotNull("detail_logo must live inside the info column", logo);
+        assertTrue("detail_logo must sit above detail_title",
+                childIndex(column, "detail_logo") < childIndex(column, "detail_title"));
+
+        Element content = (Element) column.getParentNode().getParentNode();
+        assertEquals("LinearLayout", content.getTagName());
+        assertEquals(-1, childIndex(content, "detail_logo"));
+    }
+
+    @Test
     public void episodeGridSelectionScrollsOuterPage() throws Exception {
         String source = detail();
         assertTrue(source.contains("episodeGrid.setOnItemSelectedListener("));
@@ -211,6 +263,39 @@ public final class DetailHoloRegressionTest {
         assertTrue(loader.contains("DetailState.episodeForNumber(eps, cur)"));
         assertFalse(loader.contains("eps.get(i).episodeCount == cur"));
         assertTrue(loader.contains("cur = DetailState.currentEpisodeNumber(eps, playable);"));
+    }
+
+    @Test
+    public void detailBadgesLeadWithTintedMediaTypeIcon() throws Exception {
+        Path root = projectRoot();
+        String source = detail();
+        String render = method(source, "private void renderBadges(");
+        int iconAt = render.indexOf("setImageResource(mediaTypeIcon());");
+        assertTrue("badge row must lead with the media type icon", iconAt >= 0);
+        assertTrue("media type icon must precede technical badges",
+                iconAt < render.indexOf("QualityBadges.from("));
+        assertTrue(render.contains(
+                "setColorFilter(HoloTheme.iconColor(), PorterDuff.Mode.SRC_IN)"));
+        assertFalse("the generic gallery icon must give way to the media type icon",
+                render.contains("ic_menu_gallery"));
+
+        String picker = method(source, "private int mediaTypeIcon()");
+        assertTrue(picker.contains("R.drawable.ic_media_live"));
+        assertTrue(picker.contains("R.drawable.ic_media_series"));
+        assertTrue(picker.contains("R.drawable.ic_media_movie"));
+        assertTrue(picker.indexOf("ic_media_live") < picker.indexOf("ic_media_series"));
+        assertTrue(picker.indexOf("ic_media_series") < picker.indexOf("ic_media_movie"));
+
+        String[] buckets = {"mdpi", "hdpi", "xhdpi", "xxhdpi"};
+        String[] icons = {"ic_media_movie", "ic_media_series", "ic_media_live"};
+        for (String iconName : icons) {
+            for (String bucket : buckets) {
+                Path png = root.resolve(
+                        "app/src/main/res/drawable-" + bucket + "/" + iconName + ".png");
+                assertTrue(iconName + "." + bucket + " missing", Files.exists(png));
+                assertTrue(iconName + "." + bucket + " is empty", Files.size(png) > 100);
+            }
+        }
     }
 
     private static String detail() throws Exception {
@@ -244,6 +329,22 @@ public final class DetailHoloRegressionTest {
 
     private static Element namedIn(Element scope, String tag, String name) {
         return find(scope.getElementsByTagName(tag), name);
+    }
+
+    private static int childIndex(Element parent, String name) {
+        NodeList children = parent.getChildNodes();
+        int index = 0;
+        for (int i = 0; i < children.getLength(); i++) {
+            if (!(children.item(i) instanceof Element)) {
+                continue;
+            }
+            Element element = (Element) children.item(i);
+            if (name.equals(element.getAttribute("android:id").replace("@+id/", ""))) {
+                return index;
+            }
+            index++;
+        }
+        return -1;
     }
 
     private static Element find(NodeList elements, String name) {

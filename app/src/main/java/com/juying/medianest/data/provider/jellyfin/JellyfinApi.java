@@ -9,7 +9,6 @@ import com.juying.medianest.core.model.Capability;
 import com.juying.medianest.core.util.CodecNames;
 import com.juying.medianest.core.model.ConfigCodec;
 import com.juying.medianest.core.model.FailureReason;
-import com.juying.medianest.core.policy.FilterEngine;
 import com.juying.medianest.core.model.FnException;
 import com.juying.medianest.core.model.FsEntry;
 import com.juying.medianest.core.util.Json;
@@ -288,27 +287,9 @@ public final class JellyfinApi implements MediaApi {
         return out;
     }
 
-    public FilterEngine.TagSet filterTags(ServerConfig cfg, String scope) {
-        return new FilterEngine.TagSet();
-    }
-
-    public void enrichFilterMeta(ServerConfig cfg, List<MediaItem> items) {
-        if (items == null) {
-            return;
-        }
-        int count = Math.min(items.size(), ENRICH_LIMIT);
-        for (int i = 0; i < count; i++) {
-            MediaItem item = items.get(i);
-            if (!"Movie".equalsIgnoreCase(item.mediaType)
-                    && !"Episode".equalsIgnoreCase(item.mediaType)) {
-                continue;
-            }
-            try {
-                fillStreamInfo(item, firstSource(playbackInfo(cfg, item)));
-            } catch (FnException ex) {
-                L.w("JellyfinApi", "筛选元数据读取失败 " + item.guid + "：" + ex.detail);
-            }
-        }
+    /** mapItem 已按 Backdrop 标签映射背景图（含父级回退），列表返回即有可用剧照。 */
+    public int enrichBackdrops(ServerConfig cfg, List<MediaItem> items) {
+        return 0;
     }
 
     public String showBackdrop(ServerConfig cfg, String itemGuid) throws FnException {
@@ -944,12 +925,17 @@ public final class JellyfinApi implements MediaApi {
         item.seasonCount = Json.integer(value, "ChildCount", 0);
         item.episodeCount = Json.integer(value, "RecursiveItemCount", 0);
         if ("Episode".equalsIgnoreCase(item.mediaType)) {
+            // ChildCount 是子项数量而非季号，单集没有该字段会读成 0「第 0 季」；
+            // 与 fnOS 的 season_number 语义对齐：单集取 ParentIndexNumber，季取 IndexNumber。
             int season = Json.integer(value, "ParentIndexNumber", 0);
             int episode = Json.integer(value, "IndexNumber", 0);
+            item.seasonCount = season;
             item.episodeCount = episode;
             if (season > 0 || episode > 0) {
                 item.subtitle = "S" + season + "E" + episode;
             }
+        } else if ("Season".equalsIgnoreCase(item.mediaType)) {
+            item.seasonCount = Json.integer(value, "IndexNumber", 0);
         }
         List<Object> ancestors = Json.list(value.get("AncestorIds"));
         if (!ancestors.isEmpty()) {
@@ -972,6 +958,7 @@ public final class JellyfinApi implements MediaApi {
                     "ParentBackdropImageTags", "Backdrop");
         }
         item.logoPath = imagePath(item.guid, "Logo", tags);
+        item.thumbPath = imagePath(item.guid, "Thumb", tags);
         if (item.logoPath.length() == 0) {
             item.logoPath = parentImagePath(value, "ParentLogoItemId",
                     "ParentLogoImageTag", "Logo");

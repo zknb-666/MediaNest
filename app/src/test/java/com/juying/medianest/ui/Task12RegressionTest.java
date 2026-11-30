@@ -51,6 +51,11 @@ public final class Task12RegressionTest {
         assertNotNull(xml.getElementsByTagName("PreferenceScreen").item(0));
         assertTrue(xml.getElementsByTagName("ListPreference").getLength() >= 3);
         assertTrue(xml.getElementsByTagName("CheckBoxPreference").getLength() >= 3);
+        String preferences = source(projectRoot().resolve("app/src/main/res/xml/preferences.xml"));
+        assertTrue(preferences.contains("android:key=\"check_update\""));
+        assertTrue(preferences.contains("android:key=\"about\""));
+        assertTrue(create.contains("findPreference(\"check_update\")"));
+        assertTrue(create.contains("findPreference(\"about\")"));
     }
 
     @Test
@@ -80,7 +85,7 @@ public final class Task12RegressionTest {
 
     @Test
     public void auxiliaryPagesUseNativeLayoutsAndManifestDoesNotForceDarkContent() throws Exception {
-        for (String name : new String[] {"AboutActivity", "OfficialMoreActivity", "BootstrapActivity"}) {
+        for (String name : new String[] {"AboutActivity", "BootstrapActivity"}) {
             String source = source(projectRoot().resolve(
                     "app/src/main/java/com/juying/medianest/ui/" + name + ".java"));
             assertTrue(name, source.contains("extends PlatformActivity"));
