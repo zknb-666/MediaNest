@@ -8,6 +8,7 @@ import com.juying.medianest.app.R;
 
 public final class HoloTheme {
     public static final int PLAYER_STYLE = R.style.PlayerTheme;
+    public static final int BOOTSTRAP_STYLE = R.style.Native_Bootstrap;
 
     private HoloTheme() {
     }

@@ -6,49 +6,42 @@ import com.juying.medianest.app.App;
 
 import android.content.Intent;
 import android.os.Bundle;
-import android.view.KeyEvent;
-import android.view.LayoutInflater;
 import android.view.View;
+import android.widget.Button;
+import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.RadioGroup;
-import android.widget.Switch;
-import android.widget.TextView;
 
 import com.juying.medianest.core.model.ConfigCodec;
 import com.juying.medianest.domain.repository.ConfigRepository;
 
 /**
- * Holo「添加影视服务器」页。
+ * 「添加影视服务器」页。
  *
  * 连接后把服务器返回给「选择影视服务器」页，并立即进入账号登录。
  */
-public final class OfficialAddServerActivity extends HoloActivity {
+public final class OfficialAddServerActivity extends PlatformActivity {
 
     private ConfigRepository store;
     private ConfigCodec.ConfigBundle bundle;
     private EditText etHost;
     private EditText etPort;
-    private Switch swHttps;
-    private TextView btnConnect;
+    private CheckBox swHttps;
+    private Button btnConnect;
     private String selectedMode = "FNOS";
 
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         store = App.from(this).config();
         bundle = store.load();
-        setContentView(build());
+        setContentView(R.layout.activity_add_server_native);
+        etHost = (EditText) findViewById(R.id.add_server_host);
+        etPort = (EditText) findViewById(R.id.add_server_port);
+        swHttps = (CheckBox) findViewById(R.id.add_server_https);
+        btnConnect = (Button) findViewById(R.id.add_server_connect);
+        RadioGroup types = (RadioGroup) findViewById(R.id.add_server_type);
         enableActionBar(true);
-        installActionBarInset();
         getActionBar().setTitle("添加影视服务器");
-    }
-
-    private View build() {
-        View root = LayoutInflater.from(this).inflate(R.layout.activity_add_server_holo, null, false);
-        etHost = (EditText) root.findViewById(R.id.add_server_host);
-        etPort = (EditText) root.findViewById(R.id.add_server_port);
-        swHttps = (Switch) root.findViewById(R.id.add_server_https);
-        btnConnect = (TextView) root.findViewById(R.id.add_server_connect);
-        RadioGroup types = (RadioGroup) root.findViewById(R.id.add_server_type);
         etHost.setText(defaultSubnet());
         etPort.setText("5667");
         swHttps.setChecked(true);
@@ -65,7 +58,6 @@ public final class OfficialAddServerActivity extends HoloActivity {
                 doConnect();
             }
         });
-        return root;
     }
 
     private void selectMode(String mode) {
@@ -166,13 +158,5 @@ public final class OfficialAddServerActivity extends HoloActivity {
             }
         }
         bundle.discovered.add(info);
-    }
-
-    public boolean onKeyDown(int keyCode, KeyEvent event) {
-        if (keyCode == KeyEvent.KEYCODE_BACK) {
-            finish();
-            return true;
-        }
-        return super.onKeyDown(keyCode, event);
     }
 }

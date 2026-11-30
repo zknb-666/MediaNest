@@ -5,24 +5,15 @@ import com.juying.medianest.app.R;
 import com.juying.medianest.app.App;
 import com.juying.medianest.core.util.L;
 
+import android.app.ActionBar;
 import android.content.SharedPreferences;
-import android.graphics.Typeface;
-import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
-import android.util.TypedValue;
-import android.view.Gravity;
+import android.preference.CheckBoxPreference;
+import android.preference.ListPreference;
+import android.preference.Preference;
+import android.preference.PreferenceActivity;
 import android.view.KeyEvent;
 import android.view.MenuItem;
-import android.view.View;
-import android.view.ViewGroup;
-import android.widget.FrameLayout;
-import android.widget.ImageView;
-import android.widget.LinearLayout;
-import android.widget.RadioButton;
-import android.widget.RadioGroup;
-import android.widget.ScrollView;
-import android.widget.Switch;
-import android.widget.TextView;
 import android.widget.Toast;
 
 import com.juying.medianest.core.model.ConfigCodec;
@@ -32,7 +23,6 @@ import com.juying.medianest.core.util.Json;
 import com.juying.medianest.core.model.ServerConfig;
 import com.juying.medianest.domain.usecase.MediaUseCases;
 
-import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -46,7 +36,7 @@ import java.util.Set;
  * list:card:setting。进入页面时以服务端为准回读；服务端不可达则沿用本地值。
  * 界面主题只保存在 ThemePrefs，不参与服务端同步。
  */
-public final class OfficialSettingsActivity extends HoloActivity {
+public final class OfficialSettingsActivity extends PreferenceActivity {
 
     private static final String PREFS = "official_settings";
     /** 设置变更后置位，首页 onResume 据此重建卡片（如「已观看」标记）。 */
@@ -64,141 +54,74 @@ public final class OfficialSettingsActivity extends HoloActivity {
 
     private SharedPreferences prefs;
     private ConfigRepository store;
-    private int nextViewId = 0x30000;
-    private View initialFocus;
     private boolean updatingFromServer;
 
-    /** 开关与它联动显示的行内标记，回读服务端后原地刷新。 */
-    private final Map<String, Switch> switchViews = new HashMap<String, Switch>();
-    private final Map<String, View[]> switchLinked = new HashMap<String, View[]>();
-    private final Map<String, RadioGroup> languageGroups =
-            new HashMap<String, RadioGroup>();
     /** 本次进入页面后被用户改过的键：回包晚到时不能覆盖这些刚改的值。 */
     private final Set<String> userTouched = new HashSet<String>();
 
+    @Override
     protected void onCreate(Bundle savedInstanceState) {
+        setTheme(HoloTheme.platformStyle(ThemePrefs.get(this)));
         super.onCreate(savedInstanceState);
+        ActionBar actionBar = getActionBar();
+        if (actionBar != null) {
+            actionBar.setDisplayHomeAsUpEnabled(true);
+            actionBar.setHomeButtonEnabled(true);
+        }
         prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
         store = App.from(this).config();
-        setContentView(build());
-        enableActionBar(true);
-        installActionBarInset();
-        if (getActionBar() != null) {
-            getActionBar().setTitle(R.string.title_settings);
-        }
-        if (initialFocus != null) {
-            initialFocus.post(new Runnable() {
-                public void run() {
-                    initialFocus.requestFocus();
-                }
-            });
-        }
+        getPreferenceManager().setSharedPreferencesName(PREFS);
+        addPreferencesFromResource(R.xml.preferences);
+
+        bindLanguagePreference(KEY_SUBTITLE_LANG, prefs.getInt(KEY_SUBTITLE_LANG, 1));
+        bindLanguagePreference(KEY_AUDIO_LANG, prefs.getInt(KEY_AUDIO_LANG, 1));
+        bindToggle(KEY_SCORE, true);
+        bindToggle(KEY_RESOLUTION, true);
+        bindToggle(KEY_WATCHED, false);
+
+        ListPreference theme = (ListPreference) findPreference("theme");
+        theme.setPersistent(false);
+        theme.setValue(ThemePrefs.get(this).key());
+        theme.setOnPreferenceChangeListener(new Preference.OnPreferenceChangeListener() {
+            public boolean onPreferenceChange(Preference preference, Object newValue) {
+                ThemePrefs.set(OfficialSettingsActivity.this, ThemeChoice.decode(String.valueOf(newValue)));
+                HoloTheme.restart(OfficialSettingsActivity.this);
+                return true;
+            }
+        });
         syncFromServer();
     }
 
-    private int newId() {
-        return nextViewId++;
-    }
-
-    private View build() {
-        DesignCanvasLayout root = new DesignCanvasLayout(this);
-        root.setBackgroundColor(HoloWidgets.color(this, R.attr.holoBackground));
-
-        ScrollView scroll = new ScrollView(this);
-        scroll.setFillViewport(true);
-        scroll.setVerticalScrollBarEnabled(false);
-        root.addView(scroll, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-
-        LinearLayout content = new LinearLayout(this);
-        content.setOrientation(LinearLayout.VERTICAL);
-        content.setPadding(100, 64, 100, 100);
-        scroll.addView(content, new ScrollView.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-
-        content.addView(buildPlaybackPanel());
-        LinearLayout.LayoutParams appearanceLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        appearanceLp.topMargin = 72;
-        content.addView(buildAppearancePanel(), appearanceLp);
-        return root;
-    }
-
-    // ---------------- 播放偏好 ----------------
-
-    private View buildPlaybackPanel() {
-        LinearLayout panel = new LinearLayout(this);
-        panel.setOrientation(LinearLayout.VERTICAL);
-
-        panel.addView(heading("播放偏好"));
-        panel.addView(description("优先下载及使用首选语言的字幕，播放时可切换至其他语言。"),
-                verticalMargins(16, 32));
-        panel.addView(subheading("首选字幕语言"));
-        panel.addView(buildLanguageGroup(KEY_SUBTITLE_LANG,
-                prefs.getInt(KEY_SUBTITLE_LANG, 1)), verticalMargins(16, 40));
-        panel.addView(subheading("首选音频语言"));
-        panel.addView(buildLanguageGroup(KEY_AUDIO_LANG,
-                prefs.getInt(KEY_AUDIO_LANG, 1)), verticalMargins(16, 0));
-        return panel;
-    }
-
-    private RadioGroup buildLanguageGroup(final String key, int selected) {
-        final RadioGroup group = new RadioGroup(this);
-        group.setOrientation(RadioGroup.VERTICAL);
-        String[] values = {"任意语言", "简体中文", "English"};
-        int checkedId = View.NO_ID;
-        for (int i = 0; i < values.length; i++) {
-            final int value = i;
-            RadioButton button = new RadioButton(this);
-            button.setId(newId());
-            button.setText(values[i]);
-            button.setTextSize(TypedValue.COMPLEX_UNIT_PX, 36);
-            button.setTextColor(HoloWidgets.color(this, R.attr.holoText));
-            button.setPadding(32, 16, 32, 16);
-            HoloWidgets.setBackground(button, R.attr.holoRowBackground);
-            button.setTag(new OptionTag(key, value));
-            if (initialFocus == null && KEY_SUBTITLE_LANG.equals(key) && i == 0) {
-                initialFocus = button;
-            }
-            group.addView(button, new RadioGroup.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, 112));
-            if (selected == i) {
-                checkedId = button.getId();
-            }
-        }
-        languageGroups.put(key, group);
-        group.check(checkedId);
-        group.setOnCheckedChangeListener(new RadioGroup.OnCheckedChangeListener() {
-            @Override
-            public void onCheckedChanged(RadioGroup buttons, int checkedId) {
-                if (updatingFromServer || checkedId == View.NO_ID) {
-                    return;
-                }
-                RadioButton selectedButton = (RadioButton) buttons.findViewById(checkedId);
-                OptionTag option = (OptionTag) selectedButton.getTag();
-                prefs.edit().putInt(key, option.value).commit();
+    private void bindLanguagePreference(final String key, int current) {
+        ListPreference preference = (ListPreference) findPreference(key);
+        preference.setPersistent(false);
+        preference.setValue(String.valueOf(current));
+        preference.setOnPreferenceChangeListener(new Preference.OnPreferenceChangeListener() {
+            public boolean onPreferenceChange(Preference ignored, Object newValue) {
+                int value = Integer.parseInt(String.valueOf(newValue));
+                prefs.edit().putInt(key, value).commit();
                 userTouched.add(key);
                 syncLanguageToServer();
+                return true;
             }
         });
-        return group;
     }
 
-    private void refreshCheckRows(String key) {
-        final RadioGroup group = languageGroups.get(key);
-        if (group == null) {
-            return;
-        }
-        int selected = prefs.getInt(key, 1);
-        updatingFromServer = true;
-        for (int i = 0; i < group.getChildCount(); i++) {
-            OptionTag option = (OptionTag) group.getChildAt(i).getTag();
-            if (option.value == selected) {
-                group.check(group.getChildAt(i).getId());
-                break;
+    private void bindToggle(final String key, boolean defaultValue) {
+        CheckBoxPreference preference = (CheckBoxPreference) findPreference(key);
+        preference.setPersistent(false);
+        preference.setChecked(prefs.getBoolean(key, defaultValue));
+        preference.setOnPreferenceChangeListener(new Preference.OnPreferenceChangeListener() {
+            public boolean onPreferenceChange(Preference ignored, Object newValue) {
+                if (updatingFromServer) return true;
+                boolean value = Boolean.TRUE.equals(newValue);
+                prefs.edit().putBoolean(key, value).commit();
+                userTouched.add(key);
+                settingsChanged = true;
+                syncListSettingToServer();
+                return true;
             }
-        }
-        updatingFromServer = false;
+        });
     }
 
     // ---------------- 服务端同步 ----------------
@@ -271,8 +194,10 @@ public final class OfficialSettingsActivity extends HoloActivity {
             languageChanged = true;
         }
         if (languageChanged) {
-            refreshCheckRows(KEY_SUBTITLE_LANG);
-            refreshCheckRows(KEY_AUDIO_LANG);
+            ListPreference subtitle = (ListPreference) findPreference(KEY_SUBTITLE_LANG);
+            subtitle.setValue(String.valueOf(prefs.getInt(KEY_SUBTITLE_LANG, 1)));
+            ListPreference audio = (ListPreference) findPreference(KEY_AUDIO_LANG);
+            audio.setValue(String.valueOf(prefs.getInt(KEY_AUDIO_LANG, 1)));
         }
         if (cardJson != null && cardJson.length() > 0) {
             Map<String, Object> card;
@@ -296,23 +221,15 @@ public final class OfficialSettingsActivity extends HoloActivity {
         }
     }
 
-    /** 把服务端开关值落到本地并刷新联动标记；返回本地值是否变化。 */
+    /** 把服务端开关值落到本地并刷新控件；返回本地值是否变化。 */
     private boolean applyToggle(String key, boolean value) {
-        Switch toggle = switchViews.get(key);
-        if (toggle == null || userTouched.contains(key)) {
-            return false;
-        }
-        if (prefs.getBoolean(key, !value) == value && toggle.isChecked() == value) {
-            return false;
-        }
+        CheckBoxPreference toggle = (CheckBoxPreference) findPreference(key);
+        if (toggle == null || userTouched.contains(key)) return false;
+        if (prefs.getBoolean(key, !value) == value && toggle.isChecked() == value) return false;
+        updatingFromServer = true;
         prefs.edit().putBoolean(key, value).commit();
         toggle.setChecked(value);
-        View[] linked = switchLinked.get(key);
-        if (linked != null) {
-            for (View view : linked) {
-                view.setVisibility(value ? View.VISIBLE : View.INVISIBLE);
-            }
-        }
+        updatingFromServer = false;
         return true;
     }
 
@@ -397,204 +314,6 @@ public final class OfficialSettingsActivity extends HoloActivity {
             return 2;
         }
         return 0;
-    }
-
-    // ---------------- 外观 ----------------
-
-    private View buildAppearancePanel() {
-        LinearLayout panel = new LinearLayout(this);
-        panel.setOrientation(LinearLayout.VERTICAL);
-        panel.addView(heading(getString(R.string.theme_title)), verticalMargins(0, 16));
-
-        final RadioGroup themes = new RadioGroup(this);
-        themes.setOrientation(RadioGroup.HORIZONTAL);
-        RadioButton dark = new RadioButton(this);
-        dark.setId(R.id.theme_dark);
-        dark.setText(R.string.theme_dark);
-        RadioButton light = new RadioButton(this);
-        light.setId(R.id.theme_light);
-        light.setText(R.string.theme_light);
-        themes.addView(dark);
-        themes.addView(light);
-        themes.check(ThemePrefs.get(this) == ThemeChoice.DARK ? R.id.theme_dark : R.id.theme_light);
-        themes.setOnCheckedChangeListener(new RadioGroup.OnCheckedChangeListener() {
-            @Override
-            public void onCheckedChanged(RadioGroup group, int checkedId) {
-                ThemeChoice choice = checkedId == R.id.theme_light ? ThemeChoice.LIGHT : ThemeChoice.DARK;
-                ThemePrefs.set(OfficialSettingsActivity.this, choice);
-                Toast.makeText(OfficialSettingsActivity.this,
-                        R.string.theme_restart_required, Toast.LENGTH_LONG).show();
-                HoloTheme.restart(OfficialSettingsActivity.this);
-            }
-        });
-        panel.addView(themes);
-
-        panel.addView(heading("卡片样式"), verticalMargins(64, 24));
-
-        FrameLayout preview = new FrameLayout(this);
-        preview.setBackground(roundRect(HoloWidgets.color(this, R.attr.holoSurfaceRaised), 8));
-        preview.setClipChildren(true);
-        ImageView poster = new ImageView(this);
-        poster.setImageResource(R.drawable.big_video_placeholder);
-        poster.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        preview.addView(poster, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-
-        final TextView score = text("8.8", 26);
-        score.setTypeface(Typeface.DEFAULT_BOLD);
-        score.setGravity(Gravity.CENTER);
-        score.setBackground(roundRect(HoloWidgets.color(this, R.attr.holoAccent), 4));
-        score.setVisibility(prefs.getBoolean(KEY_SCORE, true)
-                ? View.VISIBLE : View.INVISIBLE);
-        FrameLayout.LayoutParams scoreLp = new FrameLayout.LayoutParams(56, 40);
-        scoreLp.leftMargin = 12;
-        scoreLp.topMargin = 12;
-        preview.addView(score, scoreLp);
-
-        final TextView fourK = qualityBadge("4K");
-        FrameLayout.LayoutParams kLp = new FrameLayout.LayoutParams(64, 36);
-        kLp.leftMargin = 132;
-        kLp.topMargin = 348;
-        preview.addView(fourK, kLp);
-        final TextView hd = qualityBadge("1080");
-        FrameLayout.LayoutParams hdLp = new FrameLayout.LayoutParams(80, 36);
-        hdLp.leftMargin = 204;
-        hdLp.topMargin = 348;
-        preview.addView(hd, hdLp);
-        if (!prefs.getBoolean(KEY_RESOLUTION, true)) {
-            fourK.setVisibility(View.INVISIBLE);
-            hd.setVisibility(View.INVISIBLE);
-        }
-
-        final View watched = watchedMark();
-        watched.setVisibility(prefs.getBoolean(KEY_WATCHED, false)
-                ? View.VISIBLE : View.GONE);
-        FrameLayout.LayoutParams wLp = new FrameLayout.LayoutParams(36, 36);
-        wLp.leftMargin = 16;
-        wLp.topMargin = 345;
-        preview.addView(watched, wLp);
-
-        LinearLayout.LayoutParams previewLp = new LinearLayout.LayoutParams(260, 390);
-        panel.addView(preview, previewLp);
-
-        addSwitchRow(panel, "评分", KEY_SCORE, true, score);
-        addSwitchRow(panel, "“已观看”标记", KEY_WATCHED, false, watched);
-        addSwitchRow(panel, "分辨率", KEY_RESOLUTION, true, fourK, hd);
-        return panel;
-    }
-
-    private ImageView watchedMark() {
-        ImageView mark = new ImageView(this);
-        mark.setImageResource(android.R.drawable.checkbox_on_background);
-        mark.setColorFilter(HoloWidgets.color(this, R.attr.holoText));
-        mark.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
-        GradientDrawable circle = new GradientDrawable();
-        circle.setShape(GradientDrawable.OVAL);
-        circle.setColor(HoloWidgets.color(this, R.attr.holoSurface));
-        mark.setBackground(circle);
-        return mark;
-    }
-
-    private TextView qualityBadge(String value) {
-        TextView badge = text(value, 22);
-        badge.setGravity(Gravity.CENTER);
-        badge.setPadding(8, 0, 8, 0);
-        HoloWidgets.setBackground(badge, R.attr.holoButtonBackground);
-        return badge;
-    }
-
-    private void addSwitchRow(LinearLayout panel, String label,
-                              final String key, boolean def, final View... linked) {
-        final Switch toggle = new Switch(this);
-        toggle.setChecked(prefs.getBoolean(key, def));
-        toggle.setFocusable(false);
-        toggle.setClickable(false);
-        switchViews.put(key, toggle);
-        switchLinked.put(key, linked);
-
-        final View row = switchRow(label, toggle);
-        row.setOnClickListener(new View.OnClickListener() {
-            public void onClick(View v) {
-                boolean next = !toggle.isChecked();
-                toggle.setChecked(next);
-                prefs.edit().putBoolean(key, next).commit();
-                settingsChanged = true;
-                userTouched.add(key);
-                for (View view : linked) {
-                    view.setVisibility(next ? View.VISIBLE : View.INVISIBLE);
-                }
-                syncListSettingToServer();
-            }
-        });
-        panel.addView(row, verticalMargins(24, 0));
-    }
-
-    // ---------------- 公共控件 ----------------
-
-    private View switchRow(String value, Switch toggle) {
-        LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(40, 0, 40, 0);
-        row.setFocusable(true);
-        row.setClickable(true);
-        HoloWidgets.setBackground(row, R.attr.holoRowBackground);
-
-        TextView label = text(value, 40);
-        row.addView(label, new LinearLayout.LayoutParams(0,
-                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        row.addView(toggle, new LinearLayout.LayoutParams(112, 56));
-        return row;
-    }
-
-    private LinearLayout.LayoutParams verticalMargins(int top, int bottom) {
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.topMargin = top;
-        lp.bottomMargin = bottom;
-        return lp;
-    }
-
-    private TextView heading(String value) {
-        TextView view = text(value, 48);
-        view.setTypeface(Typeface.DEFAULT_BOLD);
-        return view;
-    }
-
-    private TextView subheading(String value) {
-        return text(value, 40);
-    }
-
-    private TextView description(String value) {
-        TextView view = text(value, 30);
-        view.setTextColor(HoloWidgets.color(this, R.attr.holoTextSecondary));
-        view.setLineSpacing(4, 1f);
-        return view;
-    }
-
-    private GradientDrawable roundRect(int color, int radius) {
-        GradientDrawable bg = new GradientDrawable();
-        bg.setColor(color);
-        bg.setCornerRadius(radius);
-        return bg;
-    }
-
-    private TextView text(String value, int size) {
-        TextView view = new TextView(this);
-        view.setText(value);
-        view.setTextSize(TypedValue.COMPLEX_UNIT_PX, size);
-        view.setTextColor(HoloWidgets.color(this, R.attr.holoText));
-        return view;
-    }
-
-    private static final class OptionTag {
-        final String key;
-        final int value;
-
-        OptionTag(String key, int value) {
-            this.key = key;
-            this.value = value;
-        }
     }
 
     public boolean onOptionsItemSelected(MenuItem item) {

@@ -1,0 +1,24 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="vertical"
+    android:background="?android:attr/activatedBackgroundIndicator"
+    android:padding="4dp">
+    <ImageView
+        android:id="@+id/ep_image"
+        android:layout_width="match_parent"
+        android:layout_height="108dp"
+        android:scaleType="fitCenter" />
+    <TextView
+        android:id="@+id/ep_title"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:ellipsize="end"
+        android:lines="2"
+        android:textSize="14sp" />
+    <TextView
+        android:id="@+id/ep_rating"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:textSize="12sp" />
+</LinearLayout>

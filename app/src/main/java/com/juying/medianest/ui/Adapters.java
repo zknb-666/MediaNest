@@ -9,7 +9,6 @@ import android.view.ViewGroup;
 import android.widget.ArrayAdapter;
 import android.widget.TextView;
 
-import com.juying.medianest.core.model.ConfigCodec;
 import com.juying.medianest.core.model.MediaItem;
 
 import java.util.List;
@@ -41,27 +40,37 @@ public final class Adapters {
         }
     }
 
-    public static final class ServerAdapter extends ArrayAdapter<ConfigCodec.ServerInfo> {
+    public static final class ServerRow {
+        public final String title;
+        public final String meta;
+        public final String badge;
+        public final String baseUrl;
+
+        public ServerRow(String title, String meta, String badge, String baseUrl) {
+            this.title = title;
+            this.meta = meta;
+            this.badge = badge;
+            this.baseUrl = baseUrl;
+        }
+    }
+
+    public static final class ServerAdapter extends ArrayAdapter<ServerRow> {
         private final LayoutInflater inflater;
 
-        public ServerAdapter(Context ctx, List<ConfigCodec.ServerInfo> items) {
-            super(ctx, R.layout.row_server, items);
-            inflater = LayoutInflater.from(ctx);
+        public ServerAdapter(Context context, List<ServerRow> rows) {
+            super(context, R.layout.item_server, rows);
+            inflater = LayoutInflater.from(context);
         }
 
         public View getView(int position, View convertView, ViewGroup parent) {
-            View v = convertView;
-            if (v == null) {
-                v = inflater.inflate(R.layout.row_server, parent, false);
-            }
-            ConfigCodec.ServerInfo s = getItem(position);
-            TextView title = (TextView) v.findViewById(R.id.row_title);
-            TextView meta = (TextView) v.findViewById(R.id.row_meta);
-            TextView badge = (TextView) v.findViewById(R.id.row_badge);
-            title.setText(s.baseUrl);
-            meta.setText("端口 " + s.port + " · 指纹 " + s.signature + " · " + s.latencyMs + "ms");
-            badge.setText(s.verified ? "已验证" : "待验证");
-            return v;
+            View view = convertView == null
+                    ? inflater.inflate(R.layout.item_server, parent, false) : convertView;
+            ServerRow row = getItem(position);
+            ((TextView) view.findViewById(R.id.server_name)).setText(row.title);
+            ((TextView) view.findViewById(R.id.server_meta)).setText(row.meta);
+            ((TextView) view.findViewById(R.id.server_badge)).setText(row.badge);
+            view.setTag(row.baseUrl);
+            return view;
         }
     }
 

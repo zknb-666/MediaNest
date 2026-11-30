@@ -10,16 +10,20 @@ import android.app.AlertDialog;
 import android.content.DialogInterface;
 import android.content.Intent;
 import android.graphics.Typeface;
-import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
 import android.util.TypedValue;
 import android.view.Gravity;
-import android.view.KeyEvent;
+import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
-import android.widget.FrameLayout;
+import android.view.ViewTreeObserver;
+import android.widget.AdapterView;
+import android.widget.BaseAdapter;
+import android.widget.Button;
+import android.widget.GridView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.ProgressBar;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
@@ -40,44 +44,11 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * 详情页：按官方 181 客户端（com.trim.tv 1.5.1）逐块复刻，坐标取自 1920×1080 实机 dump。
+ * 详情页：平台 ScrollView/Button/GridView 呈现，保留原有数据加载、选集与播放流程。
  *
- * <p>三种形态共用一套「全屏背景 + 滚动内容」骨架：
- * <ul>
- *   <li>剧集详情：标题字图 → 元信息（分级/年份/国家/流派）→ 角标行 → 简介 → 播放/收藏/已看
- *       → 「共 N 季」→ 季卡片网格（6 列）。</li>
- *   <li>季详情：左竖版海报 + 右侧剧名/季名/评分/简介/按钮 → 「选集」+ 视图切换
- *       → 集数按钮（默认）或集缩略图卡片。</li>
- *   <li>电影/直播：同剧集头部，多出「剩余 X 小时 Y 分钟」进度行；电影还有字幕/音频下拉。</li>
- * </ul>
- *
- * <p>返回由原生 ActionBar 向上导航提供；无「更多」菜单、无右侧大封面。
- * 背景整屏铺满横版 backdrops，季详情没有 backdrops 时按网页端规则用竖版海报低分辨率放大。
+ * <p>minSdk=16：使用 BaseAdapter 与 LayoutInflater，不引入 RecyclerView 或其他新依赖。
  */
-public final class DetailActivity extends HoloActivity {
-
-    // ---- 官方 1920 设计稿尺寸 ----
-    private static final int LOGO_HEIGHT = 165;
-    private static final int META_HEIGHT = 69;
-    private static final int BTN_HEIGHT = 112;
-    private static final int CARD_W = 260;
-    private static final int CARD_POSTER_H = 406;
-    private static final int CARD_GAP = 30;
-    private static final int CARD_COLUMNS = 6;
-    private static final int SEASON_POSTER_W = 316;
-    private static final int SEASON_POSTER_H = 474;
-    private static final int EP_BTN_W = 96;
-    private static final int EP_BTN_H = 64;
-    private static final int EP_BTN_GAP = 22;
-    private static final int EPISODE_COLUMNS = 15;
-    // Non-resource IDs keep focus targets unique for any episode count on API 16.
-    private static final int EPISODE_VIEW_ID_BASE = 0x6E000000;
-    private static final int CAST_VIEW_ID_BASE = 0x6D000000;
-    private static final int EP_CARD_W = 544;
-    private static final int EP_CARD_IMG_H = 308;
-    private static final int EP_CARD_GAP = 40;
-    private static final int DROPDOWN_W = 300;
-    private static final int DROPDOWN_H = 73;
+public final class DetailActivity extends PlatformActivity {
 
     private ConfigRepository store;
     private ConfigCodec.ConfigBundle bundle;
@@ -87,34 +58,24 @@ public final class DetailActivity extends HoloActivity {
     private MediaItem item;
 
     private ScrollView scroll;
-    private LinearLayout content;
-    private LinearLayout body;
-    private ImageView cover;
-    private View blurScrim;
-    private ImageView posterView;
-
     private ImageView logo;
+    private ImageView posterView;
     private TextView titleText;
     private TextView subtitleText;
     private LinearLayout metaRow;
     private LinearLayout badgeRow;
     private TextView overview;
     private LinearLayout progressRow;
-    private View progressFill;
     private TextView progressLabel;
 
-    private LinearLayout buttonsRow;
-    private LinearLayout playPill;
-    private TextView playLabelView;
-    private ImageView playIcon;
-    private FrameLayout collectButton;
-    private ImageView collectIcon;
-    private FrameLayout watchButton;
-    private ImageView watchIcon;
+    private Button playButton;
+    private Button collectButton;
+    private Button watchButton;
+    private Button subValue;
+    private Button audioValue;
+    private GridView episodeGrid;
+    private GridView castGrid;
 
-    private TextView subValue;
-    private TextView audioValue;
-    private LinearLayout selectorRow;
     private List<SubtitleTrack> subTracks = new ArrayList<SubtitleTrack>();
     private List<AudioTrack> audioTracks = new ArrayList<AudioTrack>();
 
@@ -123,12 +84,7 @@ public final class DetailActivity extends HoloActivity {
     private MediaItem currentEpisode;
     private int currentEpNumber = 0;
     private int episodeViewMode = 0;
-    private View firstEpisodeView;
-    private final List<View> episodeViews = new ArrayList<View>();
-    private View firstCastView;
-    private final List<View> castViews = new ArrayList<View>();
-
-    private boolean gridFocused = false;
+    private int castRequestId = 0;
     private long lastOpenAt = 0L;
 
     /** 收藏状态变化标记：返回首页时收藏页需要重新拉 item/list 才能看到新收藏。 */
@@ -148,7 +104,11 @@ public final class DetailActivity extends HoloActivity {
         buildUi();
         applyHeader();
         loadImages();
-        playPill.requestFocus();
+        playButton.post(new Runnable() {
+            public void run() {
+                playButton.requestFocus();
+            }
+        });
         loadDetail();
     }
 
@@ -163,20 +123,18 @@ public final class DetailActivity extends HoloActivity {
 
     // ---------------- 基础工具 ----------------
 
-    private int px(int design) {
-        return design;
+    private int px(int designPx) {
+        return Math.round((designPx / 2f) * getResources().getDisplayMetrics().density);
     }
 
-    private TextView text(String value, int size, boolean primary, boolean bold) {
+    private TextView text(String value, int designSp, boolean primary, boolean bold) {
         TextView view = new TextView(this);
         view.setText(value);
-        view.setTextSize(TypedValue.COMPLEX_UNIT_PX, size);
-        view.setTextColor(HoloWidgets.color(this,
-                primary ? R.attr.holoText : R.attr.holoTextSecondary));
-        view.setIncludeFontPadding(false);
-        if (bold) {
-            view.setTypeface(Typeface.DEFAULT_BOLD);
-        }
+        view.setTextAppearance(this, primary
+                ? android.R.style.TextAppearance_Holo_Large
+                : android.R.style.TextAppearance_Holo_Medium);
+        view.setTextSize(TypedValue.COMPLEX_UNIT_SP, designSp / 2f);
+        if (bold) view.setTypeface(Typeface.DEFAULT_BOLD);
         return view;
     }
 
@@ -204,323 +162,97 @@ public final class DetailActivity extends HoloActivity {
         return !isTv() && !isSeason() && !isLive();
     }
 
-    private int margin() {
-        return px(isTv() ? 104 : 80);
-    }
-
-    private int topInset() {
-        return 0;
-    }
-
     // ---------------- 骨架 ----------------
 
     private void buildUi() {
-        FrameLayout root = new FrameLayout(this);
-        root.setBackgroundColor(HoloWidgets.color(this, R.attr.holoBackground));
-        root.setClipChildren(false);
-
-        cover = new ImageView(this);
-        cover.setScaleType(ImageView.ScaleType.CENTER_CROP);
-        root.addView(cover, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-
-        blurScrim = new View(this);
-        blurScrim.setBackgroundColor(HoloWidgets.color(this, R.attr.holoDetailScrimSolid));
-        blurScrim.setVisibility(View.GONE);
-        root.addView(blurScrim, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-
-        scroll = new ScrollView(this);
-        scroll.setFillViewport(true);
-        scroll.setVerticalScrollBarEnabled(false);
-        scroll.setClipChildren(false);
-        root.addView(scroll, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-
-        content = new LinearLayout(this);
-        content.setOrientation(LinearLayout.VERTICAL);
-        content.setPadding(margin(), topInset(), margin(), px(80));
-        scroll.addView(content, new ScrollView.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-
-        if (isSeason()) {
-            buildSeasonLayout();
-        } else {
-            buildStandardLayout();
-        }
-
-        body = new LinearLayout(this);
-        body.setOrientation(LinearLayout.VERTICAL);
-        content.addView(body, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-
-        setContentView(root);
+        setContentView(R.layout.activity_detail_native);
+        scroll = (ScrollView) findViewById(R.id.detail_scroll);
+        logo = (ImageView) findViewById(R.id.detail_logo);
+        posterView = (ImageView) findViewById(R.id.detail_poster);
+        titleText = (TextView) findViewById(R.id.detail_title);
+        subtitleText = (TextView) findViewById(R.id.detail_subtitle);
+        metaRow = (LinearLayout) findViewById(R.id.detail_meta);
+        badgeRow = (LinearLayout) findViewById(R.id.detail_badges);
+        overview = (TextView) findViewById(R.id.detail_overview);
+        progressRow = (LinearLayout) findViewById(R.id.detail_progress_row);
+        progressLabel = (TextView) findViewById(R.id.detail_progress_label);
+        playButton = (Button) findViewById(R.id.detail_play);
+        collectButton = (Button) findViewById(R.id.detail_favorite);
+        watchButton = (Button) findViewById(R.id.detail_watched);
+        subValue = (Button) findViewById(R.id.detail_subtitle_dropdown);
+        audioValue = (Button) findViewById(R.id.detail_audio_dropdown);
+        episodeGrid = (GridView) findViewById(R.id.detail_episodes);
+        castGrid = (GridView) findViewById(R.id.detail_cast);
+        episodeGrid.setOnItemClickListener(new AdapterView.OnItemClickListener() {
+            public void onItemClick(AdapterView<?> parent, View view, int position, long id) {
+                if (parent.getAdapter() instanceof EpisodeAdapter) {
+                    openEpisode((MediaItem) parent.getAdapter().getItem(position));
+                } else if (parent.getAdapter() instanceof SeasonAdapter) {
+                    openDetail((MediaItem) parent.getAdapter().getItem(position));
+                }
+            }
+        });
         enableActionBar(true);
-        installActionBarInset();
-    }
 
-    /** 剧集 / 电影 / 直播：标题字图在上，元信息、角标、简介、进度、按钮依次排列。 */
-    private void buildStandardLayout() {
-        logo = new ImageView(this);
-        logo.setScaleType(ImageView.ScaleType.FIT_START);
-        logo.setVisibility(View.GONE);
-        // 宽度铺满可用列：FIT_START 会按高度 165 等比缩放，官方电影 logo 1000×165、
-        // 剧集 logo 313×165，都正好是等比结果；用 wrap 会把 430×71 的原图纵向拉高。
-        content.addView(logo, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, px(LOGO_HEIGHT)));
-
-        titleText = text("", 76, true, true);
-        titleText.setSingleLine(true);
-        titleText.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        titleText.setVisibility(View.GONE);
-        content.addView(titleText);
-
-        subtitleText = text("", 44, false, false);
-        subtitleText.setVisibility(View.GONE);
-
-        metaRow = new LinearLayout(this);
-        metaRow.setOrientation(LinearLayout.HORIZONTAL);
-        metaRow.setGravity(Gravity.TOP);
-        content.addView(metaRow, lp(ViewGroup.LayoutParams.WRAP_CONTENT,
-                px(META_HEIGHT), 0, px(44)));
-
-        badgeRow = new LinearLayout(this);
-        badgeRow.setOrientation(LinearLayout.HORIZONTAL);
-        badgeRow.setGravity(Gravity.CENTER_VERTICAL);
-        content.addView(badgeRow, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, px(49)));
-
-        overview = buildOverview();
-        if (isMovie()) {
-            // 官方电影页 profile_view 固定在文字下方留 16 内边距
-            overview.setPadding(0, 0, 0, px(16));
-        }
-        LinearLayout.LayoutParams ovp = new LinearLayout.LayoutParams(
-                px(984), ViewGroup.LayoutParams.WRAP_CONTENT);
-        ovp.topMargin = px(24);
-        content.addView(overview, ovp);
-
-        buildProgressRow();
-        content.addView(progressRow, lp(ViewGroup.LayoutParams.WRAP_CONTENT,
-                px(36), 0, px(isMovie() ? 26 : 16)));
-
-        buttonsRow = buildButtonsRow();
-        content.addView(buttonsRow, lp(ViewGroup.LayoutParams.WRAP_CONTENT,
-                px(BTN_HEIGHT), 0, px(isMovie() ? 16 : 44)));
-    }
-
-    /** 季详情：左海报 + 右信息列（剧名/季名/评分/简介/按钮）。 */
-    private void buildSeasonLayout() {
-        logo = new ImageView(this);
-        logo.setScaleType(ImageView.ScaleType.FIT_START);
-        logo.setVisibility(View.GONE);
-        content.addView(logo, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, px(LOGO_HEIGHT)));
-
-        LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setClipChildren(false);
-
-        posterView = new ImageView(this);
-        posterView.setScaleType(ImageView.ScaleType.CENTER_CROP);
-        row.addView(posterView, new LinearLayout.LayoutParams(px(SEASON_POSTER_W), px(SEASON_POSTER_H)));
-
-        LinearLayout column = new LinearLayout(this);
-        column.setOrientation(LinearLayout.VERTICAL);
-        LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(0,
-                ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        cp.leftMargin = px(60);
-        row.addView(column, cp);
-
-        titleText = text("", 76, true, false);
-        titleText.setSingleLine(true);
-        titleText.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        titleText.setGravity(Gravity.CENTER_VERTICAL);
-        // 官方季页 tv_title 高 98（181 实测），固定高度保证下方各行纵向对齐
-        column.addView(titleText, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, px(98)));
-
-        subtitleText = text("", 44, true, false);
-        subtitleText.setSingleLine(true);
-        subtitleText.setGravity(Gravity.CENTER_VERTICAL);
-        subtitleText.setVisibility(View.GONE);
-        column.addView(subtitleText, lp(ViewGroup.LayoutParams.MATCH_PARENT,
-                px(57), 0, px(8)));
-
-        metaRow = new LinearLayout(this);
-        metaRow.setOrientation(LinearLayout.HORIZONTAL);
-        metaRow.setGravity(Gravity.TOP);
-        column.addView(metaRow, lp(ViewGroup.LayoutParams.WRAP_CONTENT,
-                px(META_HEIGHT), 0, px(8)));
-
-        overview = buildOverview();
-        overview.setPadding(0, 0, 0, px(16));
-        column.addView(overview, lp(ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT, 0, px(24)));
-
-        buttonsRow = buildButtonsRow();
-        column.addView(buttonsRow, lp(ViewGroup.LayoutParams.WRAP_CONTENT,
-                px(BTN_HEIGHT), 0, px(28)));
-
-        content.addView(row, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-    }
-
-    private TextView buildOverview() {
-        TextView v = text("", 36, false, false);
-        v.setMaxLines(4);
-        v.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        v.setLineSpacing(px(8), 1f);
-        v.setOnClickListener(new View.OnClickListener() {
-            public void onClick(View view) {
-                final String full = item.overview != null && item.overview.length() > 0
-                        ? item.overview : "暂无简介";
-                HoloWidgets.dialog(DetailActivity.this, R.string.detail_overview,
-                        full, R.string.close, null, 0, null);
-            }
+        playButton.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) { playMain(); }
         });
-        return v;
-    }
-
-    private void buildProgressRow() {
-        progressRow = new LinearLayout(this);
-        progressRow.setOrientation(LinearLayout.HORIZONTAL);
-        progressRow.setGravity(Gravity.CENTER_VERTICAL);
-        progressRow.setVisibility(View.GONE);
-
-        FrameLayout bar = new FrameLayout(this);
-        HoloWidgets.setBackground(bar, R.attr.holoInputBackground);
-        progressFill = new View(this);
-        progressFill.setBackgroundResource(R.drawable.holo_progress);
-        bar.addView(progressFill, new FrameLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT));
-        progressRow.addView(bar, new LinearLayout.LayoutParams(px(400), px(6)));
-
-        progressLabel = text("", 28, false, false);
-        progressRow.addView(progressLabel, lp(ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT, px(8), 0));
-    }
-
-    // ---------------- 按钮 ----------------
-
-    private LinearLayout buildButtonsRow() {
-        LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setGravity(Gravity.CENTER_VERTICAL);
-
-        playPill = new LinearLayout(this);
-        playPill.setId(R.id.detail_play);
-        playPill.setOrientation(LinearLayout.HORIZONTAL);
-        playPill.setGravity(Gravity.LEFT | Gravity.CENTER_VERTICAL);
-        playPill.setFocusable(true);
-        playPill.setClickable(true);
-        playPill.setPadding(px(36), 0, px(36), 0);
-        playPill.setMinimumWidth(px(260));
-        HoloWidgets.setBackground(playPill, R.attr.holoButtonBackground);
-
-        playIcon = new ImageView(this);
-        playIcon.setImageResource(android.R.drawable.ic_media_play);
-        playIcon.setColorFilter(HoloWidgets.color(this, R.attr.holoTextSecondary));
-        playPill.addView(playIcon, new LinearLayout.LayoutParams(px(36), px(36)));
-
-        playLabelView = text("", 40, true, true);
-        playPill.addView(playLabelView, lp(ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT, px(14), 0));
-
-        playPill.setOnFocusChangeListener(new View.OnFocusChangeListener() {
-            public void onFocusChange(View v, boolean hasFocus) {
-                refreshPill(hasFocus);
-                if (hasFocus) {
-                    setGridFocused(false);
-                }
-            }
+        collectButton.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) { toggleFavorite(); }
         });
-        playPill.setOnClickListener(new View.OnClickListener() {
+        watchButton.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) { toggleWatched(); }
+        });
+        subValue.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) { showTrackDialog(true); }
+        });
+        audioValue.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) { showTrackDialog(false); }
+        });
+        findViewById(R.id.detail_view_cards).setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) { episodeViewMode = 0; renderEpisodeCards(episodes); }
+        });
+        findViewById(R.id.detail_view_list).setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) { episodeViewMode = 1; renderEpisodeCards(episodes); }
+        });
+        overview.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
-                playMain();
+                new AlertDialog.Builder(DetailActivity.this)
+                        .setTitle(R.string.detail_overview)
+                        .setMessage(item.overview == null || item.overview.length() == 0
+                                ? "暂无简介" : item.overview)
+                        .setPositiveButton(R.string.close, null)
+                        .show();
             }
         });
-        row.addView(playPill, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, px(BTN_HEIGHT)));
 
-        if (!isLive() && !isSeason()) {
-            collectButton = circleButton(android.R.drawable.btn_star_big_off, true);
-            collectButton.setId(R.id.detail_favorite);
-            collectButton.setOnClickListener(new View.OnClickListener() {
-                public void onClick(View v) {
-                    toggleFavorite();
-                }
-            });
-            row.addView(collectButton, lp(px(BTN_HEIGHT), px(BTN_HEIGHT), px(15), 0));
-        }
-
-        if (!isLive()) {
-            watchButton = circleButton(android.R.drawable.checkbox_off_background, false);
-            watchButton.setId(R.id.detail_watched);
-            watchButton.setOnClickListener(new View.OnClickListener() {
-                public void onClick(View v) {
-                    toggleWatched();
-                }
-            });
-            row.addView(watchButton, lp(px(BTN_HEIGHT), px(BTN_HEIGHT),
-                    px(isSeason() ? 15 : 28), 0));
-        }
-        return row;
+        progressRow.setVisibility(View.GONE);
+        subValue.setVisibility(View.GONE);
+        audioValue.setVisibility(View.GONE);
+        findViewById(R.id.detail_view_cards).setVisibility(View.GONE);
+        findViewById(R.id.detail_view_list).setVisibility(View.GONE);
+        findViewById(R.id.detail_episode_header).setVisibility(View.GONE);
+        episodeGrid.setVisibility(View.GONE);
+        findViewById(R.id.detail_cast_header).setVisibility(View.GONE);
+        castGrid.setVisibility(View.GONE);
+        collectButton.setVisibility(isLive() ? View.GONE : View.VISIBLE);
+        watchButton.setVisibility(isLive() ? View.GONE : View.VISIBLE);
     }
 
-    private FrameLayout circleButton(int iconRes, final boolean collect) {
-        final FrameLayout c = new FrameLayout(this);
-        c.setFocusable(true);
-        c.setClickable(true);
-        HoloWidgets.setBackground(c, R.attr.holoImageButtonBackground);
-        c.setContentDescription(getString(collect ? R.string.favorite : R.string.detail_watched));
-
-        ImageView icon = new ImageView(this);
-        icon.setImageResource(iconRes);
-        icon.setColorFilter(HoloWidgets.color(this, R.attr.holoText));
-        FrameLayout.LayoutParams ip = new FrameLayout.LayoutParams(px(60), px(60));
-        ip.gravity = Gravity.CENTER;
-        c.addView(icon, ip);
-        if (collect) {
-            collectIcon = icon;
-        } else {
-            watchIcon = icon;
-        }
-        c.setOnFocusChangeListener(new View.OnFocusChangeListener() {
-            public void onFocusChange(View v, boolean hasFocus) {
-                if (hasFocus) {
-                    setGridFocused(false);
-                }
-            }
-        });
-        return c;
-    }
-
-    private void refreshPill(boolean focused) {
-        playPill.setSelected(focused);
-        playLabelView.setTextColor(HoloWidgets.color(this, R.attr.holoText));
-    }
+    // ---------------- 按钮与头部内容 ----------------
 
     private void refreshCollectIcon() {
-        if (collectIcon == null) {
+        if (collectButton == null) {
             return;
         }
-        collectButton.setSelected(item.favorite);
-        collectIcon.setImageResource(item.favorite
-                ? android.R.drawable.btn_star_big_on : android.R.drawable.btn_star_big_off);
-        collectIcon.setColorFilter(HoloWidgets.color(this,
-                item.favorite ? R.attr.holoAccent : R.attr.holoText));
+        collectButton.setText(item.favorite ? "已收藏" : "收藏");
     }
 
-    /** 已看/未看用图标区分，选中态由 selector 背景表达。 */
     private void refreshWatchIcon() {
-        if (watchIcon == null) {
+        if (watchButton == null) {
             return;
         }
-        watchButton.setSelected(item.watched);
-        watchIcon.setImageResource(item.watched
-                ? android.R.drawable.checkbox_on_background : android.R.drawable.checkbox_off_background);
-        watchIcon.setColorFilter(HoloWidgets.color(this,
-                item.watched ? R.attr.holoAccent : R.attr.holoText));
+        watchButton.setText(item.watched ? "已看" : "标记已看");
     }
 
     private void updatePlayLabel() {
@@ -532,13 +264,12 @@ public final class DetailActivity extends HoloActivity {
         } else {
             label = "播放";
         }
-        playLabelView.setText(label);
+        playButton.setText(label);
     }
-
-    // ---------------- 头部内容 ----------------
 
     private void applyHeader() {
         if (isSeason()) {
+            posterView.setVisibility(View.VISIBLE);
             String show = item.showTitle.length() > 0 ? item.showTitle : item.displayTitle();
             boolean hasLogo = item.logoPath != null && item.logoPath.length() > 0;
             logo.setVisibility(hasLogo ? View.VISIBLE : View.GONE);
@@ -548,10 +279,12 @@ public final class DetailActivity extends HoloActivity {
             subtitleText.setText(seasonName);
             subtitleText.setVisibility(seasonName.length() > 0 ? View.VISIBLE : View.GONE);
         } else {
+            posterView.setVisibility(View.GONE);
             boolean hasLogo = item.logoPath != null && item.logoPath.length() > 0;
             logo.setVisibility(hasLogo ? View.VISIBLE : View.GONE);
             titleText.setVisibility(hasLogo ? View.GONE : View.VISIBLE);
             titleText.setText(item.displayTitle());
+            subtitleText.setVisibility(View.GONE);
         }
         ActionBar bar = getActionBar();
         if (bar != null) {
@@ -573,7 +306,6 @@ public final class DetailActivity extends HoloActivity {
         boolean first = true;
         if (!isTv() && item.voteAverage > 0) {
             TextView score = text(String.format(Locale.US, "%.1f", item.voteAverage), 36, true, true);
-            score.setTextColor(HoloWidgets.color(this, R.attr.holoAccent));
             metaRow.addView(score);
             TextView fen = text("分", 36, false, false);
             metaRow.addView(fen, lp(ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -582,7 +314,7 @@ public final class DetailActivity extends HoloActivity {
         }
         if (isSeason()) {
             addMetaSeparator(first);
-            first = addMetaText(first, yearText(), true);
+            addMetaText(first, yearText(), true);
             return;
         }
         if (item.contentRating != null && item.contentRating.length() > 0) {
@@ -617,9 +349,7 @@ public final class DetailActivity extends HoloActivity {
                         ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
                         px(16), 0));
             }
-            first = false;
             if (item.genres.size() > shown) {
-                // 官方流派列表尾部是「· ...」，不是字段间的「/」
                 metaRow.addView(text("·", 36, false, false), lp(
                         ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
                         px(16), 0));
@@ -654,17 +384,11 @@ public final class DetailActivity extends HoloActivity {
     }
 
     private void renderBadges() {
-        if (badgeRow == null) {
-            // 季详情版式没有库/角标行（官方季页同样不显示）
-            return;
-        }
         badgeRow.removeAllViews();
         badgeRow.setVisibility(isSeason() ? View.GONE : View.VISIBLE);
         if (isSeason()) {
             return;
         }
-        // 官方 181 实测：剧集/季详情不显示清晰度、色域、音频角标，只剩媒体库行；
-        // 电影详情才显示 4K/SDR/Dolby Atmos 并与库名同一行。
         if (isMovie()) {
             List<String> resolutions = QualityBadges.from(item.resolutions);
             for (int i = 0; i < resolutions.size(); i++) {
@@ -685,7 +409,6 @@ public final class DetailActivity extends HoloActivity {
             }
             ImageView icon = new ImageView(this);
             icon.setImageResource(android.R.drawable.ic_menu_gallery);
-            icon.setColorFilter(HoloWidgets.color(this, R.attr.holoTextSecondary));
             badgeRow.addView(icon, lp(px(32), px(32),
                     badgeRow.getChildCount() == 0 ? 0 : px(12), 0));
             badgeRow.addView(text(item.libraryName, 36, true, false), lp(
@@ -694,7 +417,6 @@ public final class DetailActivity extends HoloActivity {
         }
     }
 
-    /** 音频角标：官方把 Dolby Atmos 画成两行小字 logo（约 80 宽），其余值仍是普通描边角标。 */
     private void addAudioBadge(String raw, boolean first) {
         String s = raw == null ? "" : raw.toLowerCase(Locale.US);
         if (s.indexOf("dolby") >= 0 || s.indexOf("atmos") >= 0) {
@@ -718,9 +440,8 @@ public final class DetailActivity extends HoloActivity {
     }
 
     private void addBadge(String label, boolean inverted, boolean first) {
-        TextView b = HoloWidgets.badge(this, label);
+        TextView b = Ui.qualityBadge(this, label);
         b.setGravity(Gravity.CENTER);
-        b.setTextSize(TypedValue.COMPLEX_UNIT_PX, px(22));
         b.setPadding(px(8), 0, px(8), 0);
         LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, px(40));
@@ -731,26 +452,23 @@ public final class DetailActivity extends HoloActivity {
     }
 
     private void renderProgress() {
-        if (progressRow == null) {
-            return;
-        }
-        int runtimeSeconds = item.runtimeMinutes * 60;
-        if (!isMovie() || item.watchedSeconds <= 0 || runtimeSeconds <= 0) {
+        if (item.durationSeconds <= 0) {
             progressRow.setVisibility(View.GONE);
             return;
         }
         progressRow.setVisibility(View.VISIBLE);
-        int remaining = Math.max(0, runtimeSeconds - item.watchedSeconds);
-        progressLabel.setText("剩余 " + durationText(remaining));
-        float fraction = Math.min(1f, item.watchedSeconds / (float) runtimeSeconds);
-        ViewGroup.LayoutParams p = progressFill.getLayoutParams();
-        p.width = Math.round(px(400) * fraction);
-        progressFill.setLayoutParams(p);
+        ProgressBar bar = (ProgressBar) findViewById(R.id.detail_progress);
+        bar.setMax(1000);
+        int progress = (int) Math.max(0, Math.min(1000,
+                item.resumeSeconds * 1000L / item.durationSeconds));
+        bar.setProgress(progress);
+        progressLabel.setText(durationText(item.resumeSeconds) + " / "
+                + durationText((int) item.durationSeconds));
     }
 
     private static String durationText(int seconds) {
         int hours = seconds / 3600;
-        int minutes = Math.max(1, (seconds % 3600) / 60);
+        int minutes = (seconds % 3600) / 60;
         if (hours > 0) {
             return hours + " 小时 " + minutes + " 分钟";
         }
@@ -760,20 +478,9 @@ public final class DetailActivity extends HoloActivity {
     // ---------------- 图片 ----------------
 
     private void loadImages() {
-        cover.setScaleType(ImageView.ScaleType.CENTER_CROP);
         if (isSeason()) {
             if (item.posterPath != null && item.posterPath.length() > 0) {
                 imageLoader.load(api.imageUrl(cfg, item.posterPath, 500), posterView,
-                        api.authorizationHeader(cfg));
-            }
-            if (item.backdropPath != null && item.backdropPath.length() > 0) {
-                imageLoader.load(api.imageUrl(cfg, item.backdropPath, 1600), cover,
-                        api.authorizationHeader(cfg));
-                applyGradientScrim();
-            } else if (item.posterPath != null && item.posterPath.length() > 0) {
-                // 官方季详情背景是同一张竖版海报低清放大，但蒙层更重。
-                applySolidScrim(R.attr.holoDetailScrimSolidStrong);
-                imageLoader.load(api.imageUrl(cfg, item.posterPath, 800), cover,
                         api.authorizationHeader(cfg));
             }
             if (item.logoPath != null && item.logoPath.length() > 0) {
@@ -782,33 +489,10 @@ public final class DetailActivity extends HoloActivity {
             }
             return;
         }
-        if (item.backdropPath != null && item.backdropPath.length() > 0) {
-            // 官方背景用原始 backdrop（清晰）+ 左深右浅的横向渐变蒙层
-            imageLoader.load(api.imageUrl(cfg, item.backdropPath, 1600), cover, api.authorizationHeader(cfg));
-            applyGradientScrim();
-        } else if (item.posterPath != null && item.posterPath.length() > 0) {
-            applySolidScrim(R.attr.holoDetailScrimSolid);
-            imageLoader.load(api.imageUrl(cfg, item.posterPath, 800), cover, api.authorizationHeader(cfg));
-        }
         if (item.logoPath != null && item.logoPath.length() > 0) {
-            // 带 w 参数会被转成无 alpha 的 webp（黑底），logo 必须取原图 PNG
-            imageLoader.load(api.imageUrl(cfg, item.logoPath, 0), logo, api.authorizationHeader(cfg));
+            imageLoader.load(api.imageUrl(cfg, item.logoPath, 0), logo,
+                    api.authorizationHeader(cfg));
         }
-    }
-
-    private void applyGradientScrim() {
-        GradientDrawable scrim = new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,
-                new int[]{HoloWidgets.color(this, R.attr.holoDetailScrimStart),
-                        HoloWidgets.color(this, R.attr.holoDetailScrimMiddle),
-                        HoloWidgets.color(this, R.attr.holoDetailScrimSoft),
-                        HoloWidgets.color(this, R.attr.holoDetailScrimEnd)});
-        blurScrim.setBackground(scrim);
-        blurScrim.setVisibility(View.VISIBLE);
-    }
-
-    private void applySolidScrim(int colorAttribute) {
-        blurScrim.setBackgroundColor(HoloWidgets.color(this, colorAttribute));
-        blurScrim.setVisibility(View.VISIBLE);
     }
 
     // ---------------- 详情补齐 ----------------
@@ -823,6 +507,9 @@ public final class DetailActivity extends HoloActivity {
                 }
                 runOnUiThread(new Runnable() {
                     public void run() {
+                        if (isFinishing()) {
+                            return;
+                        }
                         applyHeader();
                         loadImages();
                         loadContent();
@@ -844,13 +531,11 @@ public final class DetailActivity extends HoloActivity {
         }
     }
 
-    // ---------------- 剧集：季卡片 ----------------
+    // ---------------- 剧集：季网格 ----------------
 
     private void loadTvContent() {
-        body.removeAllViews();
-        final TextView label = text("", 40, true, false);
-        body.addView(label, lp(ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT, 0, px(32)));
+        final TextView label = (TextView) findViewById(R.id.detail_episode_header);
+        label.setVisibility(View.VISIBLE);
         label.setText(item.seasonCount > 0
                 ? getString(R.string.seasons_label, item.seasonCount) : "");
 
@@ -901,6 +586,9 @@ public final class DetailActivity extends HoloActivity {
                 final int epFinal = continueEp;
                 runOnUiThread(new Runnable() {
                     public void run() {
+                        if (isFinishing()) {
+                            return;
+                        }
                         seasons = seasonsFinal;
                         currentEpisode = playableFinal;
                         currentEpNumber = epFinal;
@@ -938,145 +626,21 @@ public final class DetailActivity extends HoloActivity {
     }
 
     private void renderSeasonGrid() {
-        body.removeAllViews();
-        TextView label = text(item.seasonCount > 0
-                ? getString(R.string.seasons_label, item.seasonCount) : "", 32, true, false);
-        body.addView(label, lp(ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT, 0, px(32)));
-
-        LinearLayout grid = new LinearLayout(this);
-        grid.setOrientation(LinearLayout.VERTICAL);
-        grid.setClipChildren(false);
-        grid.setClipToPadding(false);
-        body.addView(grid, lp(ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT, 0, px(32)));
-
-        LinearLayout row = null;
-        for (int i = 0; i < seasons.size(); i++) {
-            if (i % CARD_COLUMNS == 0) {
-                row = new LinearLayout(this);
-                row.setOrientation(LinearLayout.HORIZONTAL);
-                row.setClipChildren(false);
-                row.setClipToPadding(false);
-                grid.addView(row, lp(ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.WRAP_CONTENT, 0, i == 0 ? 0 : px(28)));
-            }
-            View card = buildSeasonCard(seasons.get(i), i == 0);
-            row.addView(card, lp(px(CARD_W), ViewGroup.LayoutParams.WRAP_CONTENT,
-                    i % CARD_COLUMNS == 0 ? 0 : px(CARD_GAP), 0));
-        }
+        TextView label = (TextView) findViewById(R.id.detail_episode_header);
+        label.setVisibility(View.VISIBLE);
+        label.setText(item.seasonCount > 0
+                ? getString(R.string.seasons_label, item.seasonCount) : "");
+        episodeGrid.setChoiceMode(GridView.CHOICE_MODE_NONE);
+        episodeGrid.setNumColumns(3);
+        episodeGrid.setAdapter(new SeasonAdapter(seasons));
+        episodeGrid.setVisibility(View.VISIBLE);
+        configureGridHeight(episodeGrid, 3);
         appendCastSection();
-    }
-
-    private View buildSeasonCard(final MediaItem season, final boolean first) {
-        final LinearLayout card = new LinearLayout(this);
-        card.setOrientation(LinearLayout.VERTICAL);
-        card.setFocusable(true);
-        card.setClickable(true);
-        card.setClipChildren(false);
-        card.setClipToPadding(false);
-        HoloWidgets.setBackground(card, R.attr.holoCardBackground);
-        int padding = px(12);
-        card.setPadding(padding, padding, padding, padding);
-        int posterWidth = px(CARD_W) - 2 * padding;
-        int posterHeight = Math.round(posterWidth * CARD_POSTER_H / (float) CARD_W);
-
-        RoundedClipLayout clip = new RoundedClipLayout(this, px(8));
-        clip.setClipChildren(false);
-        ImageView poster = new ImageView(this);
-        poster.setScaleType(ImageView.ScaleType.CENTER_CROP);
-        clip.addView(poster, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        if (season.posterPath != null && season.posterPath.length() > 0) {
-            imageLoader.load(api.imageUrl(cfg, season.posterPath, 400), poster, api.authorizationHeader(cfg));
-        }
-        card.addView(clip, new LinearLayout.LayoutParams(posterWidth, posterHeight));
-
-        if (season.voteAverage > 0) {
-            // 官方评分是左上角一块深色圆角底 + 金色数字（约 62×44，内缩 10）。
-            TextView score = HoloWidgets.badge(this,
-                    String.format(Locale.US, "%.1f", season.voteAverage));
-            score.setTextSize(TypedValue.COMPLEX_UNIT_PX, px(36));
-            score.setPadding(px(8), 0, px(8), 0);
-            FrameLayout.LayoutParams sp = new FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, px(44));
-            sp.leftMargin = px(10);
-            sp.topMargin = px(10);
-            clip.addView(score, sp);
-        }
-        String quality = qualityLabel(season);
-        if (quality.length() > 0) {
-            TextView badge = HoloWidgets.badge(this, quality);
-            badge.setTextSize(TypedValue.COMPLEX_UNIT_PX, px(20));
-            badge.setPadding(px(8), 0, px(8), 0);
-            FrameLayout.LayoutParams bp = new FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, px(34));
-            bp.gravity = Gravity.RIGHT | Gravity.BOTTOM;
-            bp.rightMargin = px(12);
-            bp.bottomMargin = px(12);
-            clip.addView(badge, bp);
-        }
-
-        String title = season.seasonCount > 0
-                ? getString(R.string.season_label, season.seasonCount)
-                : (season.title == null ? "" : season.title);
-        card.addView(text(title, 30, true, false), lp(ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT, 0, px(13)));
-        card.addView(text(seasonSubtitle(season), 26, false, false), lp(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
-                0, px(6)));
-
-        card.setOnFocusChangeListener(new View.OnFocusChangeListener() {
-            public void onFocusChange(View v, boolean hasFocus) {
-                setGridFocused(hasFocus);
-                if (hasFocus) {
-                    ensureVisible(card);
-                }
-            }
-        });
-        card.setOnClickListener(new View.OnClickListener() {
-            public void onClick(View v) {
-                openDetail(season);
-            }
-        });
-        return card;
-    }
-
-    private String seasonSubtitle(MediaItem season) {
-        StringBuilder sb = new StringBuilder();
-        if (season.episodeCount > 0) {
-            sb.append(getString(R.string.episodes_label, season.episodeCount));
-        }
-        if (season.year != null && season.year.length() >= 4) {
-            if (sb.length() > 0) {
-                sb.append(" · ");
-            }
-            sb.append(season.year.substring(0, 4));
-        }
-        return sb.toString();
-    }
-
-    private String qualityLabel(MediaItem m) {
-        List<String> labels = QualityBadges.from(m.resolutions);
-        if (!labels.isEmpty()) {
-            return labels.get(0);
-        }
-        if (m.height >= 2160) {
-            return "4K";
-        }
-        if (m.height >= 1080) {
-            return "1080";
-        }
-        if (m.height >= 720) {
-            return "720";
-        }
-        return "";
     }
 
     // ---------------- 季：选集 ----------------
 
     private void loadSeasonContent() {
-        body.removeAllViews();
         new Thread(new Runnable() {
             public void run() {
                 List<MediaItem> eps = new ArrayList<MediaItem>();
@@ -1105,6 +669,9 @@ public final class DetailActivity extends HoloActivity {
                 final int curFinal = cur;
                 runOnUiThread(new Runnable() {
                     public void run() {
+                        if (isFinishing()) {
+                            return;
+                        }
                         episodes = epsFinal;
                         currentEpisode = playableFinal;
                         currentEpNumber = curFinal;
@@ -1117,339 +684,137 @@ public final class DetailActivity extends HoloActivity {
     }
 
     private void renderSeasonBody() {
-        body.removeAllViews();
-        firstEpisodeView = null;
-        episodeViews.clear();
-
-        LinearLayout header = new LinearLayout(this);
-        header.setOrientation(LinearLayout.HORIZONTAL);
-        header.setGravity(Gravity.CENTER_VERTICAL);
-        TextView label = text("选集", 36, true, false);
-        header.addView(label, new LinearLayout.LayoutParams(0,
-                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        header.addView(buildViewSwitcher(), new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, px(72)));
-        body.addView(header, lp(ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT, 0, px(32)));
-
-        LinearLayout area = new LinearLayout(this);
-        area.setOrientation(LinearLayout.VERTICAL);
-        body.addView(area, lp(ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT, 0, px(28)));
-        if (episodeViewMode == 0) {
-            renderEpisodeNumbers(area);
-        } else {
-            renderEpisodeCards(area);
-        }
-        configureEpisodeGrid();
-        configureEpisodeFocus();
+        TextView header = (TextView) findViewById(R.id.detail_episode_header);
+        header.setVisibility(View.VISIBLE);
+        header.setText("选集");
+        findViewById(R.id.detail_view_cards).setVisibility(View.VISIBLE);
+        findViewById(R.id.detail_view_list).setVisibility(View.VISIBLE);
+        episodeGrid.setVisibility(View.VISIBLE);
+        renderEpisodeCards(episodes);
         appendCastSection();
     }
 
-    private View buildViewSwitcher() {
-        LinearLayout wrap = new LinearLayout(this);
-        wrap.setOrientation(LinearLayout.HORIZONTAL);
-        wrap.setGravity(Gravity.CENTER_VERTICAL);
-        wrap.setPadding(px(4), px(4), px(4), px(4));
-        HoloWidgets.setBackground(wrap, R.attr.holoCardBackground);
-
-        final FrameLayout cardIcon = switcherIcon(android.R.drawable.ic_menu_view, episodeViewMode == 1);
-        final FrameLayout listIcon = switcherIcon(android.R.drawable.ic_menu_agenda, episodeViewMode == 0);
-        cardIcon.setId(R.id.detail_view_cards);
-        listIcon.setId(R.id.detail_view_list);
-        cardIcon.setOnClickListener(new View.OnClickListener() {
-            public void onClick(View v) {
-                if (episodeViewMode != 1) {
-                    episodeViewMode = 1;
-                    renderSeasonBody();
-                }
-            }
-        });
-        listIcon.setOnClickListener(new View.OnClickListener() {
-            public void onClick(View v) {
-                if (episodeViewMode != 0) {
-                    episodeViewMode = 0;
-                    renderSeasonBody();
-                }
-            }
-        });
-        wrap.addView(cardIcon, new LinearLayout.LayoutParams(px(58), px(59)));
-        wrap.addView(listIcon, new LinearLayout.LayoutParams(px(58), px(59)));
-        return wrap;
+    private void renderEpisodeCards(List<MediaItem> values) {
+        episodeGrid.setNumColumns(episodeViewMode == 0 ? 3 : 1);
+        episodeGrid.setChoiceMode(GridView.CHOICE_MODE_SINGLE);
+        episodeGrid.setAdapter(new EpisodeAdapter(values, episodeViewMode == 1));
+        syncEpisodeChoice();
+        configureGridHeight(episodeGrid, episodeViewMode == 0 ? 3 : 1);
     }
 
-    private FrameLayout switcherIcon(int iconRes, final boolean selected) {
-        final FrameLayout box = new FrameLayout(this);
-        box.setFocusable(true);
-        box.setClickable(true);
-        box.setSelected(selected);
-        HoloWidgets.setBackground(box, R.attr.holoImageButtonBackground);
-        final ImageView icon = new ImageView(this);
-        icon.setImageResource(iconRes);
-        icon.setColorFilter(HoloWidgets.color(this, R.attr.holoText));
-        FrameLayout.LayoutParams p = new FrameLayout.LayoutParams(px(38), px(38));
-        p.gravity = Gravity.CENTER;
-        box.addView(icon, p);
-        box.setOnFocusChangeListener(new View.OnFocusChangeListener() {
-            public void onFocusChange(View v, boolean hasFocus) {
-                if (hasFocus) {
-                    setGridFocused(false);
-                }
+    private void syncEpisodeChoice() {
+        if (!(episodeGrid.getAdapter() instanceof EpisodeAdapter)) {
+            return;
+        }
+        EpisodeAdapter adapter = (EpisodeAdapter) episodeGrid.getAdapter();
+        int selected = -1;
+        for (int i = 0; i < adapter.getCount(); i++) {
+            if (DetailState.episodeNumber(adapter.items.get(i), i) == currentEpNumber) {
+                selected = i;
+                break;
             }
-        });
-        return box;
+        }
+        if (selected >= 0) {
+            episodeGrid.setItemChecked(selected, true);
+        } else if (episodeGrid.getCheckedItemPosition() >= 0) {
+            episodeGrid.setItemChecked(episodeGrid.getCheckedItemPosition(), false);
+        }
     }
 
-    private static int episodeViewId(int index) {
-        return EPISODE_VIEW_ID_BASE + index;
-    }
-
-    private void configureEpisodeGrid() {
-        int count = episodeViews.size();
-        for (int i = 0; i < count; i++) {
-            final int index = i;
-            final View current = episodeViews.get(i);
-            current.setOnKeyListener(new View.OnKeyListener() {
-                public boolean onKey(View v, int keyCode, KeyEvent event) {
-                    if (event.getAction() != KeyEvent.ACTION_DOWN) {
-                        return false;
+    private void configureGridHeight(final GridView grid, final int columns) {
+        final BaseAdapter adapter = (BaseAdapter) grid.getAdapter();
+        grid.getViewTreeObserver().addOnGlobalLayoutListener(
+                new ViewTreeObserver.OnGlobalLayoutListener() {
+                    public void onGlobalLayout() {
+                        ViewTreeObserver observer = grid.getViewTreeObserver();
+                        if (!observer.isAlive()) {
+                            return;
+                        }
+                        if (grid.getAdapter() != adapter) {
+                            observer.removeOnGlobalLayoutListener(this);
+                            return;
+                        }
+                        if (grid.getWidth() <= 0
+                                || (grid.getCount() > 0 && grid.getChildCount() == 0)) {
+                            return;
+                        }
+                        observer.removeOnGlobalLayoutListener(this);
+                        int count = grid.getCount();
+                        int rows = (count + columns - 1) / columns;
+                        int rowHeight = count == 0 ? 0 : grid.getChildAt(0).getHeight();
+                        int spacing = grid.getVerticalSpacing();
+                        int height = rows * rowHeight + Math.max(0, rows - 1) * spacing
+                                + grid.getPaddingTop() + grid.getPaddingBottom();
+                        ViewGroup.LayoutParams lp = grid.getLayoutParams();
+                        lp.height = height;
+                        grid.setLayoutParams(lp);
                     }
-                    int direction = HoloFocus.direction(keyCode);
-                    if (direction < 0) {
-                        return false;
-                    }
-                    int target = GridNavigation.moveWithoutRowWrap(index, episodeViews.size(),
-                            DetailState.episodeColumns(episodeViewMode, episodeViews.size(), EPISODE_COLUMNS),
-                            direction);
-                    View destination = v;
-                    if (target >= 0) {
-                        destination = episodeViews.get(target);
-                    } else if (direction == GridNavigation.UP) {
-                        destination = playPill;
-                    } else if (direction == GridNavigation.DOWN) {
-                        destination = firstCastView;
-                    }
-                    return HoloFocus.requestFocus(destination);
-                }
-            });
+                });
+    }
+
+    private final class EpisodeAdapter extends BaseAdapter {
+        private final List<MediaItem> items;
+        private final boolean listMode;
+        EpisodeAdapter(List<MediaItem> items, boolean listMode) {
+            this.items = items;
+            this.listMode = listMode;
+        }
+        public int getCount() { return items.size(); }
+        public Object getItem(int position) { return items.get(position); }
+        public long getItemId(int position) { return position; }
+        public int getViewTypeCount() { return 2; }
+        public int getItemViewType(int position) { return listMode ? 1 : 0; }
+        public View getView(int position, View convertView, ViewGroup parent) {
+            int layout = listMode ? R.layout.item_episode_list : R.layout.item_episode;
+            View row = convertView == null
+                    ? LayoutInflater.from(DetailActivity.this).inflate(layout, parent, false)
+                    : convertView;
+            final MediaItem episode = items.get(position);
+            ImageView image = (ImageView) row.findViewById(R.id.ep_image);
+            imageLoader.clear(image);
+            imageLoader.load(api.imageUrl(cfg, episode.posterPath, 400), image,
+                    api.authorizationHeader(cfg));
+            int number = DetailState.episodeNumber(episode, position);
+            String title = getString(R.string.episode_label, number) + " · " + episode.displayTitle();
+            ((TextView) row.findViewById(R.id.ep_title)).setText(title);
+            TextView rating = (TextView) row.findViewById(R.id.ep_rating);
+            rating.setVisibility(episode.voteAverage > 0 ? View.VISIBLE : View.INVISIBLE);
+            rating.setText(episode.voteAverage > 0
+                    ? String.format(java.util.Locale.US, "%.1f", episode.voteAverage) : "");
+            row.setActivated(episodeGrid.isItemChecked(position));
+            return row;
         }
     }
 
-    private void configureEpisodeFocus() {
-        View activeView = findViewById(episodeViewMode == 1
-                ? R.id.detail_view_cards : R.id.detail_view_list);
-        configureActionFocus(activeView);
-        View cardView = findViewById(R.id.detail_view_cards);
-        View listView = findViewById(R.id.detail_view_list);
-        if (cardView != null) {
-            cardView.setNextFocusLeftId(HoloFocus.focusId(watchButton, cardView));
-            cardView.setNextFocusRightId(HoloFocus.focusId(listView, cardView));
-            cardView.setNextFocusDownId(HoloFocus.focusId(firstEpisodeView, cardView));
+    private final class SeasonAdapter extends BaseAdapter {
+        private final List<MediaItem> items;
+        SeasonAdapter(List<MediaItem> items) { this.items = items; }
+        public int getCount() { return items.size(); }
+        public Object getItem(int position) { return items.get(position); }
+        public long getItemId(int position) { return position; }
+        public View getView(int position, View convertView, ViewGroup parent) {
+            View row = convertView == null
+                    ? LayoutInflater.from(DetailActivity.this).inflate(R.layout.item_episode, parent, false)
+                    : convertView;
+            final MediaItem season = items.get(position);
+            ImageView image = (ImageView) row.findViewById(R.id.ep_image);
+            imageLoader.clear(image);
+            imageLoader.load(api.imageUrl(cfg, season.posterPath, 400), image,
+                    api.authorizationHeader(cfg));
+            String title = season.seasonCount > 0
+                    ? getString(R.string.season_label, season.seasonCount) : season.displayTitle();
+            ((TextView) row.findViewById(R.id.ep_title)).setText(title);
+            TextView rating = (TextView) row.findViewById(R.id.ep_rating);
+            rating.setVisibility(season.voteAverage > 0 ? View.VISIBLE : View.INVISIBLE);
+            rating.setText(season.voteAverage > 0
+                    ? String.format(java.util.Locale.US, "%.1f", season.voteAverage) : "");
+            return row;
         }
-        if (listView != null) {
-            listView.setNextFocusLeftId(HoloFocus.focusId(cardView, listView));
-            listView.setNextFocusDownId(HoloFocus.focusId(firstEpisodeView, listView));
-        }
-        if (firstEpisodeView != null) {
-            firstEpisodeView.setNextFocusUpId(HoloFocus.focusId(playPill, firstEpisodeView));
-        }
-    }
-
-    private void configureActionFocus(View activeView) {
-        activeView = HoloFocus.isFocusTarget(activeView) ? activeView : null;
-        boolean favoriteAvailable = HoloFocus.isFocusTarget(collectButton);
-        boolean watchedAvailable = HoloFocus.isFocusTarget(watchButton);
-        View first = favoriteAvailable ? collectButton
-                : watchedAvailable ? watchButton : activeView;
-        View last = watchedAvailable ? watchButton
-                : favoriteAvailable ? collectButton : activeView;
-
-        playPill.setNextFocusRightId(HoloFocus.focusId(first, playPill));
-        playPill.setNextFocusDownId(HoloFocus.focusId(firstEpisodeView, playPill));
-        if (favoriteAvailable) {
-            collectButton.setNextFocusLeftId(HoloFocus.focusId(playPill, collectButton));
-            collectButton.setNextFocusRightId(HoloFocus.focusId(
-                    watchedAvailable ? watchButton : activeView, collectButton));
-            collectButton.setNextFocusDownId(HoloFocus.focusId(firstEpisodeView, collectButton));
-        }
-        if (watchedAvailable) {
-            watchButton.setNextFocusLeftId(HoloFocus.focusId(
-                    favoriteAvailable ? collectButton : playPill, watchButton));
-            watchButton.setNextFocusRightId(HoloFocus.focusId(activeView, watchButton));
-            watchButton.setNextFocusDownId(HoloFocus.focusId(firstEpisodeView, watchButton));
-        }
-        if (activeView != null) {
-            activeView.setNextFocusLeftId(HoloFocus.focusId(last != null ? last : playPill, activeView));
-            activeView.setNextFocusDownId(HoloFocus.focusId(firstEpisodeView, activeView));
-        }
-    }
-
-    private void renderEpisodeNumbers(LinearLayout area) {
-        LinearLayout row = null;
-        for (int i = 0; i < episodes.size(); i++) {
-            final MediaItem ep = episodes.get(i);
-            int number = DetailState.episodeNumber(ep, i);
-            if (i % EPISODE_COLUMNS == 0) {
-                row = new LinearLayout(this);
-                row.setOrientation(LinearLayout.HORIZONTAL);
-                area.addView(row, lp(ViewGroup.LayoutParams.WRAP_CONTENT,
-                        ViewGroup.LayoutParams.WRAP_CONTENT, 0, i == 0 ? 0 : px(EP_BTN_GAP)));
-            }
-            final TextView b = text(String.valueOf(number), 30, true, false);
-            b.setId(episodeViewId(i));
-            episodeViews.add(b);
-            b.setGravity(Gravity.CENTER);
-            b.setFocusable(true);
-            b.setClickable(true);
-            HoloWidgets.setBackground(b, R.attr.holoCardBackground);
-            b.setTextColor(HoloWidgets.color(this, R.attr.holoText));
-            b.setSelected(number == currentEpNumber);
-            b.setOnFocusChangeListener(new View.OnFocusChangeListener() {
-                @Override
-                public void onFocusChange(View v, boolean hasFocus) {
-                    setGridFocused(hasFocus);
-                    if (hasFocus) {
-                        ensureVisible(v);
-                    }
-                }
-            });
-            b.setOnClickListener(new View.OnClickListener() {
-                public void onClick(View v) {
-                    openEpisode(ep);
-                }
-            });
-            if (i == 0) {
-                firstEpisodeView = b;
-            }
-            row.addView(b, lp(px(EP_BTN_W), px(EP_BTN_H), i % EPISODE_COLUMNS == 0 ? 0 : px(EP_BTN_GAP), 0));
-        }
-    }
-
-    private void refreshEpisodeSelection() {
-        for (int i = 0; i < episodeViews.size() && i < episodes.size(); i++) {
-            MediaItem episode = episodes.get(i);
-            int number = DetailState.episodeNumber(episode, i);
-            episodeViews.get(i).setSelected(number == currentEpNumber);
-        }
-    }
-
-    private void renderEpisodeCards(LinearLayout area) {
-        android.widget.HorizontalScrollView hs = new android.widget.HorizontalScrollView(this);
-        hs.setHorizontalScrollBarEnabled(false);
-        area.addView(hs, lp(ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT, 0, 0));
-
-        LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        hs.addView(row);
-
-        for (int i = 0; i < episodes.size(); i++) {
-            row.addView(buildEpisodeCard(episodes.get(i), i),
-                    lp(px(EP_CARD_W), ViewGroup.LayoutParams.WRAP_CONTENT,
-                            i == 0 ? 0 : px(EP_CARD_GAP), 0));
-        }
-    }
-
-    private View buildEpisodeCard(final MediaItem ep, int index) {
-        final LinearLayout card = new LinearLayout(this);
-        card.setId(episodeViewId(index));
-        int number = DetailState.episodeNumber(ep, index);
-        card.setSelected(number == currentEpNumber);
-        episodeViews.add(card);
-        card.setOrientation(LinearLayout.VERTICAL);
-        card.setFocusable(true);
-        card.setClickable(true);
-        card.setClipChildren(false);
-        HoloWidgets.setBackground(card, R.attr.holoCardBackground);
-
-        RoundedClipLayout clip = new RoundedClipLayout(this, px(8));
-        ImageView still = new ImageView(this);
-        still.setScaleType(ImageView.ScaleType.CENTER_CROP);
-        clip.addView(still, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        if (ep.posterPath != null && ep.posterPath.length() > 0) {
-            imageLoader.load(api.imageUrl(cfg, ep.posterPath, 600), still, api.authorizationHeader(cfg));
-        }
-        card.addView(clip, new LinearLayout.LayoutParams(px(EP_CARD_W), px(EP_CARD_IMG_H)));
-
-        String quality = qualityLabel(ep);
-        if (quality.length() > 0) {
-            TextView badge = HoloWidgets.badge(this, quality);
-            FrameLayout.LayoutParams bp = new FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            bp.gravity = Gravity.RIGHT | Gravity.BOTTOM;
-            bp.rightMargin = px(12);
-            bp.bottomMargin = px(12);
-            clip.addView(badge, bp);
-        }
-        if (ep.progressPercent > 0) {
-            FrameLayout bar = new FrameLayout(this);
-            HoloWidgets.setBackground(bar, R.attr.holoInputBackground);
-            View fill = new View(this);
-            fill.setBackgroundResource(R.drawable.holo_progress);
-            int fillWidth = Math.round(px(EP_CARD_W - 32) * Math.min(100, ep.progressPercent) / 100f);
-            bar.addView(fill, new FrameLayout.LayoutParams(fillWidth,
-                    ViewGroup.LayoutParams.MATCH_PARENT));
-            FrameLayout.LayoutParams bp = new FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, px(6));
-            bp.gravity = Gravity.BOTTOM;
-            bp.leftMargin = px(16);
-            bp.rightMargin = px(16);
-            bp.bottomMargin = px(12);
-            clip.addView(bar, bp);
-        }
-
-        String name = ep.title == null ? "" : ep.title.trim();
-        if (name.equals(item.title) || name.equals(item.showTitle)) {
-            name = "";
-        }
-        String title = name.length() > 0 ? number + "." + name : "第 " + number + " 集";
-        card.addView(text(title, 32, true, false), lp(ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT, 0, px(12)));
-        if (ep.overview != null && ep.overview.length() > 0) {
-            TextView desc = text(ep.overview, 26, false, false);
-            desc.setMaxLines(2);
-            desc.setEllipsize(android.text.TextUtils.TruncateAt.END);
-            card.addView(desc, lp(ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT, 0, px(6)));
-        }
-
-        card.setOnFocusChangeListener(new View.OnFocusChangeListener() {
-            public void onFocusChange(View v, boolean hasFocus) {
-                setGridFocused(hasFocus);
-                if (hasFocus) {
-                    ensureVisible(card);
-                }
-            }
-        });
-        card.setOnClickListener(new View.OnClickListener() {
-            public void onClick(View v) {
-                openEpisode(ep);
-            }
-        });
-        if (index == 0) {
-            firstEpisodeView = card;
-        }
-        return card;
     }
 
     // ---------------- 电影：字幕 / 音频 ----------------
 
     private void loadMovieContent() {
-        body.removeAllViews();
-        selectorRow = new LinearLayout(this);
-        selectorRow.setOrientation(LinearLayout.HORIZONTAL);
-        selectorRow.setVisibility(View.GONE);
-        body.addView(selectorRow, lp(ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT, 0, px(52)));
-
-        final LinearLayout subtitleBlock = buildDropdown("字幕", true);
-        selectorRow.addView(subtitleBlock, lp(px(DROPDOWN_W),
-                ViewGroup.LayoutParams.WRAP_CONTENT, 0, 0));
-        final LinearLayout audioBlock = buildDropdown("音频", false);
-        selectorRow.addView(audioBlock, lp(px(DROPDOWN_W),
-                ViewGroup.LayoutParams.WRAP_CONTENT, px(80), 0));
-
         new Thread(new Runnable() {
             public void run() {
                 List<SubtitleTrack> subs = new ArrayList<SubtitleTrack>();
@@ -1468,19 +833,15 @@ public final class DetailActivity extends HoloActivity {
                 final List<AudioTrack> audiosFinal = audios;
                 runOnUiThread(new Runnable() {
                     public void run() {
+                        if (isFinishing()) {
+                            return;
+                        }
                         subTracks = subsFinal;
                         audioTracks = audiosFinal;
-                        subtitleBlock.setVisibility(subTracks.isEmpty() ? View.GONE : View.VISIBLE);
-                        audioBlock.setVisibility(audioTracks.isEmpty() ? View.GONE : View.VISIBLE);
-                        selectorRow.setVisibility(subTracks.isEmpty() && audioTracks.isEmpty()
-                                ? View.GONE : View.VISIBLE);
+                        subValue.setVisibility(subTracks.isEmpty() ? View.GONE : View.VISIBLE);
+                        audioValue.setVisibility(audioTracks.isEmpty() ? View.GONE : View.VISIBLE);
                         refreshSubtitleValue();
                         refreshAudioValue();
-                        if (!subTracks.isEmpty()) {
-                            playPill.setNextFocusDownId(subtitleBlock.getId());
-                        } else if (!audioTracks.isEmpty()) {
-                            playPill.setNextFocusDownId(audioBlock.getId());
-                        }
                         appendCastSection();
                     }
                 });
@@ -1488,51 +849,7 @@ public final class DetailActivity extends HoloActivity {
         }, "fntv-tracks").start();
     }
 
-    private LinearLayout buildDropdown(String labelText, final boolean subtitle) {
-        LinearLayout block = new LinearLayout(this);
-        block.setOrientation(LinearLayout.VERTICAL);
-        block.setId(subtitle ? R.id.detail_subtitle_dropdown : R.id.detail_audio_dropdown);
-        block.addView(text(labelText, 36, false, false));
-
-        final LinearLayout box = new LinearLayout(this);
-        box.setOrientation(LinearLayout.HORIZONTAL);
-        box.setGravity(Gravity.CENTER_VERTICAL);
-        box.setFocusable(true);
-        box.setClickable(true);
-        box.setPadding(px(24), 0, px(24), 0);
-        HoloWidgets.setBackground(box, R.attr.holoInputBackground);
-        final TextView value = text(subtitle ? "关闭" : "", 36, true, false);
-        box.addView(value, new LinearLayout.LayoutParams(0,
-                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        TextView arrow = text("▾", 36, false, false);
-        arrow.setGravity(Gravity.CENTER);
-        box.addView(arrow, new LinearLayout.LayoutParams(px(36), px(37)));
-        if (subtitle) {
-            subValue = value;
-        } else {
-            audioValue = value;
-        }
-        box.setOnFocusChangeListener(new View.OnFocusChangeListener() {
-            public void onFocusChange(View v, boolean hasFocus) {
-                if (hasFocus) {
-                    setGridFocused(false);
-                }
-            }
-        });
-        box.setOnClickListener(new View.OnClickListener() {
-            public void onClick(View v) {
-                showTrackDialog(subtitle);
-            }
-        });
-        block.addView(box, lp(ViewGroup.LayoutParams.MATCH_PARENT,
-                px(DROPDOWN_H), 0, px(20)));
-        return block;
-    }
-
     private void refreshSubtitleValue() {
-        if (subValue == null) {
-            return;
-        }
         int chosenIndex = DetailState.subtitleDialogIndex(subTracks, item.subtitleGuid) - 1;
         if (chosenIndex >= 0) {
             SubtitleTrack chosen = subTracks.get(chosenIndex);
@@ -1543,9 +860,6 @@ public final class DetailActivity extends HoloActivity {
     }
 
     private void refreshAudioValue() {
-        if (audioValue == null) {
-            return;
-        }
         int chosenIndex = DetailState.audioTrackIndex(audioTracks, item.audioGuid);
         AudioTrack chosen = chosenIndex >= 0 ? audioTracks.get(chosenIndex) : null;
         audioValue.setText(chosen == null ? "" : chipName(chosen.title, chosen.language));
@@ -1583,69 +897,43 @@ public final class DetailActivity extends HoloActivity {
     }
 
     private void showTrackDialog(final boolean subtitle) {
-        List<String> labels = new ArrayList<String>();
+        final List<String> labels = new ArrayList<String>();
+        final List<String> guids = new ArrayList<String>();
         if (subtitle) {
             labels.add("关闭");
-            for (int i = 0; i < subTracks.size(); i++) {
-                labels.add(trackName(subTracks.get(i).title, subTracks.get(i).language));
+            guids.add("");
+            for (SubtitleTrack track : subTracks) {
+                labels.add(track.displayName());
+                guids.add(track.guid);
             }
         } else {
-            for (int i = 0; i < audioTracks.size(); i++) {
-                labels.add(trackName(audioTracks.get(i).title, audioTracks.get(i).language));
+            for (AudioTrack track : audioTracks) {
+                labels.add(trackName(track.title, track.language));
+                guids.add(track.guid);
             }
         }
-        if (labels.isEmpty()) {
-            return;
-        }
-        final AlertDialog dialog = new AlertDialog.Builder(UiScale.dialogContext(this))
-                .setTitle(subtitle ? "字幕" : "音频")
-                .setNegativeButton(R.string.cancel, null)
-                .create();
-        LinearLayout options = new LinearLayout(this);
-        options.setOrientation(LinearLayout.VERTICAL);
-        int selectedIndex = subtitle
+        if (labels.isEmpty()) return;
+        int selected = subtitle
                 ? DetailState.subtitleDialogIndex(subTracks, item.subtitleGuid)
                 : DetailState.audioTrackIndex(audioTracks, item.audioGuid);
-        final int selectedFocusIndex = selectedIndex;
-        for (int i = 0; i < labels.size(); i++) {
-            final int index = i;
-            final TextView option = text(labels.get(i), 36, true, false);
-            option.setFocusable(true);
-            option.setClickable(true);
-            option.setSelected(index == selectedIndex);
-            option.setPadding(px(32), px(24), px(32), px(24));
-            HoloWidgets.setBackground(option, R.attr.holoRowBackground);
-            option.setOnClickListener(new View.OnClickListener() {
-                public void onClick(View v) {
-                    if (subtitle) {
-                        if (index == 0) {
-                            item.subtitleGuid = "";
-                        } else {
-                            item.subtitleGuid = subTracks.get(index - 1).guid;
-                        }
-                        refreshSubtitleValue();
-                    } else {
-                        item.audioGuid = audioTracks.get(index).guid;
-                        refreshAudioValue();
-                    }
-                    v.setSelected(true);
-                    dialog.dismiss();
-                }
-            });
-            options.addView(option, new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, px(112)));
-        }
-        ScrollView scroll = new ScrollView(this);
-        scroll.addView(options, new ScrollView.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        dialog.setView(scroll);
-        dialog.setOnShowListener(new DialogInterface.OnShowListener() {
-            public void onShow(DialogInterface ignored) {
-                UiScale.wrapDialog(dialog);
-                options.getChildAt(selectedFocusIndex >= 0 ? selectedFocusIndex : 0).requestFocus();
-            }
-        });
-        dialog.show();
+        final int checked = Math.max(0, selected);
+        new AlertDialog.Builder(this)
+                .setTitle(subtitle ? R.string.subtitle : R.string.audio)
+                .setSingleChoiceItems(labels.toArray(new String[labels.size()]), checked,
+                        new DialogInterface.OnClickListener() {
+                            public void onClick(DialogInterface dialog, int which) {
+                                if (subtitle) {
+                                    item.subtitleGuid = guids.get(which);
+                                    refreshSubtitleValue();
+                                } else {
+                                    item.audioGuid = guids.get(which);
+                                    refreshAudioValue();
+                                }
+                                dialog.dismiss();
+                            }
+                        })
+                .setNegativeButton(R.string.cancel, null)
+                .show();
     }
 
     // ---------------- 状态与跳转 ----------------
@@ -1661,6 +949,13 @@ public final class DetailActivity extends HoloActivity {
         refreshWatchedFromServer();
         refreshCollectIcon();
         refreshWatchIcon();
+    }
+
+    private void refreshEpisodeSelection() {
+        if (episodeGrid != null && episodeGrid.getAdapter() != null) {
+            ((BaseAdapter) episodeGrid.getAdapter()).notifyDataSetChanged();
+            syncEpisodeChoice();
+        }
     }
 
     private void refreshFavoriteFromServer() {
@@ -1802,177 +1097,62 @@ public final class DetailActivity extends HoloActivity {
         startActivity(i);
     }
 
-    // ---------------- 演职人员（官方 item_actor 横向行） ----------------
+    // ---------------- 演职人员 ----------------
 
-    /**
-     * 官方详情页底部「演职人员」：标题 32sp + 横向可滚动头像行。
-     * item_actor 规格：200 宽、200×200 正圆头像（1px 白边）、姓名 28sp、角色 24sp。
-     */
     private void appendCastSection() {
-        if (isLive() || item == null || item.guid == null || item.guid.length() == 0) {
-            return;
-        }
-        firstCastView = null;
-        castViews.clear();
-        final LinearLayout section = new LinearLayout(this);
-        section.setOrientation(LinearLayout.VERTICAL);
-        section.setVisibility(View.GONE);
-        body.addView(section, lp(ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT, 0, px(56)));
-        section.addView(text("演职人员", 32, false, false), lp(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, 0, 0));
-
+        if (isLive() || item == null || item.guid == null || item.guid.length() == 0) return;
+        castGrid.setVisibility(View.GONE);
+        findViewById(R.id.detail_cast_header).setVisibility(View.GONE);
         final String itemGuid = item.guid;
+        final int requestId = ++castRequestId;
         new Thread(new Runnable() {
             public void run() {
                 List<Person> people = new ArrayList<Person>();
                 try {
                     people = api.listPersons(cfg, itemGuid);
                 } catch (Throwable t) {
-                    L.w("DetailActivity", "演职人员读取失败：" + t.getMessage());
+                    L.w("Detail", "演职人员读取失败：" + t.getMessage());
                 }
-                final List<Person> peopleFinal = people;
+                final List<Person> result = people;
                 runOnUiThread(new Runnable() {
                     public void run() {
-                        if (peopleFinal.isEmpty() || isFinishing() || section.getParent() == null) {
-                            return;
-                        }
-                        fillCastSection(section, peopleFinal);
-                        section.setVisibility(View.VISIBLE);
-                        configureCastFocus();
+                        if (isFinishing() || requestId != castRequestId
+                                || !itemGuid.equals(item.guid) || result.isEmpty()) return;
+                        ((TextView) findViewById(R.id.detail_cast_header)).setText("演职人员");
+                        findViewById(R.id.detail_cast_header).setVisibility(View.VISIBLE);
+                        castGrid.setAdapter(new PersonAdapter(result));
+                        castGrid.setVisibility(View.VISIBLE);
+                        configureGridHeight(castGrid, 4);
                     }
                 });
             }
         }, "fntv-persons").start();
     }
 
-    private void fillCastSection(LinearLayout section, List<Person> people) {
-        android.widget.HorizontalScrollView scroll =
-                new android.widget.HorizontalScrollView(this);
-        scroll.setHorizontalScrollBarEnabled(false);
-        scroll.setClipChildren(false);
-        LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        scroll.addView(row, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        section.addView(scroll, lp(ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT, 0, px(24)));
-        for (int i = 0; i < people.size(); i++) {
-            row.addView(buildPersonCard(people.get(i), i), lp(px(200),
-                    ViewGroup.LayoutParams.WRAP_CONTENT, i == 0 ? 0 : px(24), 0));
-        }
-    }
-
-    private void configureCastFocus() {
-        for (int i = 0; i < castViews.size(); i++) {
-            View current = castViews.get(i);
-            View left = i > 0 ? castViews.get(i - 1) : current;
-            View right = i + 1 < castViews.size() ? castViews.get(i + 1) : current;
-            View up = firstEpisodeView != null ? firstEpisodeView : current;
-            current.setNextFocusLeftId(HoloFocus.focusId(left, current));
-            current.setNextFocusRightId(HoloFocus.focusId(right, current));
-            current.setNextFocusUpId(HoloFocus.focusId(up, current));
-            current.setNextFocusDownId(HoloFocus.focusId(current, current));
-        }
-    }
-
-    private View buildPersonCard(final Person p, final int index) {
-        final LinearLayout card = new LinearLayout(this);
-        card.setId(CAST_VIEW_ID_BASE + index);
-        castViews.add(card);
-        if (index == 0) {
-            firstCastView = card;
-        }
-        card.setOrientation(LinearLayout.VERTICAL);
-        card.setGravity(Gravity.CENTER_HORIZONTAL);
-        card.setFocusable(true);
-        card.setClickable(true);
-        HoloWidgets.setBackground(card, R.attr.holoCardBackground);
-
-        final CircleClipImageView avatar = new CircleClipImageView(this);
-        avatar.setScaleType(ImageView.ScaleType.CENTER_CROP);
-        avatar.setImageResource(R.drawable.default_img_person);
-        if (p.profilePath != null && p.profilePath.length() > 0) {
-            imageLoader.load(api.imageUrl(cfg, p.profilePath, 200), avatar, api.authorizationHeader(cfg));
-        }
-        card.addView(avatar, new LinearLayout.LayoutParams(px(200), px(200)));
-
-        TextView name = text(p.name == null ? "" : p.name, 28, true, false);
-        name.setGravity(Gravity.CENTER);
-        name.setSingleLine(true);
-        name.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        card.addView(name, lp(px(200), ViewGroup.LayoutParams.WRAP_CONTENT, 0, px(20)));
-
-        TextView role = text(p.role == null ? "" : p.role, 24, false, false);
-        role.setGravity(Gravity.CENTER);
-        role.setSingleLine(true);
-        role.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        card.addView(role, lp(px(200), ViewGroup.LayoutParams.WRAP_CONTENT, 0, px(4)));
-
-        card.setOnFocusChangeListener(new View.OnFocusChangeListener() {
-            public void onFocusChange(View v, boolean hasFocus) {
-                if (hasFocus) {
-                    setGridFocused(false);
-                    ensureVisible(card);
-                }
+    private final class PersonAdapter extends BaseAdapter {
+        private final List<Person> items;
+        PersonAdapter(List<Person> items) { this.items = items; }
+        public int getCount() { return items.size(); }
+        public Object getItem(int position) { return items.get(position); }
+        public long getItemId(int position) { return position; }
+        public View getView(int position, View convertView, ViewGroup parent) {
+            View row = convertView == null
+                    ? LayoutInflater.from(DetailActivity.this).inflate(R.layout.item_person, parent, false)
+                    : convertView;
+            final Person person = items.get(position);
+            ImageView image = (ImageView) row.findViewById(R.id.person_image);
+            imageLoader.clear(image);
+            image.setImageResource(R.drawable.default_img_person);
+            if (person.profilePath != null && person.profilePath.length() > 0) {
+                imageLoader.load(api.imageUrl(cfg, person.profilePath, 200), image,
+                        api.authorizationHeader(cfg));
             }
-        });
-        card.setOnKeyListener(new View.OnKeyListener() {
-            public boolean onKey(View v, int keyCode, KeyEvent event) {
-                if (event.getAction() != KeyEvent.ACTION_DOWN) {
-                    return false;
-                }
-                int direction = HoloFocus.direction(keyCode);
-                if (direction < 0) {
-                    return false;
-                }
-                View target = v;
-                if (direction == GridNavigation.LEFT) {
-                    target = index > 0 ? castViews.get(index - 1) : v;
-                } else if (direction == GridNavigation.RIGHT) {
-                    target = index + 1 < castViews.size() ? castViews.get(index + 1) : v;
-                } else if (direction == GridNavigation.UP) {
-                    target = firstEpisodeView;
-                }
-                return HoloFocus.requestFocus(target);
-            }
-        });
-        card.setOnClickListener(new View.OnClickListener() {
-            public void onClick(View v) {
-                PersonDetailActivity.start(DetailActivity.this, p);
-            }
-        });
-        return card;
-    }
-
-    // ---------------- 焦点辅助 ----------------
-
-    private void setGridFocused(boolean focused) {
-        gridFocused = focused;
-    }
-
-    private void ensureVisible(View v) {
-        v.post(new Runnable() {
-            public void run() {
-                View target = v;
-                int[] a = new int[2];
-                target.getLocationOnScreen(a);
-                int[] b = new int[2];
-                scroll.getLocationOnScreen(b);
-                int sTop = b[1];
-                int sBottom = b[1] + scroll.getHeight();
-                int top = a[1];
-                int bottom = top + target.getHeight();
-                int delta = 0;
-                if (bottom > sBottom - px(40)) {
-                    delta = bottom - sBottom + px(140);
-                } else if (top < sTop + px(100)) {
-                    delta = top - sTop - px(140);
-                }
-                if (delta != 0) {
-                    scroll.smoothScrollBy(0, delta);
-                }
-            }
-        });
+            ((TextView) row.findViewById(R.id.person_name)).setText(person.name);
+            ((TextView) row.findViewById(R.id.person_role)).setText(person.role);
+            row.setOnClickListener(new View.OnClickListener() {
+                public void onClick(View v) { PersonDetailActivity.start(DetailActivity.this, person); }
+            });
+            return row;
+        }
     }
 }

@@ -31,7 +31,7 @@ public final class HoloThemeResourceTest {
             }
         }
         assertNotNull("PlayerActivity manifest entry", player);
-        assertEquals("@style/AppTheme.HoloDark", player.getAttribute("android:theme"));
+        assertEquals("@style/PlayerTheme", player.getAttribute("android:theme"));
 
         Document styles = xml(root.resolve("app/src/main/res/values/styles.xml"));
         Element theme = namedElement(styles, "style", "PlayerTheme");

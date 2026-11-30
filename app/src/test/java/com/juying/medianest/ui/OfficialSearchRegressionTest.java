@@ -18,68 +18,20 @@ import javax.xml.parsers.DocumentBuilderFactory;
 
 public final class OfficialSearchRegressionTest {
     @Test
-    public void queryLimitCoversRemoteKeysAndSystemIme() throws Exception {
+    public void searchUsesEditTextSystemImeAndNativeLists() throws Exception {
         String source = activitySource();
-        assertTrue(source.contains("SearchPolicy.append(query, c)"));
-        assertTrue(source.contains("new InputFilter.LengthFilter(SearchPolicy.MAX_QUERY_LENGTH)"));
-        assertTrue(source.contains("imeInput.setFilters("));
-    }
-
-    @Test
-    public void keyboardRightDistinguishesHistoryFromResults() throws Exception {
-        String source = activitySource();
-        String keys = method(source, "public boolean onKey(View v, int keyCode, KeyEvent event)");
-        assertTrue(keys.contains("SearchPolicy.shouldFocusResults("));
-        assertTrue(keys.contains("historyPanel.getVisibility() == View.VISIBLE"));
-        assertTrue(keys.contains("resultsPanel.getVisibility() == View.VISIBLE"));
-        assertTrue(keys.contains("focusResult(0)"));
-    }
-
-    @Test
-    public void resultFocusRestoresFocusAfterSelectionAndConsumesRetries() throws Exception {
-        String source = activitySource();
-        String focus = method(source, "private boolean focusResult(final int position, final int attempt)");
-        int lookup = focus.indexOf("resultsGrid.getChildCount()");
-        int request = focus.indexOf("child.requestFocus()");
-        int selection = focus.indexOf("resultsGrid.setSelection(position)");
-        int refocus = focus.indexOf("resultsGrid.post(", selection);
-        assertTrue("Visible children must be focused before GridView selection can reclaim focus",
-                lookup >= 0 && request > lookup && selection > request);
-        assertTrue("Focus must be restored after selection layout", refocus > selection);
-
-        int retry = focus.indexOf("if (attempt < 3)");
-        int scheduled = focus.indexOf("resultsGrid.post(", retry);
-        int consumed = focus.indexOf("return true;", scheduled);
-        assertTrue("A scheduled focus retry must consume the key so GridView cannot race selection",
-                retry >= 0 && scheduled > retry && consumed > scheduled);
-
-        assertTrue("Search result rows must not wrap focus at horizontal edges",
-                source.contains("GridNavigation.moveWithoutRowWrap(pos, results.size(), columns, direction)"));
-        assertTrue("A failed result move must not be consumed",
-                source.contains("return focusResult(next);"));
-        assertFalse("Result movement must not unconditionally consume failed focus",
-                source.contains("focusResult(next);\n                    return true;"));
-    }
-
-    @Test
-    public void missingPosterClearsRecycledImageStateAndUsesHoloSurface() throws Exception {
-        String source = activitySource();
-        String adapter = method(source, "public View getView(int position, View convertView, ViewGroup parent)");
-        assertTrue(adapter.contains("imageLoader.clear(image);"));
-        assertFalse(adapter.contains("official_video_placeholder"));
-        assertTrue(adapter.contains("imageLoader.load("));
-
-        String loader = source(projectRoot().resolve(
-                "app/src/main/java/com/juying/medianest/ui/ImageLoader.java"));
-        String clear = method(loader, "public void clear(final ImageView iv)");
-        assertTrue(clear.contains("iv.setTag(null);"));
-        assertTrue(clear.contains("iv.setImageDrawable(null);"));
-
-        Document card = xml(projectRoot().resolve("app/src/main/res/layout/card_poster.xml"));
-        NodeList images = card.getElementsByTagName("ImageView");
-        assertTrue(images.getLength() > 0);
-        assertEquals("?attr/holoSurfaceRaised",
-                ((Element) images.item(0)).getAttribute("android:background"));
+        assertTrue(source.contains("extends PlatformActivity"));
+        assertTrue(source.contains("setContentView(R.layout.activity_search_native);"));
+        assertTrue(source.contains("EditText imeInput"));
+        assertTrue(source.contains("InputMethodManager"));
+        assertTrue(source.contains("new TextWatcher()"));
+        assertTrue(source.contains("ListView"));
+        assertTrue(source.contains("GridView"));
+        assertFalse(source.contains("KeyAdapter"));
+        assertFalse(source.contains("search_keyboard"));
+        assertFalse(source.contains("HoloFocus"));
+        assertFalse(source.contains("GridNavigation"));
+        assertFalse(source.contains("HoloWidgets"));
     }
 
     private static String activitySource() throws Exception {

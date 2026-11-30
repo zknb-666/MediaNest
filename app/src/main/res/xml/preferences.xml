@@ -1,0 +1,40 @@
+<PreferenceScreen xmlns:android="http://schemas.android.com/apk/res/android">
+    <PreferenceCategory android:title="播放偏好">
+        <ListPreference
+            android:key="subtitle_lang"
+            android:persistent="false"
+            android:title="首选字幕语言"
+            android:summary="优先下载及使用首选语言的字幕"
+            android:entries="@array/language_entries"
+            android:entryValues="@array/language_values"
+            android:defaultValue="1" />
+        <ListPreference
+            android:key="audio_lang"
+            android:persistent="false"
+            android:title="首选音频语言"
+            android:entries="@array/language_entries"
+            android:entryValues="@array/language_values"
+            android:defaultValue="1" />
+    </PreferenceCategory>
+    <PreferenceCategory android:title="外观">
+        <CheckBoxPreference
+            android:key="score"
+            android:title="显示评分"
+            android:defaultValue="true" />
+        <CheckBoxPreference
+            android:key="resolution"
+            android:title="显示清晰度"
+            android:defaultValue="true" />
+        <CheckBoxPreference
+            android:key="watched"
+            android:title="显示已观看标记"
+            android:defaultValue="false" />
+        <ListPreference
+            android:key="theme"
+            android:persistent="false"
+            android:title="@string/theme_title"
+            android:entries="@array/theme_entries"
+            android:entryValues="@array/theme_values"
+            android:defaultValue="dark" />
+    </PreferenceCategory>
+</PreferenceScreen>

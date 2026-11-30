@@ -7,16 +7,14 @@ import com.juying.medianest.core.util.L;
 
 import android.content.Context;
 import android.content.Intent;
-import android.graphics.Typeface;
 import android.os.Bundle;
-import android.util.TypedValue;
-import android.view.Gravity;
+import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
-import android.widget.FrameLayout;
+import android.widget.ArrayAdapter;
+import android.widget.GridView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
-import android.widget.ScrollView;
 import android.widget.TextView;
 
 import com.juying.medianest.core.util.Json;
@@ -32,16 +30,12 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * 人物详情：按官方 activity_person_detail 复刻。
- *
- * <p>结构：316×474 圆角头像（左）+ 姓名 40 / 原名 24 / 简介 26（右），
- * 下方按职务分节展示作品（官方 as_actor「作为演员」/ producer「作为导演」/
- * screenplay「作为编剧」），作品为 252×378 海报横向列表。
+ * 人物详情：平台 ScrollView 展示头像与人物资料，GridView 展示分组作品。
  *
  * <p>人物接口：GET /person/{guid} 补简介与原名，POST /person/item/list 取作品；
  * NAS 的 person/item/list 不返回逐条职务，因此分节标题取入口带过来的 job。
  */
-public final class PersonDetailActivity extends HoloActivity {
+public final class PersonDetailActivity extends PlatformActivity {
 
     private ServerConfig cfg;
     private MediaUseCases api;
@@ -53,6 +47,7 @@ public final class PersonDetailActivity extends HoloActivity {
     private TextView bioText;
     private ImageView poster;
     private LinearLayout root;
+    private GridView worksGrid;
 
     public static void start(Context context, Person p) {
         Intent i = new Intent(context, PersonDetailActivity.class);
@@ -83,52 +78,14 @@ public final class PersonDetailActivity extends HoloActivity {
     }
 
     private void buildUi() {
-        ScrollView scroll = new ScrollView(this);
-        scroll.setBackgroundColor(HoloWidgets.color(this, R.attr.holoBackground));
-        scroll.setFillViewport(true);
-        scroll.setVerticalScrollBarEnabled(false);
-
-        LinearLayout content = new LinearLayout(this);
-        content.setOrientation(LinearLayout.VERTICAL);
-        content.setPadding(px(80), 0, px(80), px(80));
-        scroll.addView(content, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        setContentView(scroll);
+        setContentView(R.layout.activity_person_native);
+        root = (LinearLayout) findViewById(R.id.person_root);
+        poster = (ImageView) findViewById(R.id.person_poster);
+        nameText = (TextView) findViewById(R.id.person_name);
+        originalText = (TextView) findViewById(R.id.person_original);
+        bioText = (TextView) findViewById(R.id.person_bio);
+        worksGrid = (GridView) findViewById(R.id.person_works);
         enableActionBar(true);
-        installActionBarInset();
-        root = content;
-
-        LinearLayout header = new LinearLayout(this);
-        header.setOrientation(LinearLayout.HORIZONTAL);
-        content.addView(header, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-
-        RoundedClipLayout clip = new RoundedClipLayout(this, px(8));
-        poster = new ImageView(this);
-        poster.setScaleType(ImageView.ScaleType.CENTER_CROP);
-        poster.setImageResource(R.drawable.people_placeholder);
-        clip.addView(poster, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        header.addView(clip, new LinearLayout.LayoutParams(px(316), px(474)));
-
-        LinearLayout info = new LinearLayout(this);
-        info.setOrientation(LinearLayout.VERTICAL);
-        LinearLayout.LayoutParams infoLp = new LinearLayout.LayoutParams(0,
-                ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        infoLp.leftMargin = px(60);
-        infoLp.rightMargin = px(104);
-        header.addView(info, infoLp);
-
-        nameText = text("", 40, true, true);
-        info.addView(nameText, lp(ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT, 0, 0));
-        originalText = text("", 24, false, false);
-        info.addView(originalText, lp(ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT, 0, px(4)));
-        bioText = text("", 26, false, false);
-        bioText.setLineSpacing(px(8), 1f);
-        info.addView(bioText, lp(ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT, 0, px(16)));
     }
 
     private void applyPerson() {
@@ -194,83 +151,42 @@ public final class PersonDetailActivity extends HoloActivity {
     }
 
     private void appendWorks(List<MediaItem> works) {
-        LinearLayout section = new LinearLayout(this);
-        section.setOrientation(LinearLayout.VERTICAL);
-        root.addView(section, lp(ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT, 0, px(56)));
-
-        section.addView(text(person.sectionTitle(), 32, false, false), lp(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, 0, 0));
-
-        android.widget.HorizontalScrollView scroll =
-                new android.widget.HorizontalScrollView(this);
-        scroll.setHorizontalScrollBarEnabled(false);
-        scroll.setClipChildren(false);
-        LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        scroll.addView(row, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        section.addView(scroll, lp(ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT, 0, px(32)));
-
-        for (int i = 0; i < works.size(); i++) {
-            View card = buildWorkCard(works.get(i));
-            row.addView(card, lp(px(252), ViewGroup.LayoutParams.WRAP_CONTENT,
-                    i == 0 ? 0 : px(28), 0));
-            if (i == 0) {
-                card.requestFocus();
-            }
-        }
-    }
-
-    private View buildWorkCard(final MediaItem work) {
-        final LinearLayout card = new LinearLayout(this);
-        card.setOrientation(LinearLayout.VERTICAL);
-        card.setFocusable(true);
-        card.setClickable(true);
-        card.setClipChildren(false);
-        card.setClipToPadding(false);
-        HoloWidgets.setBackground(card, R.attr.holoCardBackground);
-        int padding = px(12);
-        card.setPadding(padding, padding, padding, padding);
-        int posterWidth = px(252) - 2 * padding;
-        int posterHeight = px(378) - 2 * padding;
-
-        RoundedClipLayout clip = new RoundedClipLayout(this, px(8));
-        clip.setClipChildren(false);
-        ImageView cover = new ImageView(this);
-        cover.setScaleType(ImageView.ScaleType.CENTER_CROP);
-        clip.addView(cover, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        if (work.posterPath != null && work.posterPath.length() > 0) {
-            imageLoader.load(api.imageUrl(cfg, work.posterPath, 500), cover, api.authorizationHeader(cfg));
-        }
-
-        card.addView(clip, new LinearLayout.LayoutParams(posterWidth, posterHeight));
-
-        String title = work.title == null ? "" : work.title;
-        if (work.subtitle != null && work.subtitle.length() > 0) {
-            title = work.subtitle + " · " + title;
-        }
-        TextView titleView = text(title, 28, true, false);
-        titleView.setSingleLine(true);
-        titleView.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        card.addView(titleView, lp(ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT, 0, px(13)));
-        TextView metaView = text(workMeta(work), 24, false, false);
-        metaView.setSingleLine(true);
-        metaView.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        card.addView(metaView, lp(ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT, 0, px(6)));
-
-        card.setOnClickListener(new View.OnClickListener() {
-            public void onClick(View v) {
-                Intent i = new Intent(PersonDetailActivity.this, DetailActivity.class);
-                i.putExtra("item", Json.stringify(work.toJson()));
-                startActivity(i);
+        ((TextView) findViewById(R.id.person_works_header)).setText(person.sectionTitle());
+        worksGrid.setAdapter(new ArrayAdapter<MediaItem>(this, R.layout.item_media_grid, works) {
+            public View getView(int position, View convertView, ViewGroup parent) {
+                View row = convertView == null
+                        ? LayoutInflater.from(PersonDetailActivity.this)
+                                .inflate(R.layout.item_media_grid, parent, false)
+                        : convertView;
+                final MediaItem work = getItem(position);
+                ImageView image = (ImageView) row.findViewById(R.id.card_image);
+                imageLoader.clear(image);
+                imageLoader.load(api.imageUrl(cfg, work.posterPath, 500), image,
+                        api.authorizationHeader(cfg));
+                ((TextView) row.findViewById(R.id.card_title)).setText(work.title);
+                ((TextView) row.findViewById(R.id.card_subtitle)).setText(workMeta(work));
+                row.setOnClickListener(new View.OnClickListener() {
+                    public void onClick(View v) {
+                        Intent intent = new Intent(PersonDetailActivity.this, DetailActivity.class);
+                        intent.putExtra("item", Json.stringify(work.toJson()));
+                        startActivity(intent);
+                    }
+                });
+                return row;
             }
         });
-        return card;
+        configureGridHeight(worksGrid, 4, R.dimen.native_card_h);
+    }
+
+    private void configureGridHeight(GridView grid, int columns, int itemHeightRes) {
+        int count = grid.getCount();
+        int rows = (count + columns - 1) / columns;
+        int spacing = (int) (12 * getResources().getDisplayMetrics().density + 0.5f);
+        int height = rows * getResources().getDimensionPixelSize(itemHeightRes)
+                + Math.max(0, rows - 1) * spacing;
+        ViewGroup.LayoutParams params = grid.getLayoutParams();
+        params.height = height;
+        grid.setLayoutParams(params);
     }
 
     private String workMeta(MediaItem work) {
@@ -287,29 +203,4 @@ public final class PersonDetailActivity extends HoloActivity {
         return sb.toString();
     }
 
-    // ---------------- 基础工具 ----------------
-
-    private int px(int design) {
-        return design;
-    }
-
-    private TextView text(String value, int size, boolean primary, boolean bold) {
-        TextView v = new TextView(this);
-        v.setText(value);
-        v.setTextSize(TypedValue.COMPLEX_UNIT_PX, px(size));
-        v.setTextColor(HoloWidgets.color(this,
-                primary ? R.attr.holoText : R.attr.holoTextSecondary));
-        v.setIncludeFontPadding(false);
-        if (bold) {
-            v.setTypeface(Typeface.DEFAULT_BOLD);
-        }
-        return v;
-    }
-
-    private static LinearLayout.LayoutParams lp(int w, int h, int left, int top) {
-        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(w, h);
-        p.leftMargin = left;
-        p.topMargin = top;
-        return p;
-    }
 }

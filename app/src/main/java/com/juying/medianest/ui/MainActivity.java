@@ -12,18 +12,19 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.os.Bundle;
 import android.util.TypedValue;
-import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.BaseAdapter;
 import android.widget.Button;
-import android.widget.FrameLayout;
-import android.widget.HorizontalScrollView;
+import android.widget.GridView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.ProgressBar;
 import android.widget.ScrollView;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import com.juying.medianest.core.model.Capability;
 import com.juying.medianest.ui.ImageLoader;
@@ -46,15 +47,14 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * 首页：原生 ActionBar 顶部 Tabs + 媒体库卡片、继续观看横卡、影片海报网格。
+ * 首页：原生 ActionBar 顶部 Tabs + ScrollView/GridView 原生媒体内容。
  *
- * 遥控器：方向键在系统 LinearLayout 焦点链上移动，OK 由 setOnClickListener + onKeyDown 兜底，
- *        返回键弹确认框，菜单键打开 ActionBar 菜单。焦点态由 Holo 选择器高亮。
+ * 遥控器焦点与选中态由平台控件和主题选择器处理，OK 使用 View 点击；
+ * 返回键先关闭系统弹窗，普通列表页返回首页，首页再确认退出。
  *
- * minSdk=16：内容绘制在共享设计画布上，图片加载走自研 ImageLoader（线程池 + LRU），
- *          无 RecyclerView/Glide 依赖。
+ * minSdk=16：图片加载继续使用 ImageLoader，无 RecyclerView/Glide 依赖。
  */
-public final class MainActivity extends HoloActivity {
+public final class MainActivity extends PlatformActivity {
 
     private static final String[] CAT_KEYS = {"all", "movie", "tv", "live", "other"};
     private static final int[] CAT_LABELS = {
@@ -87,15 +87,8 @@ public final class MainActivity extends HoloActivity {
     private FilterEngine.TagSet filterTags = new FilterEngine.TagSet();
     /** 用户在筛选面板里选中的值；key 为维度 id，值为「全部」时等同于未选。 */
     private Map<String, String> filterSelection = new LinkedHashMap<String, String>();
-    /** 筛选以独立弹窗呈现：方向键只在弹窗内循环，BACK / 「关闭」退出。 */
+    /** 筛选以系统列表弹窗呈现，不持有自绘视图或显式焦点链。 */
     private AlertDialog filterDialog = null;
-    private View filterDialogRoot = null;
-    /** 动态创建的筛选控件没有 XML id，用独立号段分配 id 以建立显式方向键焦点链。 */
-    private int focusIdCounter = 0x10000;
-    private final List<View> filterBarViews = new ArrayList<View>();
-    private final List<View> filterRowFirstViews = new ArrayList<View>();
-    /** 网格/列表页按行收集的卡片，用于建立显式方向键焦点链。 */
-    private final List<List<View>> gridRows = new ArrayList<List<View>>();
     /** null 表示使用该类型的默认排序字段。 */
     private String sortField = null;
     private boolean sortAscending = false;
@@ -108,8 +101,7 @@ public final class MainActivity extends HoloActivity {
         super.onCreate(savedInstanceState);
         restoredCategory = savedInstanceState == null ? null
                 : savedInstanceState.getString(STATE_CATEGORY);
-        setContentView(R.layout.activity_main_holo);
-        installActionBarInset();
+        setContentView(R.layout.activity_main_native);
         store = App.from(this).config();
         contentList = (LinearLayout) findViewById(R.id.content_list);
         contentScroll = (ScrollView) findViewById(R.id.content_scroll);
@@ -367,14 +359,17 @@ public final class MainActivity extends HoloActivity {
         e.commit();
     }
 
-    /** 内容区可用宽度（dp）：画布密度固定为 2，测量值优先，首帧按 1920 设计宽度减去 160px 留白。 */
+    /** 内容区可用宽度（dp）：优先使用原生布局测量值，首帧退回屏幕宽度。 */
     private int contentWidthDp() {
-        int w = contentList.getWidth();
-        if (w <= 0) {
-            w = UiScale.DESIGN_WIDTH - 160;
-        }
-        w -= contentList.getPaddingLeft() + contentList.getPaddingRight();
-        return Math.max(0, Math.round(w / 2f));
+        android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
+        int width = contentList.getWidth();
+        if (width <= 0) width = dm.widthPixels;
+        int available = width - contentList.getPaddingLeft() - contentList.getPaddingRight();
+        return Math.max(0, Math.round(available / dm.density));
+    }
+
+    private int dp(float value) {
+        return Math.round(value * getResources().getDisplayMetrics().density);
     }
 
     private int currentYear() {
@@ -395,180 +390,16 @@ public final class MainActivity extends HoloActivity {
         return false;
     }
 
-    // ---------------- 筛选控件的遥控器支持 ----------------
-
-    /**
-     * 统一给筛选按钮/选项附加：清晰的聚焦背景与描边、聚焦文字色、OK 键确认、独立 id。
-     * 用 OnKeyListener 消费 OK 键（ACTION_UP），避免框架再触发一次 click。
-     */
-    private int attachRemoteFocus(final View v, View.OnClickListener click) {
-        int id = focusIdCounter++;
-        v.setId(id);
-        v.setFocusable(true);
-        // 触摸（含触屏遥控器）后系统进入 touch mode，普通 focusable 的
-        // View 会丢焦点；TV 上必须保持可聚焦，否则方向键无法继续操作筛选控件。
-        v.setFocusableInTouchMode(true);
-        v.setClickable(true);
-        HoloWidgets.setBackground(v, R.attr.holoButtonBackground);
-        v.setSelected(activeForTag(v));
-        v.setOnClickListener(click);
-        v.setOnFocusChangeListener(new View.OnFocusChangeListener() {
-            @Override
-            public void onFocusChange(View view, boolean hasFocus) {
-                if (view instanceof TextView) {
-                    ((TextView) view).setTextColor(hasFocus
-                            ? HoloWidgets.color(view.getContext(), R.attr.holoText)
-                            : HoloWidgets.color(view.getContext(), R.attr.holoTextSecondary));
-                }
-            }
-        });
-        v.setOnKeyListener(new View.OnKeyListener() {
-            public boolean onKey(View view, int keyCode, KeyEvent event) {
-                if (event.getAction() != KeyEvent.ACTION_UP) {
-                    return false;
-                }
-                if (TvKeys.isOk(keyCode)) {
-                    view.performClick();
-                    return true;
-                }
-                // 弹窗式筛选：任何控件上按 BACK 都直接退出筛选，不需要靠方向键切出
-                if (TvKeys.isBack(keyCode) && filterDialog != null) {
-                    dismissFilterDialog();
-                    return true;
-                }
-                return false;
-            }
-        });
-        // focusableInTouchMode 的 View 第一次触摸默认只获焦点、不触发 click，
-        // 这里显式在 ACTION_UP 触发一次，保证触摸/遥控器确认都只执行一次动作。
-        v.setOnTouchListener(new View.OnTouchListener() {
-            public boolean onTouch(View view, android.view.MotionEvent ev) {
-                if (ev.getAction() == android.view.MotionEvent.ACTION_UP) {
-                    view.requestFocus();
-                    view.performClick();
-                }
-                return true;
-            }
-        });
-        return id;
-    }
-
-    /**
-     * 同一行内建立左右焦点链。弹窗内部用 loopEnds=true 自环；筛选栏用 false，
-     * 首尾不设强制目标，系统才能把 LEFT 焦点切回左侧导航、RIGHT 切到海报网格。
-     */
-    private void linkHorizontal(List<View> views, boolean loopEnds) {
-        for (int i = 0; i < views.size(); i++) {
-            View v = views.get(i);
-            if (i > 0) {
-                v.setNextFocusLeftId(views.get(i - 1).getId());
-            } else {
-                v.setNextFocusLeftId(loopEnds ? v.getId() : View.NO_ID);
-            }
-            if (i + 1 < views.size()) {
-                v.setNextFocusRightId(views.get(i + 1).getId());
-            } else {
-                v.setNextFocusRightId(loopEnds ? v.getId() : View.NO_ID);
-            }
-        }
-    }
-
-    /** 弹窗内部：各组第一个选项与底部按钮之间建立上下链，首尾自环（不跨窗口）。 */
-    private void linkDialogFocus() {
-        for (int i = 0; i < filterRowFirstViews.size(); i++) {
-            View v = filterRowFirstViews.get(i);
-            v.setNextFocusUpId(i == 0 ? v.getId() : filterRowFirstViews.get(i - 1).getId());
-            v.setNextFocusDownId(i + 1 < filterRowFirstViews.size()
-                    ? filterRowFirstViews.get(i + 1).getId() : v.getId());
-        }
-    }
-
-    /** 按 tag 判断该选项当前是否为生效条件，供聚焦/失焦时恢复颜色。 */
-    private boolean activeForTag(View v) {
-        Object t = v.getTag();
-        if (!(t instanceof String)) {
-            return false;
-        }
-        String tag = (String) t;
-        if (tag.startsWith("bar:")) {
-            return false;
-        }
-        int c = tag.indexOf(':');
-        if (c <= 0) {
-            return false;
-        }
-        String gid = tag.substring(0, c);
-        String value = tag.substring(c + 1);
-        String cur = filterSelection.get(gid);
-        return ViewRules.ALL.equals(value)
-                ? (cur == null || ViewRules.ALL.equals(cur))
-                : value.equals(cur);
-    }
-
-    /** 弹窗内改选条件后，原地刷新所有选项的 ✓ 与颜色，不重建弹窗。 */
-    private void updateDialogSelections() {
-        if (filterDialogRoot == null) {
-            return;
-        }
-        updateSelectionView(filterDialogRoot);
-    }
-
-    private void updateSelectionView(View v) {
-        if (v instanceof TextView && v.getTag() instanceof String
-                && !((String) v.getTag()).startsWith("bar:")) {
-            String tag = (String) v.getTag();
-            int c = tag.indexOf(':');
-            if (c > 0) {
-                String value = tag.substring(c + 1);
-                boolean active = activeForTag(v);
-                ((TextView) v).setText(active ? "✓ " + value : value);
-                if (!v.hasFocus()) {
-                    ((TextView) v).setTextColor(HoloWidgets.color(v.getContext(),
-                            R.attr.holoTextSecondary));
-                }
-                v.setSelected(active);
-            }
-        }
-        if (v instanceof ViewGroup) {
-            ViewGroup g = (ViewGroup) v;
-            for (int i = 0; i < g.getChildCount(); i++) {
-                updateSelectionView(g.getChildAt(i));
-            }
-        }
-    }
+    // ---------------- 内容渲染 ----------------
 
     /** 不重新请求网络、只按当前筛选/排序/布局偏好重绘内容区。 */
     private void refreshContent() {
-        // 内容区会整体重建，先记下当前焦点控件的 tag，重建后把焦点还回去
-        View focused = getCurrentFocus();
-        final Object anchor = focused == null ? null : focused.getTag();
         if ("favorite".equals(currentCategory)) {
             renderFavorite();
         } else {
             renderContent(currentCategory, allItems, new ArrayList<MediaItem>());
         }
-        contentList.post(new Runnable() {
-            public void run() {
-                // 筛选弹窗打开时，焦点属于弹窗而不是内容区，优先还原到弹窗内原选项
-                if (filterDialog != null && filterDialogRoot != null && anchor != null) {
-                    View inDialog = filterDialogRoot.findViewWithTag(anchor);
-                    if (inDialog != null && inDialog.isFocusable()) {
-                        inDialog.requestFocus();
-                        return;
-                    }
-                }
-                View target = anchor == null ? null : contentList.findViewWithTag(anchor);
-                if (target == null && !filterBarViews.isEmpty()) {
-                    target = filterBarViews.get(0);
-                }
-                if (target != null && target.isFocusable()) {
-                    target.requestFocus();
-                }
-            }
-        });
     }
-
-    // ---------------- 内容渲染 ----------------
 
     /** 首页或分类列表：先加载数据，再渲染媒体库/继续观看/海报网格。 */
     private void renderHomeOrList(final String key) {
@@ -674,13 +505,10 @@ public final class MainActivity extends HoloActivity {
                                         return;
                                     }
                                     filterTags = tags;
-                                    // 弹窗打开时只更新数据、不重建弹窗，避免打断用户正在做的
-                                    // 方向键/确认操作；下次打开自然会带上新的筛选维度。
+                                    // 弹窗打开时只更新数据、不重建弹窗，避免打断用户正在做的操作。
                                     if (filterDialog == null
                                             && !"home".equals(currentCategory)
                                             && savedView() != ViewRules.VIEW_VERTICAL) {
-                                        // 横幅/列表视图才需要横版剧照，到位后重绘一次；
-                                        // 竖幅默认视图不刷新，避免无谓的界面跳动
                                         refreshContent();
                                     }
                                 }
@@ -713,8 +541,12 @@ public final class MainActivity extends HoloActivity {
                             }
                             loadState.finish(loadToken);
                             showError("加载异常");
-                            Ui.error(MainActivity.this,
-                                    new FnException(FailureReason.UNKNOWN, t.toString()), null);
+                            Ui.error(MainActivity.this, new FnException(FailureReason.UNKNOWN,
+                                    t.getClass().getSimpleName(), 0, 0, t), new Ui.Action() {
+                                public void run() {
+                                    renderHomeOrList(key);
+                                }
+                            });
                         }
                     });
                 }
@@ -736,26 +568,13 @@ public final class MainActivity extends HoloActivity {
         }
     }
 
-    private int countType(List<MediaItem> items, String type) {
-        int n = 0;
-        for (int i = 0; i < items.size(); i++) {
-            if (type.equalsIgnoreCase(items.get(i).mediaType)) {
-                n++;
-            }
-        }
-        return n;
-    }
-
-    /** 优先用服务端 mediadb/sum 的真实计数，拿不到才退回本地已加载条数。 */
     private int countOf(Map<String, Integer> counts, String key, int fallback) {
         Integer v = counts.get(key);
         return v != null ? v.intValue() : fallback;
     }
 
     private void renderContent(String key, List<MediaItem> items, List<MediaItem> cont) {
-        gridRows.clear();
         contentList.removeAllViews();
-        filterBarViews.clear();
         List<MediaItem> shown = filterByCategory(key, items);
         if ("home".equals(key)) {
             addSection(getString(R.string.section_library), false, null);
@@ -800,37 +619,6 @@ public final class MainActivity extends HoloActivity {
             addFilterBar(realCount, spec);
             addPosterGrid(shown);
         }
-        focusFirstContentItem();
-    }
-
-    /** Section headers are labels, not focus targets; initial focus goes to the first real control/card. */
-    private void focusFirstContentItem() {
-        contentList.post(new Runnable() {
-            public void run() {
-                if (filterDialog == null) {
-                    requestFirstFocusable(contentList);
-                }
-            }
-        });
-    }
-
-    private boolean requestFirstFocusable(View view) {
-        if (view.getVisibility() != View.VISIBLE || !view.isEnabled()) {
-            return false;
-        }
-        if (view.isFocusable()) {
-            view.requestFocus();
-            return true;
-        }
-        if (view instanceof ViewGroup) {
-            ViewGroup group = (ViewGroup) view;
-            for (int i = 0; i < group.getChildCount(); i++) {
-                if (requestFirstFocusable(group.getChildAt(i))) {
-                    return true;
-                }
-            }
-        }
-        return false;
     }
 
     private List<MediaItem> filterByCategory(String key, List<MediaItem> items) {
@@ -874,9 +662,10 @@ public final class MainActivity extends HoloActivity {
     }
 
     private void addSection(String title, boolean more, View.OnClickListener moreClick) {
-        LinearLayout s = (LinearLayout) LayoutInflater.from(this).inflate(R.layout.row_section, contentList, false);
+        LinearLayout s = (LinearLayout) LayoutInflater.from(this)
+                .inflate(R.layout.item_section, contentList, false);
         ((TextView) s.findViewById(R.id.section_title)).setText(title);
-        TextView moreView = (TextView) s.findViewById(R.id.section_more);
+        Button moreView = (Button) s.findViewById(R.id.section_more);
         if (more) {
             moreView.setVisibility(View.VISIBLE);
             if (moreClick != null) {
@@ -893,282 +682,198 @@ public final class MainActivity extends HoloActivity {
     private void addFilterBar(int count, final ViewRules.Spec spec) {
         LinearLayout bar = new LinearLayout(this);
         bar.setOrientation(LinearLayout.HORIZONTAL);
-        // 底部留白统一由与网格相同的 bottomMargin 控制，避免控制按钮贴住第一行卡片
-        bar.setPadding(0, UiScale.fromDp(4), 0, 0);
+        bar.setPadding(0, dp(4), 0, 0);
 
         if (spec.showFilter) {
-            filterBarViews.add(addFilterButton(bar, getString(R.string.filter_label) + " ▾",
+            addFilterButton(bar, getString(R.string.filter_label) + " ▾",
                     new View.OnClickListener() {
                         public void onClick(View v) {
                             showFilterDialog(spec);
                         }
-                    }));
+                    });
         }
         if (spec.showSort) {
             String label = effectiveSortField(spec) + (sortAscending ? " ↑" : " ↓")
                     + (spec.sortFieldDropdown ? " ▾" : "");
-            filterBarViews.add(addFilterButton(bar, label, new View.OnClickListener() {
+            addFilterButton(bar, label, new View.OnClickListener() {
                 public void onClick(View v) {
                     showSortDialog(spec);
                 }
-            }));
+            });
         }
         if (spec.showLayout) {
-            filterBarViews.add(addFilterButton(bar, getString(R.string.layout_label) + " ▾",
+            addFilterButton(bar, getString(R.string.layout_label) + " ▾",
                     new View.OnClickListener() {
                         public void onClick(View v) {
                             showLayoutDialog(spec);
                         }
-                    }));
+                    });
         }
-        // 筛选栏首尾不强制自环，LEFT/RIGHT 交给系统默认（弹窗由 BACK 退出）
-        linkHorizontal(filterBarViews, false);
 
         TextView countView = new TextView(this);
         countView.setText(getString(R.string.total_items, count));
-        countView.setTextSize(TypedValue.COMPLEX_UNIT_PX, UiScale.fromSp(14));
-        countView.setTextColor(HoloWidgets.color(this, R.attr.holoTextSecondary));
-        countView.setGravity(Gravity.CENTER_VERTICAL);
+        countView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        countView.setGravity(android.view.Gravity.CENTER_VERTICAL);
         LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(0,
                 LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
         countView.setLayoutParams(cp);
-        countView.setPadding(UiScale.fromDp(16), 0, 0, 0);
+        countView.setPadding(dp(16), 0, 0, 0);
         bar.addView(countView);
         LinearLayout.LayoutParams barLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT);
-        barLp.bottomMargin = UiScale.fromDp(ViewRules.GRID_GAP_DP);
+        barLp.bottomMargin = dp(ViewRules.GRID_GAP_DP);
         contentList.addView(bar, barLp);
     }
 
     private View addFilterButton(LinearLayout parent, String text, View.OnClickListener click) {
-        TextView b = new TextView(this);
+        Button b = new Button(this);
         b.setText(text);
-        b.setTag("bar:" + text);
-        b.setTextSize(TypedValue.COMPLEX_UNIT_PX, UiScale.fromSp(14));
-        b.setTextColor(HoloWidgets.color(this, R.attr.holoTextSecondary));
-        b.setPadding(UiScale.fromDp(20), UiScale.fromDp(10),
-                UiScale.fromDp(20), UiScale.fromDp(10));
+        b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        b.setMinWidth(0);
+        b.setMinimumWidth(0);
+        b.setPadding(dp(12), dp(6), dp(12), dp(6));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        lp.rightMargin = UiScale.fromDp(12);
+        lp.rightMargin = dp(8);
         b.setLayoutParams(lp);
-        attachRemoteFocus(b, click);
+        b.setOnClickListener(click);
         parent.addView(b);
         return b;
     }
 
-    /**
-     * 筛选改为独立弹窗：分组来自 tag/list 的可用维度，选项点击后真实过滤。
-     * 方向键只在弹窗内循环（行内左右、跨组上下自环），退出统一用 BACK 或「关闭」。
-     */
+    /** 筛选按原生系统列表分组呈现；每个维度内单选并立即应用真实过滤。 */
     private void showFilterDialog(final ViewRules.Spec spec) {
         if (filterDialog != null) {
             return;
         }
         List<MediaItem> unfiltered = filterByCategory(currentCategory, allItems);
-        filterRowFirstViews.clear();
-
-        LinearLayout panel = new LinearLayout(this);
-        panel.setOrientation(LinearLayout.VERTICAL);
-        HoloWidgets.setBackground(panel, R.attr.holoPanelBackground);
-        panel.setPadding(UiScale.fromDp(20), UiScale.fromDp(16),
-                UiScale.fromDp(20), UiScale.fromDp(12));
-
         List<FilterEngine.Group> groups =
                 FilterEngine.groups(spec.kind, filterTags, unfiltered, currentYear());
         if (groups.isEmpty()) {
-            TextView hint = new TextView(this);
-            hint.setText("正在读取可用筛选条件…");
-            hint.setTextSize(TypedValue.COMPLEX_UNIT_PX, UiScale.fromSp(14));
-            hint.setTextColor(HoloWidgets.color(this, R.attr.holoTextSecondary));
-            panel.addView(hint);
+            new AlertDialog.Builder(this)
+                    .setTitle("筛选 · " + titleOf(currentCategory))
+                    .setMessage("正在读取可用筛选条件…")
+                    .setPositiveButton(R.string.close, null)
+                    .show();
+            return;
         }
+        String[] labels = new String[groups.size()];
         for (int i = 0; i < groups.size(); i++) {
-            final FilterEngine.Group g = groups.get(i);
-            LinearLayout line = new LinearLayout(this);
-            line.setOrientation(LinearLayout.HORIZONTAL);
-            line.setPadding(0, UiScale.fromDp(6), 0, UiScale.fromDp(6));
-
-            TextView label = new TextView(this);
-            label.setText(g.label);
-            label.setTextSize(TypedValue.COMPLEX_UNIT_PX, UiScale.fromSp(14));
-            label.setTextColor(HoloWidgets.color(this, R.attr.holoTextSecondary));
-            label.setWidth(UiScale.fromDp(130));
-            line.addView(label);
-
-            HorizontalScrollView hsv = new HorizontalScrollView(this);
-            hsv.setFocusable(false); // 焦点必须落在选项按钮上，而不是滚动容器
-            LinearLayout opts = new LinearLayout(this);
-            opts.setOrientation(LinearLayout.HORIZONTAL);
-            List<String> values = new ArrayList<String>();
-            values.add(ViewRules.ALL);
-            values.addAll(g.values);
-            List<View> rowViews = new ArrayList<View>();
-            for (int k = 0; k < values.size(); k++) {
-                final String value = values.get(k);
-                String cur = filterSelection.get(g.id);
-                boolean active = ViewRules.ALL.equals(value)
-                        ? (cur == null || ViewRules.ALL.equals(cur))
-                        : value.equals(cur);
-                TextView b = new TextView(this);
-                b.setText(active ? "✓ " + value : value);
-                b.setTag(g.id + ":" + value);
-                b.setTextSize(TypedValue.COMPLEX_UNIT_PX, UiScale.fromSp(14));
-                b.setTextColor(HoloWidgets.color(this, R.attr.holoTextSecondary));
-                b.setSelected(active);
-                b.setPadding(UiScale.fromDp(16), UiScale.fromDp(8),
-                        UiScale.fromDp(16), UiScale.fromDp(8));
-                attachRemoteFocus(b, new View.OnClickListener() {
-                    public void onClick(View v) {
-                        filterSelection.put(g.id, value);
-                        updateDialogSelections(); // 原地更新 ✓，不重建弹窗
-                        refreshContent();         // 背后列表同步刷新，焦点仍留在弹窗内
-                    }
-                });
-                opts.addView(b);
-                rowViews.add(b);
-            }
-            linkHorizontal(rowViews, true);
-            if (!rowViews.isEmpty()) {
-                filterRowFirstViews.add(rowViews.get(0));
-            }
-            hsv.addView(opts);
-            line.addView(hsv, new LinearLayout.LayoutParams(0,
-                    LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-            panel.addView(line);
+            FilterEngine.Group group = groups.get(i);
+            String selected = filterSelection.get(group.id);
+            labels[i] = group.label + (selected == null ? "" : "：" + selected);
         }
-
-        LinearLayout footer = new LinearLayout(this);
-        footer.setOrientation(LinearLayout.HORIZONTAL);
-        footer.setPadding(0, UiScale.fromDp(10), 0, UiScale.fromDp(2));
-        List<View> footerViews = new ArrayList<View>();
-        footerViews.add(addFilterButton(footer, "清空筛选", new View.OnClickListener() {
-            public void onClick(View v) {
-                filterSelection.clear();
-                updateDialogSelections();
-                refreshContent();
-            }
-        }));
-        footerViews.add(addFilterButton(footer, "关闭", new View.OnClickListener() {
-            public void onClick(View v) {
-                dismissFilterDialog();
-            }
-        }));
-        linkHorizontal(footerViews, true);
-        filterRowFirstViews.add(footerViews.get(0));
-        panel.addView(footer);
-        linkDialogFocus();
-
-        ScrollView scroll = new ScrollView(this);
-        scroll.addView(panel);
-        filterDialogRoot = scroll;
-        AlertDialog.Builder builder = new AlertDialog.Builder(UiScale.dialogContext(this));
-        builder.setTitle("筛选 · " + titleOf(currentCategory));
-        builder.setView(scroll);
-        filterDialog = builder.create();
+        filterDialog = new AlertDialog.Builder(this)
+                .setTitle("筛选 · " + titleOf(currentCategory))
+                .setItems(labels, new DialogInterface.OnClickListener() {
+                    public void onClick(DialogInterface dialog, int which) {
+                        showFilterGroupDialog(spec, which);
+                    }
+                })
+                .setPositiveButton(R.string.close, null)
+                .show();
         filterDialog.setOnDismissListener(new DialogInterface.OnDismissListener() {
-            public void onDismiss(DialogInterface d) {
-                // 系统 BACK 直接 dismiss 时走这里；手动关闭已提前置空，避免重复重绘
-                if (filterDialog != null) {
+            public void onDismiss(DialogInterface dialog) {
+                // A delayed dismissal from an older dialog must not release a newer one.
+                if (filterDialog == dialog) {
                     filterDialog = null;
-                    filterDialogRoot = null;
-                    refreshContent();
                 }
             }
         });
-        filterDialog.show();
-        UiScale.wrapDialog(filterDialog);
-        scroll.setLayoutParams(new FrameLayout.LayoutParams(
-                UiScale.fromDp(contentWidthDp()) - UiScale.fromDp(16),
-                UiScale.DESIGN_HEIGHT * 3 / 4, Gravity.CENTER));
-        if (!filterRowFirstViews.isEmpty()) {
-            filterRowFirstViews.get(0).requestFocus();
-        }
     }
 
-    private void dismissFilterDialog() {
-        if (filterDialog == null) {
+    private void showFilterGroupDialog(final ViewRules.Spec spec, int groupIndex) {
+        List<MediaItem> unfiltered = filterByCategory(currentCategory, allItems);
+        List<FilterEngine.Group> groups =
+                FilterEngine.groups(spec.kind, filterTags, unfiltered, currentYear());
+        if (groupIndex < 0 || groupIndex >= groups.size()) {
             return;
         }
-        AlertDialog d = filterDialog;
-        // 先置空，避免系统 BACK 触发的 onDismiss 与手动关闭路径各重绘一次
-        filterDialog = null;
-        filterDialogRoot = null;
-        d.setOnDismissListener(null);
-        d.dismiss();
-        refreshContent();
+        final FilterEngine.Group group = groups.get(groupIndex);
+        List<String> values = new ArrayList<String>();
+        values.add(ViewRules.ALL);
+        values.addAll(group.values);
+        final String[] labels = values.toArray(new String[values.size()]);
+        String current = filterSelection.get(group.id);
+        int checked = current == null ? 0 : values.indexOf(current);
+        new AlertDialog.Builder(this)
+                .setTitle(group.label)
+                .setSingleChoiceItems(labels, checked, new DialogInterface.OnClickListener() {
+                    public void onClick(DialogInterface dialog, int which) {
+                        filterSelection.put(group.id, labels[which]);
+                        refreshContent();
+                    }
+                })
+                .setNeutralButton("清空筛选", new DialogInterface.OnClickListener() {
+                    public void onClick(DialogInterface dialog, int which) {
+                        filterSelection.clear();
+                        refreshContent();
+                    }
+                })
+                .setNegativeButton(R.string.cancel, null)
+                .show();
     }
 
-    /** 切页/搜索时静默关闭弹窗，不触发 onDismiss 的重绘（避免与切页渲染打架）。 */
+    /** 切页/搜索时静默关闭弹窗，不触发额外重绘。 */
     private void closeFilterDialogQuietly() {
-        if (filterDialog == null) {
-            return;
+        if (filterDialog != null) {
+            filterDialog.setOnDismissListener(null);
+            filterDialog.dismiss();
+            filterDialog = null;
         }
-        filterDialog.setOnDismissListener(null);
-        filterDialog.dismiss();
-        filterDialog = null;
-        filterDialogRoot = null;
     }
 
-    /** 筛选元数据异步到位后，若弹窗仍打开就原地重建一次，让新出现的维度可见。 */
-    private void reopenFilterDialog() {
-        if (filterDialog == null) {
-            return;
-        }
-        filterDialog.setOnDismissListener(null);
-        filterDialog.dismiss();
-        filterDialog = null;
-        filterDialogRoot = null;
-        showFilterDialog(ViewRules.specOf(currentKind()));
-    }
-
-    /** 排序下拉：字段按类型给定；只有一个字段的页面点击直接切换升降序。 */
+    /** 排序字段与升降序均保留，通过系统单选列表修改。 */
     private void showSortDialog(final ViewRules.Spec spec) {
-        if (!spec.sortFieldDropdown) {
-            sortAscending = !sortAscending;
-            refreshContent();
-            Ui.toast(MainActivity.this, "排序：" + effectiveSortField(spec)
-                    + (sortAscending ? " 升序" : " 降序"));
-            return;
-        }
         final String[] fields = spec.sortFields;
-        String[] items = new String[fields.length + 1];
+        final String[] items = new String[fields.length + 2];
         for (int i = 0; i < fields.length; i++) {
-            items[i] = fields[i] + (fields[i].equals(effectiveSortField(spec)) ? " ✓" : "");
+            items[i] = fields[i];
         }
-        items[fields.length] = sortAscending ? "切换为降序 ↓" : "切换为升序 ↑";
-        AlertDialog dialog = new AlertDialog.Builder(UiScale.dialogContext(this))
+        items[fields.length] = "升序 ↑";
+        items[fields.length + 1] = "降序 ↓";
+        int checked = 0;
+        for (int i = 0; i < fields.length; i++) {
+            if (fields[i].equals(effectiveSortField(spec))) {
+                checked = i;
+                break;
+            }
+        }
+        new AlertDialog.Builder(this)
                 .setTitle("排序")
-                .setItems(items, new DialogInterface.OnClickListener() {
+                .setSingleChoiceItems(items, checked, new DialogInterface.OnClickListener() {
                     public void onClick(DialogInterface d, int which) {
                         if (which == fields.length) {
-                            sortAscending = !sortAscending;
+                            sortAscending = true;
+                        } else if (which == fields.length + 1) {
+                            sortAscending = false;
                         } else {
                             sortField = fields[which];
                         }
                         refreshContent();
                     }
                 })
-                .setNegativeButton("取消", null)
+                .setNegativeButton(R.string.cancel, null)
                 .show();
-        UiScale.wrapDialog(dialog);
     }
 
-    /** 布局下拉：视图模式按类型给定（直播多「列表」），列数可自动或用户指定，均持久化。 */
+    /** 布局视图与列数均持久化，使用同一个系统单选列表。 */
     private void showLayoutDialog(final ViewRules.Spec spec) {
         final List<String> labels = new ArrayList<String>();
         final List<Integer> kinds = new ArrayList<Integer>(); // 1=视图 2=列数
         final List<Integer> values = new ArrayList<Integer>();
         int curView = savedView();
         int curCols = savedColumns();
+        int checked = 0;
         for (int i = 0; i < spec.layoutViews.length; i++) {
             int v = spec.layoutViews[i];
             String prefix = "";
             if (spec.viewModeSwitch) {
                 prefix = v == ViewRules.VIEW_LIST ? "[列表] " : "[海报墙] ";
             }
-            labels.add(prefix + ViewRules.viewLabel(v) + (v == curView ? " ✓" : ""));
+            labels.add(prefix + ViewRules.viewLabel(v));
+            if (v == curView) checked = labels.size() - 1;
             kinds.add(Integer.valueOf(1));
             values.add(Integer.valueOf(v));
         }
@@ -1179,13 +884,14 @@ public final class MainActivity extends HoloActivity {
                     ? "列数：自动（按屏幕 "
                             + ViewRules.columnsFor(contentWidthDp(), curView, 0) + " 列）"
                     : "列数：" + c + " 列";
-            labels.add(text + (c == curCols ? " ✓" : ""));
+            labels.add(text);
+            if (c == curCols) checked = labels.size() - 1;
             kinds.add(Integer.valueOf(2));
             values.add(Integer.valueOf(c));
         }
-        AlertDialog dialog = new AlertDialog.Builder(UiScale.dialogContext(this))
+        new AlertDialog.Builder(this)
                 .setTitle("布局")
-                .setItems(labels.toArray(new String[labels.size()]),
+                .setSingleChoiceItems(labels.toArray(new String[labels.size()]), checked,
                         new DialogInterface.OnClickListener() {
                             public void onClick(DialogInterface d, int which) {
                                 int v = values.get(which).intValue();
@@ -1197,248 +903,113 @@ public final class MainActivity extends HoloActivity {
                                 refreshContent();
                             }
                         })
-                .setNegativeButton("取消", null)
+                .setNegativeButton(R.string.cancel, null)
                 .show();
-        UiScale.wrapDialog(dialog);
     }
 
-    // ---------------- 媒体库行（拼接海报） ----------------
+    // ---------------- 原生 GridView 行 ----------------
+
+    private void addPosterRow(List<MediaItem> items) {
+        GridView grid = new GridView(this);
+        int columns = ViewRules.columnsFor(contentWidthDp(), ViewRules.VIEW_VERTICAL,
+                ViewRules.COLUMNS_AUTO);
+        configureRowGrid(grid, columns, new MediaGridAdapter(items), R.dimen.native_card_h);
+        if (items.isEmpty()) contentList.addView(buildEmptyView());
+    }
 
     private void addLibraryRow() {
-        HorizontalScrollView hsv = new HorizontalScrollView(this);
-        hsv.setFocusable(false);
-        LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
         if (libraries.isEmpty()) {
-            // mdb/list 失败时也不伪造一个「媒体库」卡，给可点的重试提示即可
+            // mdb/list 失败时不伪造媒体库卡，保留可点击重试入口。
             TextView hint = new TextView(this);
             hint.setText("媒体库列表加载失败，点击重试");
-            hint.setTextSize(TypedValue.COMPLEX_UNIT_PX, UiScale.fromSp(16));
-            hint.setTextColor(HoloWidgets.color(this, R.attr.holoTextSecondary));
-            hint.setPadding(UiScale.fromDp(16), UiScale.fromDp(48),
-                    UiScale.fromDp(16), UiScale.fromDp(48));
+            hint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
+            hint.setPadding(dp(16), dp(24), dp(16), dp(24));
+            hint.setFocusable(true);
             hint.setFocusableInTouchMode(true);
-            attachRemoteFocus(hint, new View.OnClickListener() {
+            hint.setOnClickListener(new View.OnClickListener() {
                 public void onClick(View v) {
                     loadData(currentCategory);
                 }
             });
-            row.addView(hint);
-        } else {
-            // 网页端：每个媒体库一张四宫格拼图卡，新增库即时出现在这里
-            int gap = UiScale.fromDp(ViewRules.GRID_GAP_DP);
-            for (int i = 0; i < libraries.size(); i++) {
-                Library lib = libraries.get(i);
-                View card = buildLibraryCard(lib, "lib:" + lib.guid);
-                LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) card.getLayoutParams();
-                lp.rightMargin = i + 1 < libraries.size() ? gap : 0;
-                row.addView(card, lp);
-            }
+            contentList.addView(hint);
+            return;
         }
-        hsv.addView(row);
-        contentList.addView(hsv);
+        GridView grid = new GridView(this);
+        int columns = ViewRules.columnsFor(contentWidthDp(), ViewRules.VIEW_VERTICAL,
+                ViewRules.COLUMNS_AUTO);
+        configureRowGrid(grid, columns, new LibraryAdapter(libraries), R.dimen.native_library_h);
     }
-
-    private View buildLibraryCard(final Library lib, final String key) {
-        View card = LayoutInflater.from(this).inflate(R.layout.card_library, contentList, false);
-        card.setFocusable(true);
-        card.setFocusableInTouchMode(true);
-        card.setOnClickListener(new View.OnClickListener() {
-            public void onClick(View v) {
-                selectCategory(key);
-            }
-        });
-        ImageView[] imgs = {
-                (ImageView) card.findViewById(R.id.lib_img1),
-                (ImageView) card.findViewById(R.id.lib_img2),
-                (ImageView) card.findViewById(R.id.lib_img3),
-                (ImageView) card.findViewById(R.id.lib_img4)
-        };
-        // 优先用 mdb/list 返回的库海报；不足时从该库条目里补齐
-        List<String> paths = new ArrayList<String>(lib.posters);
-        List<MediaItem> inLib = filterByLibrary(allItems, lib.guid);
-        for (int i = 0; i < inLib.size() && paths.size() < imgs.length; i++) {
-            String p = inLib.get(i).posterPath;
-            if (p != null && p.length() > 0 && !paths.contains(p)) {
-                paths.add(p);
-            }
-        }
-        for (int i = 0; i < imgs.length && i < paths.size(); i++) {
-            imageLoader.load(api.imageUrl(cfg, paths.get(i), 300), imgs[i], api.authorizationHeader(cfg));
-        }
-        ((TextView) card.findViewById(R.id.lib_name)).setText(lib.name);
-        return card;
-    }
-
-    // ---------------- 继续观看行 ----------------
 
     private void addContinueRow(List<MediaItem> cont) {
-        HorizontalScrollView hsv = new HorizontalScrollView(this);
-        hsv.setFocusable(false);
-        LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        int gap = UiScale.fromDp(ViewRules.GRID_GAP_DP);
-        // 进度轨道宽度 = 卡片宽度 - 左右内边距
-        int maxPx = Math.max(1, getResources().getDimensionPixelSize(R.dimen.continue_w) - 24);
-        for (int i = 0; i < cont.size(); i++) {
-            final MediaItem item = cont.get(i);
-            View card = LayoutInflater.from(this).inflate(R.layout.card_continue, contentList, false);
-            card.setFocusableInTouchMode(true);
-            ImageView img = (ImageView) card.findViewById(R.id.continue_image);
-            imageLoader.load(api.imageUrl(cfg, item.posterPath, 640), img, api.authorizationHeader(cfg));
-            String sub = "";
-            if (item.seasonCount > 0 || item.episodeCount > 0) {
-                sub = getString(R.string.season_label, item.seasonCount) + " · "
-                        + getString(R.string.episode_label, item.episodeCount);
-            }
-            ((TextView) card.findViewById(R.id.continue_title)).setText(item.title);
-            ((TextView) card.findViewById(R.id.continue_subtitle)).setText(sub);
-            View progress = card.findViewById(R.id.continue_progress);
-            // 父容器是 FrameLayout，不支持 weight；用固定像素宽度表达百分比
-            int fillPx = maxPx * item.progressPercent / 100;
-            FrameLayout.LayoutParams p = new FrameLayout.LayoutParams(
-                    fillPx, FrameLayout.LayoutParams.MATCH_PARENT);
-            progress.setLayoutParams(p);
-            card.setOnClickListener(new View.OnClickListener() {
-                public void onClick(View v) {
-                    // 继续观看是「接着上次看」的入口：直接起播并续到 play/list 的 ts，
-                    // 不再先进详情页。播放器按 item.resumeSeconds 定位。
-                    openPlayer(item);
-                }
-            });
-            card.setOnLongClickListener(new View.OnLongClickListener() {
-                public boolean onLongClick(View v) {
-                    showContinueActions(item);
-                    return true;
-                }
-            });
-            card.setOnKeyListener(new View.OnKeyListener() {
-                public boolean onKey(View v, int keyCode, KeyEvent event) {
-                    if (TvKeys.isMenu(keyCode) && event.getAction() == KeyEvent.ACTION_DOWN) {
-                        showContinueActions(item);
-                        return true;
-                    }
-                    return false;
-                }
-            });
-            LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) card.getLayoutParams();
-            lp.rightMargin = i + 1 < cont.size() ? gap : 0;
-            row.addView(card, lp);
-        }
-        hsv.addView(row);
-        contentList.addView(hsv);
+        GridView grid = new GridView(this);
+        int columns = ViewRules.columnsFor(contentWidthDp(), ViewRules.VIEW_VERTICAL,
+                ViewRules.COLUMNS_AUTO);
+        configureRowGrid(grid, columns, new ContinueAdapter(cont), R.dimen.native_continue_h);
+        if (cont.isEmpty()) contentList.addView(buildEmptyView());
     }
 
-    /** Remote menu-key equivalent of the former continue-watching long-press menu. */
+    private void configureRowGrid(GridView grid, int columns, BaseAdapter adapter, int itemHeightRes) {
+        grid.setNumColumns(columns);
+        grid.setHorizontalSpacing(dp(ViewRules.GRID_GAP_DP));
+        grid.setVerticalSpacing(dp(ViewRules.GRID_GAP_DP));
+        grid.setStretchMode(GridView.NO_STRETCH);
+        grid.setAdapter(adapter);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        lp.bottomMargin = dp(ViewRules.GRID_GAP_DP);
+        contentList.addView(grid, lp);
+        configureGrid(grid, columns, itemHeightRes);
+    }
+
+    /** 继续观看长按或 Menu 键调用系统列表，保留所有原有动作。 */
     private void showContinueActions(final MediaItem item) {
-        final AlertDialog dialog = new AlertDialog.Builder(UiScale.dialogContext(this))
-                .setView(LayoutInflater.from(UiScale.dialogContext(this))
-                        .inflate(R.layout.dialog_continue_actions, null, false))
-                .create();
-        dialog.show();
-        UiScale.wrapDialog(dialog);
-        ((TextView) dialog.findViewById(R.id.continue_title)).setText(item.displayTitle());
-        ((TextView) dialog.findViewById(R.id.continue_favorite)).setText(
-                item.favorite ? R.string.unfavorite : R.string.favorite);
-        dialog.findViewById(R.id.continue_remove).setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                dialog.dismiss();
-                final String actionCategory = currentCategory;
-                new Thread(new Runnable() {
-                    @Override
-                    public void run() {
-                        try {
-                            api.reportProgress(cfg, item, 0, false);
-                        } catch (Throwable t) {
-                            L.w("Home", "移除继续观看失败：" + t.getMessage());
-                        }
-                        reconcileContinueAction(actionCategory, false, false);
-                    }
-                }, "fntv-remove-continue").start();
-            }
-        });
-        dialog.findViewById(R.id.continue_details).setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                dialog.dismiss();
-                openItem(item);
-            }
-        });
-        dialog.findViewById(R.id.continue_play).setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                dialog.dismiss();
-                MediaItem copy = MediaItem.fromJson(item.toJson());
-                copy.resumeSeconds = 0;
-                copy.playbackPositionSec = 0;
-                openPlayer(copy);
-            }
-        });
-        dialog.findViewById(R.id.continue_watched).setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                dialog.dismiss();
-                final String actionCategory = currentCategory;
-                new Thread(new Runnable() {
-                    @Override
-                    public void run() {
-                        try {
-                            api.setWatched(cfg, item.guid, true);
-                        } catch (Throwable t) {
-                            L.w("Home", "标记已看失败：" + t.getMessage());
-                        }
-                        reconcileContinueAction(actionCategory, true, false);
-                    }
-                }, "fntv-mark-watched").start();
-            }
-        });
-        dialog.findViewById(R.id.continue_favorite).setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                dialog.dismiss();
-                final boolean target = !item.favorite;
-                final String actionCategory = currentCategory;
-                new Thread(new Runnable() {
-                    @Override
-                    public void run() {
-                        boolean succeeded = false;
-                        String error = null;
-                        try {
-                            api.setFavorite(cfg, item.guid, target);
-                            succeeded = true;
-                        } catch (Throwable t) {
-                            error = t.getMessage();
-                            L.w("Home", "更新收藏失败：" + error);
-                        }
-                        final boolean success = succeeded;
-                        final String errorMessage = error;
-                        runOnUiThread(new Runnable() {
-                            @Override
-                            public void run() {
-                                if (isFinishing()) {
-                                    return;
+        String[] actions = {
+                getString(R.string.continue_play),
+                getString(R.string.play_from_start),
+                getString(R.string.view_details),
+                getString(R.string.remove_from_continue),
+                getString(R.string.mark_watched),
+                getString(item.favorite ? R.string.unfavorite : R.string.favorite)
+        };
+        new AlertDialog.Builder(this)
+                .setTitle(item.displayTitle())
+                .setItems(actions, new DialogInterface.OnClickListener() {
+                    public void onClick(DialogInterface dialog, int which) {
+                        if (which == 0) openPlayer(item);
+                        else if (which == 1) {
+                            MediaItem copy = MediaItem.fromJson(item.toJson());
+                            copy.resumeSeconds = 0;
+                            copy.playbackPositionSec = 0;
+                            openPlayer(copy);
+                        } else if (which == 2) openItem(item);
+                        else {
+                            final String actionCategory = currentCategory;
+                            new Thread(new Runnable() {
+                                public void run() {
+                                    try {
+                                        if (which == 3) api.reportProgress(cfg, item, 0, false);
+                                        else if (which == 4) api.setWatched(cfg, item.guid, true);
+                                        else api.setFavorite(cfg, item.guid, !item.favorite);
+                                    } catch (final Throwable t) {
+                                        L.w("MainActivity", "继续观看操作失败：" + t.getMessage());
+                                        runOnUiThread(new Runnable() {
+                                            public void run() {
+                                                Toast.makeText(MainActivity.this, "操作失败",
+                                                        Toast.LENGTH_SHORT).show();
+                                            }
+                                        });
+                                    }
+                                    reconcileContinueAction(actionCategory, which == 4,
+                                            which == 5 ? !item.favorite : item.favorite);
                                 }
-                                if (!success) {
-                                    Ui.toast(MainActivity.this, "收藏失败：" + errorMessage);
-                                    return;
-                                }
-                                item.favorite = target;
-                                Ui.toast(MainActivity.this, target ? "收藏成功" : "已取消收藏");
-                                reconcileContinueAction(actionCategory, false, true);
-                            }
-                        });
+                            }, "fntv-continue-action").start();
+                            return;
+                        }
+                        reconcileContinueAction(currentCategory, false, false);
                     }
-                }, "fntv-favorite").start();
-            }
-        });
-        dialog.findViewById(R.id.continue_cancel).setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                dialog.dismiss();
-            }
-        });
-        dialog.findViewById(R.id.continue_remove).requestFocus();
+                })
+                .setNegativeButton(R.string.cancel, null)
+                .show();
     }
 
     /** Reconcile a completed action only with the navigation state that launched it. */
@@ -1461,283 +1032,221 @@ public final class MainActivity extends HoloActivity {
         });
     }
 
-    // ---------------- 海报行 / 网格 ----------------
-
-    private void addPosterRow(List<MediaItem> items) {
-        HorizontalScrollView hsv = new HorizontalScrollView(this);
-        hsv.setFocusable(false);
-        LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        // 与横版行共用同一套间距常量（GRID_GAP_DP），竖版海报不再紧贴
-        int gap = UiScale.fromDp(ViewRules.GRID_GAP_DP);
-        for (int i = 0; i < items.size(); i++) {
-            View card = buildPosterCard(items.get(i));
-            LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) card.getLayoutParams();
-            lp.rightMargin = i + 1 < items.size() ? gap : 0;
-            row.addView(card, lp);
-        }
-        if (items.isEmpty()) {
-            row.addView(buildEmptyView());
-        }
-        hsv.addView(row);
-        contentList.addView(hsv);
-    }
+    // ---------------- 海报网格与原生 adapters ----------------
 
     private void addPosterGrid(List<MediaItem> items) {
-        // 列数按屏幕可用宽度（或用户指定）确定，再把宽度均分给每列，让整行铺满
         int view = savedView();
         int columns = ViewRules.columnsFor(contentWidthDp(), view, savedColumns());
-        // 列间与行间用同一个留白值，避免卡片上下贴在一起
-        int gap = UiScale.fromDp(ViewRules.GRID_GAP_DP);
-        int available = contentList.getWidth()
-                - contentList.getPaddingLeft() - contentList.getPaddingRight();
-        if (available <= 0) {
-            available = UiScale.DESIGN_WIDTH - 160
-                    - contentList.getPaddingLeft() - contentList.getPaddingRight();
-        }
-        int cardW = ViewRules.cardWidthPx(available, columns, gap);
-        gridRows.clear();
-
-        if (view == ViewRules.VIEW_LIST) {
-            for (int i = 0; i < items.size(); i++) {
-                View rowView = buildListRow(items.get(i));
-                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                        LinearLayout.LayoutParams.MATCH_PARENT,
-                        LinearLayout.LayoutParams.WRAP_CONTENT);
-                lp.bottomMargin = gap;
-                rowView.setLayoutParams(lp);
-                contentList.addView(rowView);
-                List<View> one = new ArrayList<View>();
-                one.add(rowView);
-                gridRows.add(one);
-            }
-        } else {
-            for (int i = 0; i < items.size(); i += columns) {
-                LinearLayout row = new LinearLayout(this);
-                row.setOrientation(LinearLayout.HORIZONTAL);
-                List<View> rowCards = new ArrayList<View>();
-                for (int j = 0; j < columns && i + j < items.size(); j++) {
-                    View c = view == ViewRules.VIEW_HORIZONTAL
-                            ? buildHorizontalCard(items.get(i + j), cardW)
-                            : buildPosterCard(items.get(i + j), cardW);
-                    LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                            cardW, LinearLayout.LayoutParams.WRAP_CONTENT);
-                    lp.rightMargin = (j + 1 < columns && i + j + 1 < items.size()) ? gap : 0;
-                    c.setLayoutParams(lp);
-                    row.addView(c);
-                    rowCards.add(c);
-                }
-                LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(
-                        LinearLayout.LayoutParams.MATCH_PARENT,
-                        LinearLayout.LayoutParams.WRAP_CONTENT);
-                rowLp.bottomMargin = gap; // 行间距：此前完全没有，卡片上下紧贴
-                contentList.addView(row, rowLp);
-                if (!rowCards.isEmpty()) {
-                    gridRows.add(rowCards);
-                }
-            }
-        }
-        if (items.isEmpty()) {
-            contentList.addView(buildEmptyView());
-        } else {
-            bindGridFocus();
-        }
+        GridView grid = new GridView(this);
+        grid.setNumColumns(columns);
+        grid.setHorizontalSpacing(dp(ViewRules.GRID_GAP_DP));
+        grid.setVerticalSpacing(dp(ViewRules.GRID_GAP_DP));
+        grid.setStretchMode(GridView.NO_STRETCH);
+        int cardWidthRes = view == ViewRules.VIEW_HORIZONTAL
+                ? R.dimen.native_backdrop_w : R.dimen.native_card_w;
+        int cardHeightRes = view == ViewRules.VIEW_LIST ? R.dimen.native_row_h
+                : view == ViewRules.VIEW_HORIZONTAL ? R.dimen.native_backdrop_h
+                : R.dimen.native_card_h;
+        grid.setColumnWidth(getResources().getDimensionPixelSize(cardWidthRes));
+        grid.setAdapter(new MediaGridAdapter(items, view));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        lp.bottomMargin = dp(ViewRules.GRID_GAP_DP);
+        contentList.addView(grid, lp);
+        configureGrid(grid, columns, cardHeightRes);
+        if (items.isEmpty()) contentList.addView(buildEmptyView());
     }
 
-    /**
-     * 网格方向键焦点链（对齐官方实测）：
-     * 行内左右相邻，行尾按右换到下一行首、行首按左回到上一行尾；
-     * 上下行按同列移动，首行向上进筛选栏，末行向下保持在本网格内。
-     * 这样可避免系统默认搜索在长列表里把焦点甩到别的行、甚至滚出视口。
-     */
-    private void bindGridFocus() {
-        for (int r = 0; r < gridRows.size(); r++) {
-            List<View> row = gridRows.get(r);
-            for (int i = 0; i < row.size(); i++) {
-                final View card = row.get(i);
-                card.setOnFocusChangeListener(new View.OnFocusChangeListener() {
-                    public void onFocusChange(View v, boolean hasFocus) {
-                        if (hasFocus) {
-                            centerGridFocus(v);
-                        }
-                    }
-                });
-            }
-        }
-        HoloFocus.linkGrid(gridRows,
-                filterBarViews.isEmpty() ? null : filterBarViews.get(0),
-                null,
-                true);
-        if (!filterBarViews.isEmpty() && !gridRows.isEmpty()) {
-            int firstId = gridRows.get(0).get(0).getId();
-            for (int i = 0; i < filterBarViews.size(); i++) {
-                filterBarViews.get(i).setNextFocusDownId(firstId);
-            }
-        }
-    }
-
-    /** 焦点卡纵向落点：只在卡片贴近视口边缘时重定位到 45% 处，避免下行后焦点一直卡在屏幕最底部。 */
-    private void centerGridFocus(final View focused) {
-        contentScroll.post(new Runnable() {
+    private void configureGrid(final GridView grid, final int columns, final int itemHeightRes) {
+        grid.post(new Runnable() {
             public void run() {
-                int viewport = contentScroll.getHeight();
-                if (viewport <= 0 || contentList.getHeight() <= 0) {
-                    return;
-                }
-                int centerY = focused.getHeight() / 2;
-                View current = focused;
-                while (current != contentList && current.getParent() instanceof View) {
-                    centerY += current.getTop();
-                    current = (View) current.getParent();
-                }
-                if (current != contentList) {
-                    return;
-                }
-                int scrollY = contentScroll.getScrollY();
-                int top = centerY - focused.getHeight() / 2;
-                int bottom = top + focused.getHeight();
-                if (top >= scrollY + viewport / 20 && bottom <= scrollY + viewport * 17 / 20) {
-                    return;
-                }
-                int target = centerY - Math.round(viewport * 0.45f);
-                int max = Math.max(0, contentList.getHeight() - viewport);
-                target = Math.max(0, Math.min(target, max));
-                if (Math.abs(scrollY - target) > 1) {
-                    contentScroll.smoothScrollTo(0, target);
-                }
+                int rows = (grid.getCount() + columns - 1) / columns;
+                int spacing = dp(ViewRules.GRID_GAP_DP);
+                int height = rows * getResources().getDimensionPixelSize(itemHeightRes)
+                        + Math.max(0, rows - 1) * spacing;
+                ViewGroup.LayoutParams lp = grid.getLayoutParams();
+                lp.height = height;
+                grid.setLayoutParams(lp);
             }
         });
     }
 
-    /** 横幅海报视图（16:9 横卡），仅影视类页面的布局下拉里出现。 */
-    private View buildHorizontalCard(final MediaItem item, int widthPx) {
-        int w = widthPx > 0 ? widthPx : UiScale.fromDp(320);
-        int pad = UiScale.fromDp(8);
-        int imgW = Math.max(1, w - 2 * pad);
-        int h = (int) (imgW * 9f / 16f);
-        LinearLayout card = new LinearLayout(this);
-        card.setOrientation(LinearLayout.VERTICAL);
-        HoloWidgets.setBackground(card, R.attr.holoCardBackground);
-        card.setPadding(pad, pad, pad, pad);
-        card.setFocusable(true);
-        card.setFocusableInTouchMode(true);
-        card.setClickable(true);
-        ImageView img = new ImageView(this);
-        img.setLayoutParams(new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, h));
-        // 切换卡片方向时不再把竖版海报 centerCrop 成横条：
-        // 优先用 16:9 横版剧照；没有剧照就完整显示竖版封面（两侧留深色底）。
-        String backdrop = item.backdropPath == null ? "" : item.backdropPath;
-        boolean hasBackdrop = backdrop.length() > 0;
-        img.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        HoloWidgets.setBackground(img, R.attr.holoSurfaceRaised);
-        img.setContentDescription(hasBackdrop ? "横幅剧照" : "完整封面");
-        imageLoader.load(api.imageUrl(cfg, hasBackdrop ? backdrop : item.posterPath, 640),
-                img, api.authorizationHeader(cfg));
-        card.addView(wrapWithBadges(img, item,
-                LinearLayout.LayoutParams.MATCH_PARENT, h));
-        TextView title = new TextView(this);
-        title.setText(item.title);
-        title.setTextAppearance(this, R.style.Holo_Body);
-        title.setSingleLine(true);
-        title.setTextColor(HoloWidgets.color(this, R.attr.holoText));
-        card.addView(title);
-        TextView sub = new TextView(this);
-        sub.setText(posterSubtitle(item));
-        sub.setTextAppearance(this, R.style.Holo_Secondary);
-        sub.setTextColor(HoloWidgets.color(this, R.attr.holoTextSecondary));
-        card.addView(sub);
-        card.setOnClickListener(new View.OnClickListener() {
-            public void onClick(View v) {
-                openItem(item);
-            }
-        });
-        return card;
+    static int mediaLayoutRes(int view) {
+        if (view == ViewRules.VIEW_LIST) return R.layout.item_media_row;
+        if (view == ViewRules.VIEW_HORIZONTAL) return R.layout.item_media_horizontal;
+        return R.layout.item_media_grid;
     }
 
-    /** 列表视图（直播页「海报墙 / 列表」切换后的单行条目）。 */
-    private View buildListRow(final MediaItem item) {
-        LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setLayoutParams(new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT));
-        HoloWidgets.setBackground(row, R.attr.holoRowBackground);
-        row.setPadding(UiScale.fromDp(12), UiScale.fromDp(8),
-                UiScale.fromDp(12), UiScale.fromDp(8));
-        row.setFocusable(true);
-        row.setFocusableInTouchMode(true);
-        row.setClickable(true);
-        ImageView img = new ImageView(this);
-        img.setLayoutParams(new LinearLayout.LayoutParams(
-                UiScale.fromDp(96), UiScale.fromDp(54)));
-        // 直播台标多为宽幅图片，适配显示完整台标而不是裁掉上下
-        img.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        HoloWidgets.setBackground(img, R.attr.holoSurfaceRaised);
-        img.setContentDescription("完整台标");
-        imageLoader.load(api.imageUrl(cfg, item.posterPath, 240), img, api.authorizationHeader(cfg));
-        int thumbW = UiScale.fromDp(96);
-        int thumbH = UiScale.fromDp(54);
-        row.addView(wrapWithBadges(img, item, thumbW, thumbH));
-        LinearLayout text = new LinearLayout(this);
-        text.setOrientation(LinearLayout.VERTICAL);
-        text.setPadding(UiScale.fromDp(16), 0, 0, 0);
-        TextView title = new TextView(this);
-        title.setText(item.title);
-        title.setTextAppearance(this, R.style.Holo_Body);
-        text.addView(title);
-        TextView sub = new TextView(this);
-        sub.setText(posterSubtitle(item));
-        sub.setTextAppearance(this, R.style.Holo_Secondary);
-        sub.setTextColor(HoloWidgets.color(this, R.attr.holoTextSecondary));
-        text.addView(sub);
-        row.addView(text, new LinearLayout.LayoutParams(0,
-                LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-        row.setOnClickListener(new View.OnClickListener() {
-            public void onClick(View v) {
-                openItem(item);
+    static String mediaImagePath(MediaItem item, int view) {
+        if (view == ViewRules.VIEW_HORIZONTAL && item.backdropPath != null
+                && item.backdropPath.length() > 0) {
+            return item.backdropPath;
+        }
+        return item.posterPath;
+    }
+
+    private class MediaGridAdapter extends BaseAdapter {
+        private final List<MediaItem> items;
+        private final int view;
+
+        MediaGridAdapter(List<MediaItem> items) { this(items, ViewRules.VIEW_VERTICAL); }
+        MediaGridAdapter(List<MediaItem> items, int view) {
+            this.items = items;
+            this.view = view;
+        }
+        public int getCount() { return items.size(); }
+        public Object getItem(int position) { return items.get(position); }
+        public long getItemId(int position) { return position; }
+        public View getView(int position, View convertView, ViewGroup parent) {
+            View row = convertView == null
+                    ? LayoutInflater.from(MainActivity.this).inflate(mediaLayoutRes(view), parent, false)
+                    : convertView;
+            final MediaItem media = items.get(position);
+            ImageView image = (ImageView) row.findViewById(R.id.card_image);
+            imageLoader.clear(image);
+            if (view == ViewRules.VIEW_HORIZONTAL) {
+                image.setScaleType(media.backdropPath != null && media.backdropPath.length() > 0
+                        ? ImageView.ScaleType.CENTER_CROP : ImageView.ScaleType.FIT_CENTER);
             }
-        });
-        return row;
+            String imagePath = mediaImagePath(media, view);
+            if (imagePath != null && imagePath.length() > 0) {
+                imageLoader.load(api.imageUrl(cfg, imagePath, view == ViewRules.VIEW_HORIZONTAL
+                        ? 640 : 400), image, api.authorizationHeader(cfg));
+            }
+            ((TextView) row.findViewById(R.id.card_title)).setText(media.title);
+            ((TextView) row.findViewById(R.id.card_subtitle)).setText(posterSubtitle(media));
+            TextView rating = (TextView) row.findViewById(R.id.card_rating);
+            if (rating != null) {
+                rating.setVisibility(media.voteAverage > 0 && displayPref("score", true)
+                        ? View.VISIBLE : View.GONE);
+                rating.setText(media.voteAverage > 0
+                        ? String.format(java.util.Locale.US, "%.1f", media.voteAverage) : "");
+            }
+            ImageView watched = (ImageView) row.findViewById(R.id.card_watched);
+            if (watched != null) {
+                watched.setVisibility(media.watched && displayPref("watched", false)
+                        ? View.VISIBLE : View.GONE);
+            }
+            addQualityBadges((LinearLayout) row.findViewById(R.id.quality_badges), media);
+            row.setOnClickListener(new View.OnClickListener() {
+                public void onClick(View v) { openItem(media); }
+            });
+            return row;
+        }
+    }
+
+    private final class MediaRowAdapter extends MediaGridAdapter {
+        MediaRowAdapter(List<MediaItem> items) { super(items, ViewRules.VIEW_LIST); }
+    }
+
+    private final class LibraryAdapter extends BaseAdapter {
+        private final List<Library> items;
+        LibraryAdapter(List<Library> items) { this.items = items; }
+        public int getCount() { return items.size(); }
+        public Object getItem(int position) { return items.get(position); }
+        public long getItemId(int position) { return position; }
+        public View getView(int position, View convertView, ViewGroup parent) {
+            View row = convertView == null
+                    ? LayoutInflater.from(MainActivity.this).inflate(R.layout.item_library, parent, false)
+                    : convertView;
+            final Library library = items.get(position);
+            ImageView[] images = {
+                    (ImageView) row.findViewById(R.id.lib_img1),
+                    (ImageView) row.findViewById(R.id.lib_img2),
+                    (ImageView) row.findViewById(R.id.lib_img3),
+                    (ImageView) row.findViewById(R.id.lib_img4)
+            };
+            List<String> paths = new ArrayList<String>(library.posters);
+            List<MediaItem> inLibrary = filterByLibrary(allItems, library.guid);
+            for (int i = 0; i < inLibrary.size() && paths.size() < images.length; i++) {
+                String path = inLibrary.get(i).posterPath;
+                if (path != null && path.length() > 0 && !paths.contains(path)) paths.add(path);
+            }
+            for (int i = 0; i < images.length; i++) {
+                imageLoader.clear(images[i]);
+                if (i < paths.size()) {
+                    imageLoader.load(api.imageUrl(cfg, paths.get(i), 300), images[i],
+                            api.authorizationHeader(cfg));
+                }
+            }
+            ((TextView) row.findViewById(R.id.lib_name)).setText(library.name);
+            row.setOnClickListener(new View.OnClickListener() {
+                public void onClick(View v) { selectCategory("lib:" + library.guid); }
+            });
+            return row;
+        }
+    }
+
+    private final class ContinueAdapter extends BaseAdapter {
+        private final List<MediaItem> items;
+        ContinueAdapter(List<MediaItem> items) { this.items = items; }
+        public int getCount() { return items.size(); }
+        public Object getItem(int position) { return items.get(position); }
+        public long getItemId(int position) { return position; }
+        public View getView(int position, View convertView, ViewGroup parent) {
+            View row = convertView == null
+                    ? LayoutInflater.from(MainActivity.this).inflate(R.layout.item_continue, parent, false)
+                    : convertView;
+            final MediaItem media = items.get(position);
+            ImageView image = (ImageView) row.findViewById(R.id.continue_image);
+            imageLoader.clear(image);
+            if (media.posterPath != null && media.posterPath.length() > 0) {
+                imageLoader.load(api.imageUrl(cfg, media.posterPath, 640), image,
+                        api.authorizationHeader(cfg));
+            }
+            String subtitle = "";
+            if (media.seasonCount > 0 || media.episodeCount > 0) {
+                subtitle = getString(R.string.season_label, media.seasonCount) + " · "
+                        + getString(R.string.episode_label, media.episodeCount);
+            }
+            ((TextView) row.findViewById(R.id.continue_title)).setText(media.title);
+            ((TextView) row.findViewById(R.id.continue_subtitle)).setText(subtitle);
+            ProgressBar progress = (ProgressBar) row.findViewById(R.id.continue_progress);
+            progress.setMax(100);
+            progress.setProgress(media.progressPercent);
+            row.setOnClickListener(new View.OnClickListener() {
+                public void onClick(View v) { openPlayer(media); }
+            });
+            row.setOnLongClickListener(new View.OnLongClickListener() {
+                public boolean onLongClick(View v) {
+                    showContinueActions(media);
+                    return true;
+                }
+            });
+            row.setOnKeyListener(new View.OnKeyListener() {
+                public boolean onKey(View v, int keyCode, KeyEvent event) {
+                    if (TvKeys.isMenu(keyCode) && event.getAction() == KeyEvent.ACTION_DOWN) {
+                        showContinueActions(media);
+                        return true;
+                    }
+                    return false;
+                }
+            });
+            return row;
+        }
     }
 
     /** 按网页端规则在封面右下角渲染最多 2 个清晰度角标；设置里关掉分辨率时不画。 */
     private void addQualityBadges(LinearLayout box, MediaItem item) {
         box.removeAllViews();
         if (!displayPref("resolution", true)) {
+            box.setVisibility(View.GONE);
             return;
         }
         List<String> badges = QualityBadges.from(item.resolutions);
         for (int i = 0; i < badges.size(); i++) {
             String label = badges.get(i);
-            TextView b = Ui.qualityBadge(this, label);
+            TextView b = new TextView(this);
+            b.setText(label);
+            b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+            b.setPadding(dp(4), 0, dp(4), 0);
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.WRAP_CONTENT,
                     LinearLayout.LayoutParams.WRAP_CONTENT);
-            lp.leftMargin = i > 0 ? UiScale.fromDp(5) : 0;
+            lp.leftMargin = i > 0 ? dp(5) : 0;
             box.addView(b, lp);
         }
         box.setVisibility(badges.isEmpty() ? View.GONE : View.VISIBLE);
-    }
-
-    /** 横幅/列表视图给封面图套一层容器，把角标叠在右下角。 */
-    private View wrapWithBadges(ImageView img, MediaItem item, int widthPx, int heightPx) {
-        FrameLayout box = new FrameLayout(this);
-        box.setLayoutParams(new LinearLayout.LayoutParams(widthPx, heightPx));
-        box.addView(img, new FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.MATCH_PARENT));
-        LinearLayout badges = new LinearLayout(this);
-        badges.setOrientation(LinearLayout.HORIZONTAL);
-        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.WRAP_CONTENT,
-                FrameLayout.LayoutParams.WRAP_CONTENT);
-        lp.gravity = Gravity.BOTTOM | Gravity.RIGHT;
-        lp.bottomMargin = UiScale.fromDp(6);
-        lp.rightMargin = lp.bottomMargin;
-        box.addView(badges, lp);
-        addQualityBadges(badges, item);
-        return box;
     }
 
     private String posterSubtitle(MediaItem item) {
@@ -1750,81 +1259,18 @@ public final class MainActivity extends HoloActivity {
         return "";
     }
 
-    /** 首页横向海报行用固定尺寸；网格页由 addPosterGrid 传入均分后的列宽。 */
-    private View buildPosterCard(final MediaItem item) {
-        return buildPosterCard(item, -1);
-    }
-
-    private View buildPosterCard(final MediaItem item, int widthPx) {
-        View card = LayoutInflater.from(this).inflate(R.layout.card_poster, contentList, false);
-        card.setFocusableInTouchMode(true);
-        if (widthPx > 0) {
-            // 卡片左右各有 12px 内边距，海报实际宽度要扣掉
-            int imgW = Math.max(1, widthPx - 24);
-            View frame = (View) ((ImageView) card.findViewById(R.id.card_image)).getParent();
-            ViewGroup.LayoutParams fp = frame.getLayoutParams();
-            fp.height = (int) (imgW * 3f / 2f);
-            frame.setLayoutParams(fp);
-        }
-        ImageView img = (ImageView) card.findViewById(R.id.card_image);
-        // 竖版海报按 2:3 完整填充；直播台标等横图也不裁掉左右，居中留深色底
-        img.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        HoloWidgets.setBackground(img, R.attr.holoSurfaceRaised);
-        img.setContentDescription("完整竖版封面");
-        imageLoader.load(api.imageUrl(cfg, item.posterPath, 400), img, api.authorizationHeader(cfg));
-        ((TextView) card.findViewById(R.id.card_title)).setText(item.title);
-        // 网页端剧集海报副标题是「共 N 季」，集数要进季详情才显示
-        ((TextView) card.findViewById(R.id.card_subtitle)).setText(posterSubtitle(item));
-        TextView rating = (TextView) card.findViewById(R.id.card_rating);
-        if (item.voteAverage > 0 && displayPref("score", true)) {
-            rating.setVisibility(View.VISIBLE);
-            rating.setText(String.format(java.util.Locale.US, "%.1f", item.voteAverage));
-        }
-        addQualityBadges((LinearLayout) card.findViewById(R.id.quality_badges), item);
-        addWatchedMark(img, item);
-        card.setOnClickListener(new View.OnClickListener() {
-            public void onClick(View v) {
-                openItem(item);
-            }
-        });
-        return card;
-    }
-
     /** 设置页「外观」里的封面显示开关：评分 / 分辨率 / 已观看标记。 */
     private boolean displayPref(String key, boolean def) {
         return getSharedPreferences("official_settings", MODE_PRIVATE).getBoolean(key, def);
     }
 
-    /** 设置里开启「已观看」标记后，在封面左下角画勾选图标；关闭则不画。 */
-    private void addWatchedMark(ImageView img, MediaItem item) {
-        if (!item.watched) {
-            return;
-        }
-        if (!displayPref("watched", false)) {
-            return;
-        }
-        if (!(img.getParent() instanceof FrameLayout)) {
-            return;
-        }
-        ImageView mark = new ImageView(this);
-        mark.setImageResource(android.R.drawable.checkbox_on_background);
-        mark.setColorFilter(HoloWidgets.color(this, R.attr.holoText));
-        mark.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
-        android.graphics.drawable.GradientDrawable gd =
-                new android.graphics.drawable.GradientDrawable();
-        gd.setShape(android.graphics.drawable.GradientDrawable.OVAL);
-        gd.setColor(HoloWidgets.color(this, R.attr.holoSurfaceRaised));
-        mark.setBackground(gd);
-        int size = UiScale.fromDp(22);
-        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(size, size);
-        lp.gravity = Gravity.BOTTOM | Gravity.LEFT;
-        lp.leftMargin = UiScale.fromDp(6);
-        lp.bottomMargin = UiScale.fromDp(6);
-        ((FrameLayout) img.getParent()).addView(mark, lp);
-    }
-
     private View buildEmptyView() {
-        return HoloWidgets.state(this, android.R.drawable.ic_menu_info_details, R.string.no_data);
+        TextView empty = new TextView(this);
+        empty.setText(R.string.no_data);
+        empty.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 16);
+        empty.setPadding(dp(16), dp(24), dp(16), dp(24));
+        empty.setFocusable(false);
+        return empty;
     }
 
     // ---------------- 收藏 / 媒体库 ----------------
@@ -1833,7 +1279,6 @@ public final class MainActivity extends HoloActivity {
 
     private void renderFavorite() {
         contentList.removeAllViews();
-        filterBarViews.clear();
         addSection(R.string.nav_favorite, false, null);
         // 网页端收藏页 Tab：全部/电影/电视节目/电视直播/单集/人物
         addFavoriteTabs();
@@ -1869,21 +1314,22 @@ public final class MainActivity extends HoloActivity {
         row.setOrientation(LinearLayout.HORIZONTAL);
         for (int i = 0; i < tabs.length; i++) {
             final String tab = tabs[i];
-            TextView t = new TextView(this);
+            Button t = new Button(this);
             t.setText(tab);
-            t.setTextSize(TypedValue.COMPLEX_UNIT_PX, UiScale.fromSp(17));
-            t.setPadding(UiScale.fromDp(18), UiScale.fromDp(10),
-                    UiScale.fromDp(18), UiScale.fromDp(10));
+            t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+            t.setMinWidth(0);
+            t.setMinimumWidth(0);
+            t.setPadding(0, dp(6), 0, dp(6));
             boolean active = tab.equals(favoriteTab);
-            t.setTextColor(HoloWidgets.color(this, R.attr.holoTextSecondary));
-            attachRemoteFocus(t, new View.OnClickListener() {
+            t.setSelected(active);
+            t.setOnClickListener(new View.OnClickListener() {
                 public void onClick(View v) {
                     favoriteTab = tab;
                     renderFavorite();
                 }
             });
-            t.setSelected(active);
-            row.addView(t);
+            row.addView(t, new LinearLayout.LayoutParams(0,
+                    LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
         }
         contentList.addView(row);
     }
@@ -1896,26 +1342,34 @@ public final class MainActivity extends HoloActivity {
 
     private void showLoading(String message) {
         contentList.removeAllViews();
-        View state = HoloWidgets.state(this, android.R.drawable.ic_menu_rotate, R.string.loading);
-        ((TextView) state.findViewById(R.id.state_text)).setText(message);
-        int height = contentScroll.getHeight() > 0 ? contentScroll.getHeight() : UiScale.DESIGN_HEIGHT;
+        TextView state = new TextView(this);
+        state.setText(message);
+        state.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
+        state.setPadding(dp(16), dp(24), dp(16), dp(24));
+        int height = contentScroll.getHeight() > 0 ? contentScroll.getHeight() : dp(320);
         contentList.addView(state, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, height));
     }
 
     private void showError(String message) {
         contentList.removeAllViews();
-        final View state = HoloWidgets.state(this, android.R.drawable.ic_dialog_alert, R.string.load_failed);
-        ((TextView) state.findViewById(R.id.state_text)).setText(message);
-        state.findViewById(R.id.state_action).setVisibility(View.VISIBLE);
-        ((TextView) state.findViewById(R.id.state_action)).setText(R.string.dialog_retry);
-        state.findViewById(R.id.state_action).setOnClickListener(new View.OnClickListener() {
+        LinearLayout state = new LinearLayout(this);
+        state.setOrientation(LinearLayout.VERTICAL);
+        state.setPadding(dp(16), dp(24), dp(16), dp(24));
+        TextView text = new TextView(this);
+        text.setText(message);
+        text.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
+        state.addView(text);
+        Button retry = new Button(this);
+        retry.setText(R.string.dialog_retry);
+        retry.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 renderHomeOrList(currentCategory);
             }
         });
-        int height = contentScroll.getHeight() > 0 ? contentScroll.getHeight() : UiScale.DESIGN_HEIGHT;
+        state.addView(retry);
+        int height = contentScroll.getHeight() > 0 ? contentScroll.getHeight() : dp(320);
         contentList.addView(state, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, height));
     }
@@ -1963,21 +1417,25 @@ public final class MainActivity extends HoloActivity {
             return true;
         }
         if (TvKeys.isBack(keyCode)) {
-            // 状态流转：弹窗（含筛选弹窗）由系统先消费；兜底再检查一次，
-            // 只有回到普通列表态才弹退出确认，避免误退出。
+            // 系统弹窗先由框架消费；回到普通列表态才处理页面返回。
             if (filterDialog != null) {
-                dismissFilterDialog();
+                closeFilterDialogQuietly();
                 return true;
             }
             if (!"home".equals(currentCategory)) {
                 selectCategory("home");
                 return true;
             }
-            Ui.confirm(this, "退出", "确定退出聚映 MediaNest？", new Ui.Action() {
-                public void run() {
-                    finish();
-                }
-            });
+            new AlertDialog.Builder(this)
+                    .setTitle(R.string.exit)
+                    .setMessage("确定退出聚映 MediaNest？")
+                    .setNegativeButton(R.string.cancel, null)
+                    .setPositiveButton(R.string.dialog_confirm, new DialogInterface.OnClickListener() {
+                        public void onClick(DialogInterface dialog, int which) {
+                            finish();
+                        }
+                    })
+                    .show();
             return true;
         }
         return super.onKeyDown(keyCode, event);

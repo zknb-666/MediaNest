@@ -15,9 +15,30 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 
+import com.juying.medianest.app.R;
+import com.juying.medianest.core.model.MediaItem;
+import com.juying.medianest.core.policy.ViewRules;
+
 import javax.xml.parsers.DocumentBuilderFactory;
 
 public final class MainActivityRegressionTest {
+    @Test
+    public void homeUsesNativeScrollAndGridWithoutCanvasOrFocusChain() throws Exception {
+        String source = source(projectRoot().resolve(
+                "app/src/main/java/com/juying/medianest/ui/MainActivity.java"));
+        assertTrue(source.contains("extends PlatformActivity"));
+        assertTrue(source.contains("setContentView(R.layout.activity_main_native);"));
+        assertTrue(source.contains("new GridView(this)"));
+        assertFalse(source.contains("installActionBarInset"));
+        assertFalse(source.contains("HoloFocus.linkGrid"));
+        assertFalse(source.contains("UiScale.fromDp"));
+
+        Document layout = xml(projectRoot().resolve("app/src/main/res/layout/activity_main_native.xml"));
+        assertEquals("ScrollView", layout.getDocumentElement().getTagName());
+        assertEquals("match_parent", layout.getDocumentElement().getAttribute("android:layout_width"));
+        assertFalse(layout.getDocumentElement().getTagName().contains("DesignCanvasLayout"));
+    }
+
     @Test
     public void nativeRefreshActionReloadsTheCurrentCategory() throws Exception {
         Path root = projectRoot();
@@ -68,22 +89,18 @@ public final class MainActivityRegressionTest {
         Path root = projectRoot();
         String source = source(root.resolve(
                 "app/src/main/java/com/juying/medianest/ui/MainActivity.java"));
-        String row = method(source, "private void addContinueRow(");
-        assertTrue(row.contains("openPlayer(item);"));
-        assertTrue(row.contains("setOnLongClickListener"));
-        assertTrue(row.contains("TvKeys.isMenu(keyCode)"));
-        assertTrue(row.contains("event.getAction() == KeyEvent.ACTION_DOWN"));
-        assertTrue(row.contains("showContinueActions(item);"));
+        String adapter = method(source, "private final class ContinueAdapter");
+        assertTrue(adapter.contains("openPlayer(media);"));
+        assertTrue(adapter.contains("setOnLongClickListener"));
+        assertTrue(adapter.contains("TvKeys.isMenu(keyCode)"));
+        assertTrue(adapter.contains("event.getAction() == KeyEvent.ACTION_DOWN"));
+        assertTrue(adapter.contains("showContinueActions(media);"));
 
         String menu = method(source, "private void showContinueActions(final MediaItem item)");
-        assertTrue(menu.contains("R.layout.dialog_continue_actions"));
-        assertTrue(menu.indexOf("dialog.show();") < menu.indexOf("dialog.findViewById"));
+        assertTrue(menu.contains("new AlertDialog.Builder(this)"));
+        assertTrue(menu.contains(".setItems(actions,"));
         assertTrue(menu.contains("item.displayTitle()"));
         assertTrue(menu.contains("item.favorite ? R.string.unfavorite : R.string.favorite"));
-        for (String id : new String[] {"continue_remove", "continue_details", "continue_play",
-                "continue_watched", "continue_favorite", "continue_cancel"}) {
-            assertTrue(id, menu.contains("R.id." + id));
-        }
         assertTrue(menu.contains("openItem(item);"));
         assertTrue(menu.contains("MediaItem.fromJson(item.toJson())"));
         assertTrue(menu.contains("copy.resumeSeconds = 0;"));
@@ -91,11 +108,7 @@ public final class MainActivityRegressionTest {
         assertTrue(menu.contains("openPlayer(copy);"));
         assertTrue(menu.contains("api.reportProgress(cfg, item, 0, false);"));
         assertTrue(menu.contains("api.setWatched(cfg, item.guid, true);"));
-        assertTrue(menu.contains("api.setFavorite(cfg, item.guid, target);"));
-        assertTrue(menu.contains("R.id.continue_remove).requestFocus();"));
-
-        assertEquals("All continue mutations must capture the category at click time",
-                3, occurrences(menu, "final String actionCategory = currentCategory;"));
+        assertTrue(menu.contains("api.setFavorite(cfg, item.guid, !item.favorite);"));
         assertFalse("Continue actions must not force newer navigation back home",
                 menu.contains("selectCategory(\"home\");"));
         String reconcile = method(source, "private void reconcileContinueAction(");
@@ -104,116 +117,200 @@ public final class MainActivityRegressionTest {
         assertTrue(reconcile.contains("selectCategory(category);"));
         assertTrue(reconcile.contains("DetailActivity.watchedChanged = true;"));
         assertTrue(reconcile.contains("DetailActivity.favoriteChanged = true;"));
-        assertTrue("Favorite success must be visible", menu.contains("收藏成功"));
-        assertTrue("Favorite failure must be visible", menu.contains("收藏失败："));
 
-        Document actions = xml(root.resolve("app/src/main/res/layout/dialog_continue_actions.xml"));
-        assertEquals("?attr/holoPanelBackground",
-                actions.getDocumentElement().getAttribute("android:background"));
-        NodeList buttons = actions.getElementsByTagName("Button");
-        assertEquals("Six explicit context actions", 6, buttons.getLength());
+        Document card = xml(root.resolve("app/src/main/res/layout/item_continue.xml"));
+        Element progress = (Element) card.getElementsByTagName("ProgressBar").item(0);
+        assertEquals("?android:attr/progressBarStyleHorizontal",
+                progress.getAttribute("style"));
+        assertEquals("bottom", progress.getAttribute("android:layout_gravity"));
     }
 
     @Test
-    public void homeCardsRowsAndStatesUseHoloResources() throws Exception {
+    public void homeCardsAndStatesUseNativeResources() throws Exception {
         Path root = projectRoot();
         Path layouts = root.resolve("app/src/main/res/layout");
-        for (String name : new String[] {"card_poster", "card_continue", "card_library", "card_episode"}) {
+        for (String name : new String[] {"item_media_grid", "item_media_row",
+                "item_media_horizontal", "item_continue", "item_library"}) {
             Element card = xml(layouts.resolve(name + ".xml")).getDocumentElement();
-            assertEquals(name, "?attr/holoCardBackground", card.getAttribute("android:background"));
-            assertEquals(name, "12px", card.getAttribute("android:padding"));
             assertEquals(name, "true", card.getAttribute("android:focusable"));
+            assertEquals(name, "true", card.getAttribute("android:focusableInTouchMode"));
             assertEquals(name, "true", card.getAttribute("android:clickable"));
-            NodeList images = xml(layouts.resolve(name + ".xml")).getElementsByTagName("ImageView");
-            assertTrue(name + " must contain artwork placeholders", images.getLength() > 0);
-            for (int i = 0; i < images.getLength(); i++) {
-                Element image = (Element) images.item(i);
-                assertEquals(name + " image uses the theme-aware raised surface",
-                        "?attr/holoSurfaceRaised", image.getAttribute("android:background"));
-                assertFalse(name + " must not depend on the legacy poster drawable",
-                        image.getAttribute("android:src").contains("poster_normal"));
-            }
+            assertFalse(name, card.getAttribute("android:background").startsWith("?attr/"));
+            assertTrue(name + " must contain artwork placeholders",
+                    xml(layouts.resolve(name + ".xml")).getElementsByTagName("ImageView").getLength() > 0);
         }
-        Document progress = xml(root.resolve("app/src/main/res/drawable/holo_progress.xml"));
-        assertEquals("rectangle", progress.getDocumentElement().getAttribute("android:shape"));
-        assertEquals("@color/holo_accent", progress.getElementsByTagName("solid").item(0)
-                .getAttributes().getNamedItem("android:color").getNodeValue());
-        assertEquals("2px", progress.getElementsByTagName("corners").item(0)
-                .getAttributes().getNamedItem("android:radius").getNodeValue());
-        for (String name : new String[] {"row_media", "row_server"}) {
-            Element row = xml(layouts.resolve(name + ".xml")).getDocumentElement();
-            assertEquals(name, "?attr/holoRowBackground", row.getAttribute("android:background"));
-            assertEquals(name, "true", row.getAttribute("android:focusable"));
-            assertEquals(name, "true", row.getAttribute("android:focusableInTouchMode"));
-            assertEquals(name, "true", row.getAttribute("android:clickable"));
-            assertFalse(row.hasAttribute("android:descendantFocusability"));
-        }
-        Element section = xml(layouts.resolve("row_section.xml")).getDocumentElement();
-        NodeList sectionTexts = section.getElementsByTagName("TextView");
-        for (int i = 0; i < sectionTexts.getLength(); i++) {
-            Element text = (Element) sectionTexts.item(i);
-            if ("@+id/section_title".equals(text.getAttribute("android:id"))) {
-                assertEquals("@style/Holo.SectionTitle", text.getAttribute("style"));
-            } else if ("@+id/section_more".equals(text.getAttribute("android:id"))) {
-                assertEquals("?attr/holoButtonBackground", text.getAttribute("android:background"));
-                assertEquals("36px", text.getAttribute("android:textSize"));
-                assertEquals("96px", text.getAttribute("android:minHeight"));
-            }
-        }
+        Element section = xml(layouts.resolve("item_section.xml")).getDocumentElement();
+        NodeList buttons = section.getElementsByTagName("Button");
+        assertEquals("Native platform details button", 1, buttons.getLength());
+        Element more = (Element) buttons.item(0);
+        assertEquals("@+id/section_more", more.getAttribute("android:id"));
+        assertEquals("gone", more.getAttribute("android:visibility"));
 
         String source = source(root.resolve(
                 "app/src/main/java/com/juying/medianest/ui/MainActivity.java"));
-        assertFalse(source.contains("FocusEffects"));
-        assertFalse(source.contains("poster_card_selector"));
-        assertFalse(source.contains("rating_badge"));
-        assertFalse(source.contains("progress_fill"));
-        assertFalse(source.contains("0xFF"));
-        assertTrue("Poster geometry must subtract the new 12px padding on both sides",
-                source.contains("int imgW = Math.max(1, widthPx - 24);"));
-        String filters = method(source, "private int attachRemoteFocus(");
-        assertTrue(filters.contains("HoloWidgets.setBackground(v, R.attr.holoButtonBackground);"));
-        assertTrue(filters.contains("v.setSelected(activeForTag(v));"));
-        assertTrue(method(source, "private void showLoading(").contains("HoloWidgets.state("));
+        for (String removed : new String[] {"HoloFocus", "HoloWidgets", "UiScale",
+                "GradientDrawable", "setNextFocus", "attachRemoteFocus"}) {
+            assertFalse(removed, source.contains(removed));
+        }
+        assertTrue(source.contains("R.layout.item_media_grid"));
+        assertTrue(source.contains("R.layout.item_media_row"));
+        assertTrue(source.contains("R.layout.item_library"));
+        assertTrue(source.contains("R.layout.item_continue"));
+        assertTrue(method(source, "private View buildEmptyView(").contains("new TextView(this)"));
+        assertTrue(method(source, "private void showLoading(").contains("new TextView(this)"));
         String error = method(source, "private void showError(");
         assertTrue(error.contains("renderHomeOrList(currentCategory);"));
-        assertTrue("The visible retry action needs a label",
-                error.contains("state.findViewById(R.id.state_action)).setText(R.string.dialog_retry);"));
-        assertTrue(method(source, "private View buildEmptyView(").contains("HoloWidgets.state("));
+        assertTrue(error.contains("retry.setText(R.string.dialog_retry);"));
+
+        for (String qualifier : new String[] {"values", "values-sw640dp", "values-sw960dp",
+                "values-sw1280dp"}) {
+            Document dimensions = xml(root.resolve("app/src/main/res/" + qualifier + "/dimens.xml"));
+            NodeList entries = dimensions.getElementsByTagName("dimen");
+            for (int i = 0; i < entries.getLength(); i++) {
+                Element dimen = (Element) entries.item(i);
+                if (dimen.getAttribute("name").startsWith("native_")) {
+                    assertTrue(qualifier + " native dimensions use dp",
+                            dimen.getTextContent().endsWith("dp"));
+                }
+            }
+        }
     }
 
     @Test
-    public void lastGridRowDownUsesPerCellSelfFallback() throws Exception {
+    public void nativeGridRowsUseAdaptersAndSystemChoiceDialogs() throws Exception {
         String source = source(projectRoot().resolve(
                 "app/src/main/java/com/juying/medianest/ui/MainActivity.java"));
-        String binding = method(source, "private void bindGridFocus(");
-        assertTrue(binding.replaceAll("\\s+", " ").contains(
-                "HoloFocus.linkGrid(gridRows, "
-                        + "filterBarViews.isEmpty() ? null : filterBarViews.get(0), null, true);"));
-        assertTrue(binding.contains("setNextFocusDownId(firstId)"));
+        String posterRow = method(source, "private void addPosterRow(");
+        assertTrue(posterRow.contains("new MediaGridAdapter(items)"));
+        String libraryRow = method(source, "private void addLibraryRow(");
+        assertTrue(libraryRow.contains("new LibraryAdapter(libraries)"));
+        String continueRow = method(source, "private void addContinueRow(");
+        assertTrue(continueRow.contains("new ContinueAdapter(cont)"));
+        assertTrue(method(source, "private void addPosterGrid(").contains("configureGrid("));
+        for (String signature : new String[] {"private void addPosterRow(",
+                "private void addLibraryRow(", "private void addContinueRow("}) {
+            assertTrue(signature, method(source, signature).contains("configureRowGrid("));
+        }
+        assertTrue(method(source, "private void configureRowGrid(").contains("configureGrid("));
+        assertTrue(method(source, "private void configureGrid(").contains("grid.post("));
+        assertTrue(method(source, "private void showFilterDialog(").contains(".setItems("));
+        assertTrue(method(source, "private void showFilterGroupDialog(").contains(".setSingleChoiceItems("));
+        assertTrue(method(source, "private void showSortDialog(").contains(".setSingleChoiceItems("));
+        assertTrue(method(source, "private void showLayoutDialog(").contains(".setSingleChoiceItems("));
+        assertTrue(source.contains("class MediaRowAdapter extends MediaGridAdapter"));
     }
 
     @Test
-    public void initialFocusOnlyTargetsFocusableContent() throws Exception {
+    public void dismissedFilterDialogReleasesReferenceAndAllowsMetadataRefresh() throws Exception {
+        String source = source(projectRoot().resolve(
+                "app/src/main/java/com/juying/medianest/ui/MainActivity.java"));
+        String filter = method(source, "private void showFilterDialog(");
+        assertTrue("The shown dialog must own its dismiss listener",
+                filter.contains(".setOnDismissListener("));
+        assertTrue("Dismissal must release the reopen guard",
+                filter.contains("filterDialog = null;"));
+        assertTrue("An old dismissal must not clear a newer dialog",
+                filter.contains("if (filterDialog == dialog)"));
+        assertTrue("Programmatic close must still avoid metadata-triggered redraws",
+                method(source, "private void closeFilterDialogQuietly(")
+                        .contains("filterDialog.setOnDismissListener(null);"));
+        String back = method(source, "public boolean onKeyDown(");
+        assertTrue(back.contains("if (filterDialog != null)"));
+        assertTrue(back.contains("closeFilterDialogQuietly();"));
+    }
+
+    @Test
+    public void loadFailuresUseFriendlyErrorDialogWithoutRawExceptionText() throws Exception {
+        String source = source(projectRoot().resolve(
+                "app/src/main/java/com/juying/medianest/ui/MainActivity.java"));
+        String load = method(source, "private void loadData(");
+        assertFalse(load.contains(".setMessage(ex.getMessage())"));
+        assertFalse(load.contains(".setMessage(t.toString())"));
+        assertEquals("Both checked and unexpected failures must use Ui.error",
+                2, occurrences(load, "Ui.error(MainActivity.this,"));
+        assertTrue(load.contains("Ui.error(MainActivity.this, ex,"));
+        assertTrue(load.contains("new FnException(FailureReason.UNKNOWN,"));
+        assertTrue("Unexpected error details must not expose raw exception text",
+                load.contains("t.getClass().getSimpleName()"));
+    }
+
+    @Test
+    public void horizontalPreferenceSelectsBackdropLayoutAndImage() throws Exception {
         Path root = projectRoot();
         String source = source(root.resolve(
                 "app/src/main/java/com/juying/medianest/ui/MainActivity.java"));
-        String render = method(source, "private void renderContent(");
-        assertTrue(render.contains("focusFirstContentItem();"));
-        assertFalse(render.contains("first.requestFocus();"));
+        String grid = method(source, "private void addPosterGrid(");
+        assertTrue("The saved mode must reach the media adapter",
+                grid.contains("new MediaGridAdapter(items, view)"));
+        assertTrue("Horizontal mode needs its own native card layout",
+                source.contains("R.layout.item_media_horizontal"));
+        assertTrue("Horizontal mode must use the backdrop image policy",
+                source.contains("mediaImagePath(media, view)"));
+        assertTrue(grid.contains("R.dimen.native_backdrop_h"));
 
-        String focus = method(source, "private void focusFirstContentItem(");
-        assertTrue(focus.contains("requestFirstFocusable(contentList);"));
-        String search = method(source, "private boolean requestFirstFocusable(");
-        assertTrue(search.contains("view.isFocusable()"));
-        assertTrue(search.contains("view.requestFocus();"));
-        assertTrue(search.contains("instanceof ViewGroup"));
-        for (String signature : new String[] {"private void addLibraryRow(",
-                "private void addContinueRow(", "private void addPosterRow("}) {
-            assertTrue(signature + " must not make its scroll container a focus target",
-                    method(source, signature).contains("hsv.setFocusable(false);"));
+        Document card = xml(root.resolve("app/src/main/res/layout/item_media_horizontal.xml"));
+        assertEquals("LinearLayout", card.getDocumentElement().getTagName());
+        Element image = (Element) card.getElementsByTagName("ImageView").item(0);
+        assertNotNull(image);
+        assertEquals("@+id/card_image", image.getAttribute("android:id"));
+        assertEquals("centerCrop", image.getAttribute("android:scaleType"));
+        for (String qualifier : new String[] {"values", "values-sw640dp", "values-sw960dp",
+                "values-sw1280dp"}) {
+            Document dimensions = xml(root.resolve("app/src/main/res/" + qualifier + "/dimens.xml"));
+            NodeList entries = dimensions.getElementsByTagName("dimen");
+            boolean width = false;
+            boolean height = false;
+            for (int i = 0; i < entries.getLength(); i++) {
+                Element dimen = (Element) entries.item(i);
+                if ("native_backdrop_w".equals(dimen.getAttribute("name"))) width = true;
+                if ("native_backdrop_h".equals(dimen.getAttribute("name"))) height = true;
+            }
+            assertTrue(qualifier + " backdrop width", width);
+            assertTrue(qualifier + " backdrop height", height);
         }
+    }
 
-        Document section = xml(root.resolve("app/src/main/res/layout/row_section.xml"));
+    @Test
+    public void mediaLayoutPolicySeparatesPosterBackdropAndListModes() {
+        assertEquals(R.layout.item_media_grid,
+                MainActivity.mediaLayoutRes(ViewRules.VIEW_VERTICAL));
+        assertEquals(R.layout.item_media_horizontal,
+                MainActivity.mediaLayoutRes(ViewRules.VIEW_HORIZONTAL));
+        assertEquals(R.layout.item_media_row,
+                MainActivity.mediaLayoutRes(ViewRules.VIEW_LIST));
+    }
+
+    @Test
+    public void horizontalImagePolicyUsesBackdropAndFallsBackToPoster() {
+        MediaItem item = new MediaItem();
+        item.posterPath = "/poster.jpg";
+        item.backdropPath = "/backdrop.jpg";
+        assertEquals("/backdrop.jpg",
+                MainActivity.mediaImagePath(item, ViewRules.VIEW_HORIZONTAL));
+        assertEquals("/poster.jpg",
+                MainActivity.mediaImagePath(item, ViewRules.VIEW_VERTICAL));
+        assertEquals("/poster.jpg",
+                MainActivity.mediaImagePath(item, ViewRules.VIEW_LIST));
+
+        item.backdropPath = "";
+        assertEquals("/poster.jpg",
+                MainActivity.mediaImagePath(item, ViewRules.VIEW_HORIZONTAL));
+        item.backdropPath = null;
+        assertEquals("/poster.jpg",
+                MainActivity.mediaImagePath(item, ViewRules.VIEW_HORIZONTAL));
+    }
+
+    @Test
+    public void nativeFocusUsesPlatformWidgetsWithoutExplicitChains() throws Exception {
+        Path root = projectRoot();
+        String source = source(root.resolve(
+                "app/src/main/java/com/juying/medianest/ui/MainActivity.java"));
+        for (String removed : new String[] {"setNextFocusLeftId", "setNextFocusRightId",
+                "setNextFocusUpId", "setNextFocusDownId", "HoloFocus", "bindGridFocus",
+                "centerGridFocus", "gridRows"}) {
+            assertFalse(removed, source.contains(removed));
+        }
+        Document section = xml(root.resolve("app/src/main/res/layout/item_section.xml"));
         assertEquals("LinearLayout", section.getDocumentElement().getTagName());
         assertFalse("true".equals(section.getDocumentElement().getAttribute("android:focusable")));
         NodeList titles = section.getElementsByTagName("TextView");

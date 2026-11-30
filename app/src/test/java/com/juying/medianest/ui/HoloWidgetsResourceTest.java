@@ -247,15 +247,26 @@ public final class HoloWidgetsResourceTest {
     }
 
     @Test
-    public void settingsPreviewUsesRetainedArtworkWithoutStretching() throws Exception {
-        String source = source("app/src/main/java/com/juying/medianest/ui/OfficialSettingsActivity.java");
-        int start = source.indexOf("private View buildAppearancePanel()");
-        int end = source.indexOf("\n    private ", start + 1);
-        String panel = source.substring(start, end < 0 ? source.length() : end);
-        assertTrue(panel.contains("poster.setImageResource(R.drawable.big_video_placeholder);"));
-        assertTrue(panel.contains("poster.setScaleType(ImageView.ScaleType.FIT_CENTER);"));
-        assertFalse(panel.contains("ic_menu_gallery"));
-        assertFalse(panel.contains("ScaleType.CENTER_CROP"));
+    public void settingsPreferencesPreserveLegacyValueTypesDuringInflation() throws Exception {
+        Document preferences = document("app/src/main/res/xml/preferences.xml");
+        NodeList lists = preferences.getElementsByTagName("ListPreference");
+        for (int i = 0; i < lists.getLength(); i++) {
+            Element preference = (Element) lists.item(i);
+            assertEquals(preference.getAttribute("android:key"), "false",
+                    preference.getAttribute("android:persistent"));
+        }
+
+        Document arrays = document("app/src/main/res/values/arrays.xml");
+        assertEquals("0", namedElement(arrays, "string-array", "language_values")
+                .getElementsByTagName("item").item(0).getTextContent());
+        assertEquals("1", namedElement(arrays, "string-array", "language_values")
+                .getElementsByTagName("item").item(1).getTextContent());
+        assertEquals("2", namedElement(arrays, "string-array", "language_values")
+                .getElementsByTagName("item").item(2).getTextContent());
+        assertEquals("dark", namedElement(arrays, "string-array", "theme_values")
+                .getElementsByTagName("item").item(0).getTextContent());
+        assertEquals("light", namedElement(arrays, "string-array", "theme_values")
+                .getElementsByTagName("item").item(1).getTextContent());
     }
 
     @Test

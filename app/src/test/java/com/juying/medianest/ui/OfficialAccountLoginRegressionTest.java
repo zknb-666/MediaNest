@@ -12,6 +12,23 @@ import java.nio.file.Paths;
 
 public final class OfficialAccountLoginRegressionTest {
     @Test
+    public void accountAndFormsUseNativeWidgetsWithoutCanvas() throws Exception {
+        String account = account();
+        String login = login();
+        String add = source("app/src/main/java/com/juying/medianest/ui/OfficialAddServerActivity.java");
+        assertTrue(account.contains("extends PlatformActivity"));
+        assertTrue(login.contains("extends PlatformActivity"));
+        assertTrue(add.contains("extends PlatformActivity"));
+        assertTrue(account.contains("ListView"));
+        assertTrue(login.contains("Button"));
+        assertTrue(add.contains("RadioGroup"));
+        assertFalse(account.contains("DesignCanvasLayout"));
+        assertFalse(login.contains("HoloWidgets"));
+        assertFalse(add.contains("UiScale"));
+        assertTrue(login.contains("\"JELLYFIN\".equalsIgnoreCase(cfg.apiMode)"));
+    }
+
+    @Test
     public void accountServerAndLoginActivitiesUseTheSelectedContentTheme() throws Exception {
         String manifest = source("app/src/main/AndroidManifest.xml");
         String[] activities = {
@@ -29,46 +46,26 @@ public final class OfficialAccountLoginRegressionTest {
     }
 
     @Test
-    public void loginKeepsTheRequiredFocusChainAndJellyfinAdvancedExclusion() throws Exception {
-        String login = login();
-        String build = method(login, "private View build()");
-        String[] chain = {
-                "etUser.setNextFocusDownId(etPass.getId());",
-                "etPass.setNextFocusDownId(eye.getId());",
-                "eye.setNextFocusDownId(btnLogin.getId());",
-                "btnLogin.setNextFocusDownId(btnAdvanced.getId());"
-        };
-        int previous = -1;
-        for (String link : chain) {
-            int current = build.indexOf(link);
-            assertTrue(link, current > previous);
-            previous = current;
-        }
-
-        String create = method(login, "protected void onCreate(");
+    public void loginHidesAdvancedSignaturePanelForJellyfin() throws Exception {
+        String create = method(login(), "protected void onCreate(");
         String jellyfin = create.substring(create.indexOf("if (\"JELLYFIN\""));
         assertTrue(jellyfin.contains("btnAdvanced.setFocusable(false);"));
         assertTrue(jellyfin.contains("btnAdvanced.setClickable(false);"));
-        assertTrue(jellyfin.contains("btnLogin.setNextFocusDownId(btnLogin.getId());"));
         assertTrue(jellyfin.contains("advancedPanel.setVisibility(View.GONE);"));
     }
 
     @Test
-    public void accountCardsKeepAddUserFirstAndPreserveRepositoryOrder() throws Exception {
+    public void accountListPreservesRepositoryOrderAndCurrentState() throws Exception {
         String account = account();
-        String build = method(account, "private View build()");
-        int addUser = build.indexOf("cards.add(addAddUserCard(grid, 0));");
-        int repositoryLoop = build.indexOf("for (int i = 0; i < accounts.size(); i++)");
-        int accountCard = build.indexOf("cards.add(addAccountCard(grid, accounts.get(i), i + 1));");
-        assertTrue(addUser >= 0);
-        assertTrue(repositoryLoop > addUser);
-        assertTrue(accountCard > repositoryLoop);
+        String adapter = method(account, "public View getView(");
+        assertTrue(adapter.contains("ServerConfig account = getItem(position);"));
+        assertTrue(adapter.contains("((TextView) row.findViewById(R.id.account_name)).setText(account.username);"));
+        assertTrue(adapter.contains("isCurrent(account) ? R.string.current_account"
+                + " : R.string.switch_to_account"));
 
-        String card = method(account, "private View addAccountCard(");
-        assertTrue(card.contains("name.setText(account.username);"));
-        assertTrue(card.contains("state.setText(current ? R.string.current_account"
-                + " : R.string.switch_to_account);"));
-        assertTrue(card.contains("card.setSelected(isCurrent(account));"));
+        String click = method(account, "private void bindList(");
+        assertTrue(click.contains("if (isCurrent(account)) showRemoveDialog();"));
+        assertTrue(click.contains("else switchTo(account);"));
     }
 
     @Test

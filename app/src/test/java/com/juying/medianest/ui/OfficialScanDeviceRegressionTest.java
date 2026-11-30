@@ -13,35 +13,33 @@ import java.nio.file.Paths;
 
 public final class OfficialScanDeviceRegressionTest {
     @Test
-    public void refreshResizesTheScrollableGridForTheCurrentCardCount() throws Exception {
+    public void serverPickerUsesNativeListViewAndKeepsTombstoneFiltering() throws Exception {
         String source = activitySource();
-        String refresh = method(source, "private void refreshCards(");
-        assertTrue(refresh.contains("updateGridHeight(entries.size() + 1);"));
-
-        String resize = method(source, "private void updateGridHeight(");
-        assertTrue(resize.contains("GridMetrics.height("));
-        assertTrue(resize.contains("grid.setLayoutParams(lp);"));
+        assertTrue(source.contains("extends PlatformActivity"));
+        assertTrue(source.contains("setContentView(R.layout.activity_server_native);"));
+        assertTrue(source.contains("ListView serverList"));
+        assertTrue(source.contains("serverList.setOnItemClickListener"));
+        assertTrue(source.contains("removedServers.save(removedDiscoveryUrls);"));
+        assertTrue(source.contains("ServerRemovalPolicy.removeAccountsForUrl(accounts, entry.baseUrl);"));
+        assertFalse(source.contains("DesignCanvasLayout"));
+        assertFalse(source.contains("HoloFocus"));
+        assertFalse(source.contains("GridMetrics"));
     }
 
     @Test
-    public void cardKeyPolicyUsesRowBoundedNavigation() throws Exception {
-        String source = activitySource();
-        String focus = method(source, "private void configureCardFocus(");
-        assertTrue(focus.contains("GridNavigation.moveWithoutRowWrap("));
-    }
-
-    @Test
-    public void removingAnEntryRefreshesInPlaceSoTheInsetListenerSurvives() throws Exception {
-        String remove = method(activitySource(), "private void removeEntry(");
-        assertTrue(remove.contains("refreshCards(null);"));
-        assertFalse(remove.contains("setContentView(build())"));
+    public void refreshRebuildsTheNativeAdapterForTheCurrentEntryCount() throws Exception {
+        String refresh = method(activitySource(), "private void refreshCards(");
+        assertTrue(refresh.contains("entries = collect();"));
+        assertTrue(refresh.contains("serverList.setAdapter(new Adapters.ServerAdapter("));
     }
 
     @Test
     public void manualEntriesWithoutAnAccountCanBeRemoved() throws Exception {
-        String bind = method(activitySource(), "private void bindServerCard(");
-        assertTrue(bind.contains("if (entry.manual)"));
-        assertTrue(bind.contains("showRemoveDialog(entry);"));
+        String source = activitySource();
+        assertTrue(source.contains("serverList.setOnItemLongClickListener"));
+        assertTrue(source.contains("showRemoveDialog(entries.get(position));"));
+        String remove = method(source, "private void showRemoveDialog(");
+        assertTrue(remove.contains("if (!entry.manual)"));
     }
 
     @Test
@@ -67,7 +65,7 @@ public final class OfficialScanDeviceRegressionTest {
         assertTrue(create.contains("removedServers = new RemovedServerStore(this);"));
         assertTrue(create.contains("removedDiscoveryUrls.addAll(removedServers.load());"));
         int load = create.indexOf("removedDiscoveryUrls.addAll(removedServers.load());");
-        int build = create.indexOf("setContentView(build());");
+        int build = create.indexOf("setContentView(R.layout.activity_server_native);");
         assertTrue(load >= 0 && build > load);
     }
 
