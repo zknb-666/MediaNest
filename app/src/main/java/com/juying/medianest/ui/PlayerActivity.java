@@ -200,13 +200,22 @@ public final class PlayerActivity extends PlatformActivity implements SurfaceHol
      */
     private final class InlineMediaController extends MediaController {
         private static final int AUTO_HIDE_MS = 3000;
+        private static final int PROGRESS_TICK_MS = 1000;
         private final Runnable autoHide = new Runnable() {
             public void run() { hide(); }
+        };
+        private final Runnable progressTick = new Runnable() {
+            public void run() {
+                if (!inlineShowing) return;
+                refreshProgress();
+                postDelayed(this, PROGRESS_TICK_MS);
+            }
         };
         private final int pauseButtonId;
         private final int progressId;
         private final int endTimeId;
         private final int currentTimeId;
+        private final int[] buttonIds;
         private SeekBar progressBar;
         private TextView endTime;
         private TextView currentTime;
@@ -214,11 +223,49 @@ public final class PlayerActivity extends PlatformActivity implements SurfaceHol
 
         InlineMediaController(Context context) {
             super(context);
+            setVisibility(GONE);
             android.content.res.Resources res = context.getResources();
             pauseButtonId = res.getIdentifier("pause", "id", "android");
             progressId = res.getIdentifier("mediacontroller_progress", "id", "android");
             endTimeId = res.getIdentifier("time", "id", "android");
             currentTimeId = res.getIdentifier("time_current", "id", "android");
+            buttonIds = new int[] {
+                    res.getIdentifier("prev", "id", "android"),
+                    res.getIdentifier("rew", "id", "android"),
+                    pauseButtonId,
+                    res.getIdentifier("ffwd", "id", "android"),
+                    res.getIdentifier("next", "id", "android")
+            };
+        }
+
+        @Override
+        public void setAnchorView(View view) {
+            super.setAnchorView(view);
+            applyFocusVisuals();
+        }
+
+        /**
+         * 部分电视固件把 android:style/MediaButton 的背景置空，焦点与按压状态
+         * 没有任何视觉反馈；这里补回平台 Holo 的 item 高亮，并让无焦点标识的
+         * SeekBar 退出焦点链，保证遥控器焦点始终落在可见控件上。
+         */
+        private void applyFocusVisuals() {
+            View root = getChildAt(0);
+            if (root == null) return;
+            android.content.res.Resources res = getContext().getResources();
+            int focusBackground = res.getIdentifier("item_background_holo_dark",
+                    "drawable", "android");
+            if (focusBackground == 0) {
+                focusBackground = res.getIdentifier("list_selector_holo_dark",
+                        "drawable", "android");
+            }
+            if (focusBackground == 0) focusBackground = android.R.drawable.btn_default;
+            for (int id : buttonIds) {
+                View button = id != 0 ? root.findViewById(id) : null;
+                if (button != null) button.setBackgroundResource(focusBackground);
+            }
+            View progress = progressId != 0 ? root.findViewById(progressId) : null;
+            if (progress != null) progress.setFocusable(false);
         }
 
         @Override
@@ -235,6 +282,8 @@ public final class PlayerActivity extends PlatformActivity implements SurfaceHol
                 setMediaPlayer(mediaControl);
                 refreshProgress();
                 focusPauseButton();
+                removeCallbacks(progressTick);
+                postDelayed(progressTick, PROGRESS_TICK_MS);
             }
             removeCallbacks(autoHide);
             if (timeout > 0) postDelayed(autoHide, timeout);
@@ -244,6 +293,7 @@ public final class PlayerActivity extends PlatformActivity implements SurfaceHol
         public void hide() {
             inlineShowing = false;
             removeCallbacks(autoHide);
+            removeCallbacks(progressTick);
             setVisibility(GONE);
             if (surface != null) surface.requestFocus();
         }
@@ -263,9 +313,19 @@ public final class PlayerActivity extends PlatformActivity implements SurfaceHol
 
         private void focusPauseButton() {
             View root = getChildAt(0);
-            View pause = pauseButtonId != 0 && root != null
-                    ? root.findViewById(pauseButtonId) : null;
-            if (pause == null || !pause.requestFocus()) requestFocus();
+            if (root != null) {
+                if (pauseButtonId != 0) {
+                    View pause = root.findViewById(pauseButtonId);
+                    if (pause != null && pause.requestFocus()) return;
+                }
+                // 暂停键不可用时（例如缓冲未就绪被禁用）改聚焦邻近按钮，焦点保持在可见控件上。
+                for (int id : buttonIds) {
+                    if (id == 0 || id == pauseButtonId) continue;
+                    View button = root.findViewById(id);
+                    if (button != null && button.requestFocus()) return;
+                }
+            }
+            requestFocus();
         }
 
         private void refreshProgress() {
@@ -2404,8 +2464,8 @@ public final class PlayerActivity extends PlatformActivity implements SurfaceHol
         requestSubtitleFrame();
     }
 
-    /** 左右键：单击 ±10 秒，长按重复事件累计显示总时长。 */
-    private void seekBy(int seconds, boolean reveal, int displaySeconds) {
+    /** 左右键：单击 ±10 秒，长按重复事件累计显示总时长；只亮页面内提示，不唤出 OSD。 */
+    private void seekBy(int seconds, int displaySeconds) {
         L.i("Osd", "seek-key=" + seconds
                 + " prepared=" + (player != null && prepared) + " live=" + liveMode);
         if (player == null || !prepared || liveMode) {
@@ -2422,9 +2482,6 @@ public final class PlayerActivity extends PlatformActivity implements SurfaceHol
             if (targetWindow != playlistWindow) {
                 switchPlaylistWindow(targetWindow, target);
                 showSeekIndicator(displaySeconds);
-                if (reveal) {
-                    showOsd();
-                }
                 return;
             }
         }
@@ -2452,13 +2509,10 @@ public final class PlayerActivity extends PlatformActivity implements SurfaceHol
         seekApplyScheduled = true;
         ui.postDelayed(applyPendingSeek, SEEK_APPLY_DEBOUNCE_MS);
         showSeekIndicator(displaySeconds);
-        if (reveal) {
-            showOsd();
-        }
     }
 
     // ------------------------------------------------------------------
-    // OSD 状态机：上/下键或 seek 唤出，焦点落在进度条；5 秒无操作或返回键收起。
+    // OSD 状态机：仅上/下键唤出，焦点落在暂停键；3 秒无操作或返回键收起。左右键只做页面内 seek 提示。
     // ------------------------------------------------------------------
 
 
@@ -3402,8 +3456,7 @@ public final class PlayerActivity extends PlatformActivity implements SurfaceHol
             }
             int delta = TvKeys.seekDelta(code);
             if (delta != 0 && prepared && !liveMode) {
-                seekBy(delta, true, delta);
-                showOsd();
+                seekBy(delta, delta);
                 return true;
             }
             if (code == KeyEvent.KEYCODE_DPAD_CENTER || TvKeys.isPlayPause(code)) {

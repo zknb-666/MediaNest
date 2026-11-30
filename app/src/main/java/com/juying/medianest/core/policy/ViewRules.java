@@ -204,9 +204,9 @@ public final class ViewRules {
 
     /** 单个卡片的目标宽度（dp），列数由可用宽度除以它自动得出。 */
     public static int cardWidthDp(int view) {
-        if (view == VIEW_HORIZONTAL) return 320;
+        if (view == VIEW_HORIZONTAL) return 400;
         if (view == VIEW_LIST) return Integer.MAX_VALUE;
-        return 170;
+        return 240;
     }
 
     /**

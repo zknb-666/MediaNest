@@ -162,8 +162,8 @@ public final class MainActivityRegressionTest {
         assertTrue(error.contains("renderHomeOrList(currentCategory);"));
         assertTrue(error.contains("retry.setText(R.string.dialog_retry);"));
 
-        for (String qualifier : new String[] {"values", "values-sw640dp", "values-sw960dp",
-                "values-sw1280dp"}) {
+        for (String qualifier : new String[] {"values", "values-w640dp", "values-w960dp",
+                "values-w1280dp", "values-w1920dp"}) {
             Document dimensions = xml(root.resolve("app/src/main/res/" + qualifier + "/dimens.xml"));
             NodeList entries = dimensions.getElementsByTagName("dimen");
             for (int i = 0; i < entries.getLength(); i++) {
@@ -174,6 +174,27 @@ public final class MainActivityRegressionTest {
                 }
             }
         }
+        assertFalse("TV width buckets must not use smallest-width qualifiers",
+                Files.exists(root.resolve("app/src/main/res/values-sw640dp")));
+    }
+
+    @Test
+    public void tvPosterGridUsesFiveLargeColumnsAndDropsPersonUi() throws Exception {
+        assertEquals(240, ViewRules.cardWidthDp(ViewRules.VIEW_VERTICAL));
+        assertEquals(400, ViewRules.cardWidthDp(ViewRules.VIEW_HORIZONTAL));
+        assertEquals(5, ViewRules.columnsFor(1200, ViewRules.VIEW_VERTICAL,
+                ViewRules.COLUMNS_AUTO));
+        assertEquals(3, ViewRules.columnsFor(1200, ViewRules.VIEW_HORIZONTAL,
+                ViewRules.COLUMNS_AUTO));
+        Path root = projectRoot();
+        assertEquals("228dp", dimen(root, "values-w1280dp", "native_card_w"));
+        assertEquals("342dp", dimen(root, "values-w1280dp", "native_card_h"));
+        assertEquals("228dp", dimen(root, "values-w1280dp", "native_library_w"));
+        assertEquals("228dp", dimen(root, "values-w1280dp", "native_continue_w"));
+        String source = source(root.resolve(
+                "app/src/main/java/com/juying/medianest/ui/MainActivity.java"));
+        assertFalse("Favorite persons tab was removed with the cast section",
+                source.contains("人物"));
     }
 
     @Test
@@ -264,8 +285,8 @@ public final class MainActivityRegressionTest {
         assertNotNull(image);
         assertEquals("@+id/card_image", image.getAttribute("android:id"));
         assertEquals("centerCrop", image.getAttribute("android:scaleType"));
-        for (String qualifier : new String[] {"values", "values-sw640dp", "values-sw960dp",
-                "values-sw1280dp"}) {
+        for (String qualifier : new String[] {"values", "values-w640dp", "values-w960dp",
+                "values-w1280dp", "values-w1920dp"}) {
             Document dimensions = xml(root.resolve("app/src/main/res/" + qualifier + "/dimens.xml"));
             NodeList entries = dimensions.getElementsByTagName("dimen");
             boolean width = false;
@@ -362,6 +383,18 @@ public final class MainActivityRegressionTest {
             count++;
             from = at + value.length();
         }
+    }
+
+    private static String dimen(Path root, String bucket, String name) throws Exception {
+        Document dimensions = xml(root.resolve("app/src/main/res/" + bucket + "/dimens.xml"));
+        NodeList entries = dimensions.getElementsByTagName("dimen");
+        for (int i = 0; i < entries.getLength(); i++) {
+            Element dimen = (Element) entries.item(i);
+            if (name.equals(dimen.getAttribute("name"))) {
+                return dimen.getTextContent().trim();
+            }
+        }
+        throw new AssertionError(bucket + " missing " + name);
     }
 
     private static String source(Path path) throws Exception {

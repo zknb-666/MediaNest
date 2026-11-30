@@ -1285,7 +1285,7 @@ public final class MainActivity extends PlatformActivity {
     private void renderFavorite() {
         contentList.removeAllViews();
         addSection(R.string.nav_favorite, false, null);
-        // 网页端收藏页 Tab：全部/电影/电视节目/电视直播/单集/人物
+        // 网页端收藏页 Tab：全部/电影/电视节目/电视直播/单集
         addFavoriteTabs();
         List<MediaItem> fav = new ArrayList<MediaItem>();
         for (int i = 0; i < allItems.size(); i++) {
@@ -1314,7 +1314,7 @@ public final class MainActivity extends PlatformActivity {
     }
 
     private void addFavoriteTabs() {
-        String[] tabs = {"全部", "电影", "电视节目", "电视直播", "单集", "人物"};
+        String[] tabs = {"全部", "电影", "电视节目", "电视直播", "单集"};
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         for (int i = 0; i < tabs.length; i++) {

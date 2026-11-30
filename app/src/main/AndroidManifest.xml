@@ -65,7 +65,6 @@
         <activity android:name="com.juying.medianest.ui.OfficialLoginActivity" android:label="登录"
             android:configChanges="keyboard|keyboardHidden|navigation" />
         <activity android:name="com.juying.medianest.ui.DetailActivity" android:label="@string/title_library" />
-        <activity android:name="com.juying.medianest.ui.PersonDetailActivity" android:label="人物" />
         <activity
             android:name="com.juying.medianest.ui.PlayerActivity"
             android:label="@string/title_player"

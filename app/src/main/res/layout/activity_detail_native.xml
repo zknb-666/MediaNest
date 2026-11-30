@@ -20,8 +20,8 @@
             android:orientation="horizontal">
             <ImageView
                 android:id="@+id/detail_poster"
-                android:layout_width="160dp"
-                android:layout_height="240dp"
+                android:layout_width="@dimen/native_card_w"
+                android:layout_height="@dimen/native_card_h"
                 android:scaleType="fitCenter"
                 android:visibility="gone" />
             <LinearLayout
@@ -154,21 +154,6 @@
             android:horizontalSpacing="12dp"
             android:verticalSpacing="12dp"
             android:numColumns="3"
-            android:stretchMode="columnWidth" />
-        <TextView
-            android:id="@+id/detail_cast_header"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="24dp"
-            android:textSize="18sp"
-            android:textStyle="bold" />
-        <GridView
-            android:id="@+id/detail_cast"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:horizontalSpacing="12dp"
-            android:verticalSpacing="12dp"
-            android:numColumns="4"
             android:stretchMode="columnWidth" />
     </LinearLayout>
 </ScrollView>

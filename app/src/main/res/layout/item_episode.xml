@@ -7,7 +7,7 @@
     <ImageView
         android:id="@+id/ep_image"
         android:layout_width="match_parent"
-        android:layout_height="108dp"
+        android:layout_height="@dimen/native_ep_card_h"
         android:scaleType="fitCenter" />
     <TextView
         android:id="@+id/ep_title"

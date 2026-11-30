@@ -33,7 +33,6 @@ import com.juying.medianest.domain.repository.ConfigRepository;
 import com.juying.medianest.core.model.ConfigCodec;
 import com.juying.medianest.core.util.Json;
 import com.juying.medianest.core.model.MediaItem;
-import com.juying.medianest.core.model.Person;
 import com.juying.medianest.core.policy.QualityBadges;
 import com.juying.medianest.core.model.ServerConfig;
 import com.juying.medianest.core.model.SubtitleTrack;
@@ -74,7 +73,6 @@ public final class DetailActivity extends PlatformActivity {
     private Button subValue;
     private Button audioValue;
     private GridView episodeGrid;
-    private GridView castGrid;
 
     private List<SubtitleTrack> subTracks = new ArrayList<SubtitleTrack>();
     private List<AudioTrack> audioTracks = new ArrayList<AudioTrack>();
@@ -84,7 +82,6 @@ public final class DetailActivity extends PlatformActivity {
     private MediaItem currentEpisode;
     private int currentEpNumber = 0;
     private int episodeViewMode = 0;
-    private int castRequestId = 0;
     private long lastOpenAt = 0L;
 
     /** 收藏状态变化标记：返回首页时收藏页需要重新拉 item/list 才能看到新收藏。 */
@@ -182,7 +179,6 @@ public final class DetailActivity extends PlatformActivity {
         subValue = (Button) findViewById(R.id.detail_subtitle_dropdown);
         audioValue = (Button) findViewById(R.id.detail_audio_dropdown);
         episodeGrid = (GridView) findViewById(R.id.detail_episodes);
-        castGrid = (GridView) findViewById(R.id.detail_cast);
         episodeGrid.setOnItemClickListener(new AdapterView.OnItemClickListener() {
             public void onItemClick(AdapterView<?> parent, View view, int position, long id) {
                 if (parent.getAdapter() instanceof EpisodeAdapter) {
@@ -233,8 +229,6 @@ public final class DetailActivity extends PlatformActivity {
         findViewById(R.id.detail_view_list).setVisibility(View.GONE);
         findViewById(R.id.detail_episode_header).setVisibility(View.GONE);
         episodeGrid.setVisibility(View.GONE);
-        findViewById(R.id.detail_cast_header).setVisibility(View.GONE);
-        castGrid.setVisibility(View.GONE);
         collectButton.setVisibility(isLive() ? View.GONE : View.VISIBLE);
         watchButton.setVisibility(isLive() ? View.GONE : View.VISIBLE);
     }
@@ -635,7 +629,6 @@ public final class DetailActivity extends PlatformActivity {
         episodeGrid.setAdapter(new SeasonAdapter(seasons));
         episodeGrid.setVisibility(View.VISIBLE);
         configureGridHeight(episodeGrid, 3);
-        appendCastSection();
     }
 
     // ---------------- 季：选集 ----------------
@@ -691,7 +684,6 @@ public final class DetailActivity extends PlatformActivity {
         findViewById(R.id.detail_view_list).setVisibility(View.VISIBLE);
         episodeGrid.setVisibility(View.VISIBLE);
         renderEpisodeCards(episodes);
-        appendCastSection();
     }
 
     private void renderEpisodeCards(List<MediaItem> values) {
@@ -842,7 +834,6 @@ public final class DetailActivity extends PlatformActivity {
                         audioValue.setVisibility(audioTracks.isEmpty() ? View.GONE : View.VISIBLE);
                         refreshSubtitleValue();
                         refreshAudioValue();
-                        appendCastSection();
                     }
                 });
             }
@@ -1095,64 +1086,5 @@ public final class DetailActivity extends PlatformActivity {
         Intent i = new Intent(this, DetailActivity.class);
         i.putExtra("item", com.juying.medianest.core.util.Json.stringify(target.toJson()));
         startActivity(i);
-    }
-
-    // ---------------- 演职人员 ----------------
-
-    private void appendCastSection() {
-        if (isLive() || item == null || item.guid == null || item.guid.length() == 0) return;
-        castGrid.setVisibility(View.GONE);
-        findViewById(R.id.detail_cast_header).setVisibility(View.GONE);
-        final String itemGuid = item.guid;
-        final int requestId = ++castRequestId;
-        new Thread(new Runnable() {
-            public void run() {
-                List<Person> people = new ArrayList<Person>();
-                try {
-                    people = api.listPersons(cfg, itemGuid);
-                } catch (Throwable t) {
-                    L.w("Detail", "演职人员读取失败：" + t.getMessage());
-                }
-                final List<Person> result = people;
-                runOnUiThread(new Runnable() {
-                    public void run() {
-                        if (isFinishing() || requestId != castRequestId
-                                || !itemGuid.equals(item.guid) || result.isEmpty()) return;
-                        ((TextView) findViewById(R.id.detail_cast_header)).setText("演职人员");
-                        findViewById(R.id.detail_cast_header).setVisibility(View.VISIBLE);
-                        castGrid.setAdapter(new PersonAdapter(result));
-                        castGrid.setVisibility(View.VISIBLE);
-                        configureGridHeight(castGrid, 4);
-                    }
-                });
-            }
-        }, "fntv-persons").start();
-    }
-
-    private final class PersonAdapter extends BaseAdapter {
-        private final List<Person> items;
-        PersonAdapter(List<Person> items) { this.items = items; }
-        public int getCount() { return items.size(); }
-        public Object getItem(int position) { return items.get(position); }
-        public long getItemId(int position) { return position; }
-        public View getView(int position, View convertView, ViewGroup parent) {
-            View row = convertView == null
-                    ? LayoutInflater.from(DetailActivity.this).inflate(R.layout.item_person, parent, false)
-                    : convertView;
-            final Person person = items.get(position);
-            ImageView image = (ImageView) row.findViewById(R.id.person_image);
-            imageLoader.clear(image);
-            image.setImageResource(R.drawable.default_img_person);
-            if (person.profilePath != null && person.profilePath.length() > 0) {
-                imageLoader.load(api.imageUrl(cfg, person.profilePath, 200), image,
-                        api.authorizationHeader(cfg));
-            }
-            ((TextView) row.findViewById(R.id.person_name)).setText(person.name);
-            ((TextView) row.findViewById(R.id.person_role)).setText(person.role);
-            row.setOnClickListener(new View.OnClickListener() {
-                public void onClick(View v) { PersonDetailActivity.start(DetailActivity.this, person); }
-            });
-            return row;
-        }
     }
 }

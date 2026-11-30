@@ -26,7 +26,10 @@ public final class DetailHoloRegressionTest {
         assertTrue(source.contains("extends PlatformActivity"));
         assertTrue(source.contains("setContentView(R.layout.activity_detail_native);"));
         assertTrue(source.contains("episodeGrid = (GridView) findViewById(R.id.detail_episodes);"));
-        assertTrue(source.contains("castGrid = (GridView) findViewById(R.id.detail_cast);"));
+        assertFalse(source.contains("detail_cast"));
+        assertFalse(source.contains("PersonAdapter"));
+        assertFalse(source.contains("appendCastSection"));
+        assertFalse(source.contains("PersonDetailActivity"));
         assertFalse(source.contains("new GridView(this)"));
         assertFalse(source.contains("HoloWidgets"));
         assertFalse(source.contains("UiScale"));
@@ -39,7 +42,12 @@ public final class DetailHoloRegressionTest {
         assertNotNull(named(layout, "Button", "detail_favorite"));
         assertNotNull(named(layout, "Button", "detail_watched"));
         assertNotNull(named(layout, "GridView", "detail_episodes"));
-        assertNotNull(named(layout, "GridView", "detail_cast"));
+        Element poster = named(layout, "ImageView", "detail_poster");
+        assertNotNull(poster);
+        assertEquals("@dimen/native_card_w", poster.getAttribute("android:layout_width"));
+        assertEquals("@dimen/native_card_h", poster.getAttribute("android:layout_height"));
+        assertFalse(source(projectRoot().resolve(
+                "app/src/main/res/layout/activity_detail_native.xml")).contains("detail_cast"));
     }
 
     @Test
@@ -53,25 +61,27 @@ public final class DetailHoloRegressionTest {
         assertTrue(sizing.contains("grid.getChildAt(0).getHeight()"));
         assertTrue(sizing.contains("grid.getVerticalSpacing()"));
         assertFalse(sizing.contains("rowHeightDp"));
-        assertTrue(source.contains("configureGridHeight(castGrid, 4);"));
+        assertFalse(source.contains("configureGridHeight(castGrid, 4);"));
         assertTrue(source.contains("configureGridHeight(episodeGrid, 3);"));
 
         Document list = xml(projectRoot().resolve("app/src/main/res/layout/item_episode_list.xml"));
         assertEquals("LinearLayout", list.getDocumentElement().getTagName());
         assertEquals("horizontal", list.getDocumentElement().getAttribute("android:orientation"));
         assertEquals("72dp", list.getDocumentElement().getAttribute("android:minHeight"));
-        assertEquals("96dp", named(list, "ImageView", "ep_image").getAttribute("android:layout_width"));
-        assertEquals("54dp", named(list, "ImageView", "ep_image").getAttribute("android:layout_height"));
+        assertEquals("160dp", named(list, "ImageView", "ep_image").getAttribute("android:layout_width"));
+        assertEquals("90dp", named(list, "ImageView", "ep_image").getAttribute("android:layout_height"));
         assertEquals("1", named(list, "TextView", "ep_title").getAttribute("android:lines"));
 
         Document card = xml(projectRoot().resolve("app/src/main/res/layout/item_episode.xml"));
         assertEquals("2", named(card, "TextView", "ep_title").getAttribute("android:lines"));
+        assertEquals("@dimen/native_ep_card_h",
+                named(card, "ImageView", "ep_image").getAttribute("android:layout_height"));
         assertTrue(source.contains("episode.voteAverage > 0 ? View.VISIBLE : View.INVISIBLE"));
         assertTrue(source.contains("season.voteAverage > 0 ? View.VISIBLE : View.INVISIBLE"));
 
-        Document person = xml(projectRoot().resolve("app/src/main/res/layout/item_person.xml"));
-        assertEquals("1", named(person, "TextView", "person_name").getAttribute("android:lines"));
-        assertEquals("1", named(person, "TextView", "person_role").getAttribute("android:lines"));
+        assertFalse(Files.exists(projectRoot().resolve("app/src/main/res/layout/item_person.xml")));
+        assertFalse(Files.exists(projectRoot().resolve(
+                "app/src/main/java/com/juying/medianest/ui/PersonDetailActivity.java")));
     }
 
     @Test

@@ -58,6 +58,49 @@ public final class PlayerHoloRegressionTest {
         assertFalse(source.contains("player_design_canvas"));
     }
 
+    @Test
+    public void embeddedControllerStartsHiddenAndRefreshesProgress() throws Exception {
+        String inline = method(player(),
+                "private final class InlineMediaController extends MediaController");
+        String ctor = method(inline, "InlineMediaController(Context context)");
+        assertTrue("Controller must start hidden instead of showing an empty bar",
+                ctor.contains("setVisibility(GONE);"));
+        String show = method(inline, "public void show(int timeout)");
+        assertTrue("Visible controller must keep time labels fresh",
+                show.contains("postDelayed(progressTick"));
+        assertTrue(method(inline, "public void hide()").contains("removeCallbacks(progressTick);"));
+    }
+
+    @Test
+    public void osdButtonsExposeHoloFocusAndKeepSeekBarOutOfFocus() throws Exception {
+        String inline = method(player(),
+                "private final class InlineMediaController extends MediaController");
+        assertTrue("Controller must style buttons after the platform layout inflates",
+                inline.contains("super.setAnchorView(view);"));
+        String visuals = method(inline, "private void applyFocusVisuals()");
+        assertTrue("Firmware may ship MediaButton without any state background",
+                visuals.contains("item_background_holo_dark"));
+        assertTrue(visuals.contains("setBackgroundResource("));
+        assertTrue("SeekBar has no focus mark on TV firmware and must not trap focus",
+                visuals.contains("progress.setFocusable(false);"));
+        String focus = method(inline, "private void focusPauseButton()");
+        assertTrue("Focus must fall forward when pause is unavailable",
+                focus.contains("requestFocus()"));
+    }
+
+    @Test
+    public void seekKeysDoNotWakeTheOsd() throws Exception {
+        String source = player();
+        int call = source.indexOf("seekBy(delta, delta);");
+        assertTrue("Hidden-state LEFT/RIGHT must seek without reveal flag", call >= 0);
+        int branchEnd = source.indexOf("return true;", call);
+        assertTrue(branchEnd > call);
+        assertFalse("Seek key handling must not wake the OSD and steal focus",
+                source.substring(call, branchEnd).contains("showOsd"));
+        String seek = method(source, "private void seekBy(");
+        assertFalse("seekBy must never call showOsd", seek.contains("showOsd"));
+    }
+
     private static String rootChildId(Document layout, int index) {
         NodeList children = layout.getDocumentElement().getChildNodes();
         int elementIndex = 0;

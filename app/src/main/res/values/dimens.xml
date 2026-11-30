@@ -1,15 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <dimen name="native_page_padding">24dp</dimen>
-    <dimen name="native_card_w">120dp</dimen>
-    <dimen name="native_card_h">196dp</dimen>
-    <dimen name="native_backdrop_w">320dp</dimen>
-    <dimen name="native_backdrop_h">216dp</dimen>
+    <dimen name="native_card_w">148dp</dimen>
+    <dimen name="native_card_h">222dp</dimen>
+    <dimen name="native_backdrop_w">248dp</dimen>
+    <dimen name="native_backdrop_h">166dp</dimen>
     <dimen name="native_row_h">88dp</dimen>
-    <dimen name="native_library_w">180dp</dimen>
-    <dimen name="native_library_h">120dp</dimen>
-    <dimen name="native_continue_w">180dp</dimen>
-    <dimen name="native_continue_h">132dp</dimen>
+    <dimen name="native_library_w">148dp</dimen>
+    <dimen name="native_library_h">100dp</dimen>
+    <dimen name="native_continue_w">148dp</dimen>
+    <dimen name="native_continue_h">111dp</dimen>
+    <dimen name="native_ep_card_h">120dp</dimen>
     <dimen name="native_dialog_padding">24dp</dimen>
     <dimen name="native_dialog_padding_top">16dp</dimen>
     <dimen name="native_dialog_padding_vertical">8dp</dimen>

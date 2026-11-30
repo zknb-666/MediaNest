@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <dimen name="native_page_padding">32dp</dimen>
+    <dimen name="native_card_w">228dp</dimen>
+    <dimen name="native_card_h">342dp</dimen>
+    <dimen name="native_backdrop_w">388dp</dimen>
+    <dimen name="native_backdrop_h">259dp</dimen>
+    <dimen name="native_row_h">120dp</dimen>
+    <dimen name="native_library_w">228dp</dimen>
+    <dimen name="native_library_h">152dp</dimen>
+    <dimen name="native_continue_w">228dp</dimen>
+    <dimen name="native_continue_h">171dp</dimen>
+    <dimen name="native_ep_card_h">200dp</dimen>
+</resources>
