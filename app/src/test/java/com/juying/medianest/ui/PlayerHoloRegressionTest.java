@@ -126,6 +126,36 @@ public final class PlayerHoloRegressionTest {
         assertFalse("seekBy must never call showOsd", seek.contains("showOsd"));
     }
 
+    @Test
+    public void explicitDetailSubtitleOverridesSavedAndServerDefaults() throws Exception {
+        String source = player();
+        String create = method(source, "public void onCreate(");
+        assertTrue(create.contains("item.subtitleSelectionExplicit"));
+        assertTrue(create.contains("saveSubtitleGuid(item.subtitleGuid)"));
+        String plan = method(source, "private void buildPlan(");
+        assertTrue(plan.contains("!item.subtitleSelectionExplicit"));
+
+        String restore = method(source, "private void restoreSavedSubtitleNow(");
+        assertTrue(restore.contains(
+                "item.subtitleSelectionExplicit ? null : savedSubtitleGuid()"));
+        assertTrue(restore.contains(
+                "item.subtitleSelectionExplicit && wanted.length() == 0"));
+        assertTrue(restore.contains(
+                "!item.subtitleSelectionExplicit && remembered == null"));
+        assertTrue(method(source, "private void selectSubtitle(")
+                .contains("item.subtitleSelectionExplicit = true"));
+        assertTrue(method(source, "private void disableSubtitles(")
+                .contains("item.subtitleSelectionExplicit = true"));
+
+        String detail = source("app/src/main/java/com/juying/medianest/ui/DetailActivity.java");
+        assertTrue(method(detail, "private void showTrackDialog(")
+                .contains("item.subtitleSelectionExplicit = true"));
+        String fnos = source(
+                "app/src/main/java/com/juying/medianest/data/provider/fnos/FnNasApi.java");
+        String playInfo = method(fnos, "private void ensurePlayInfo(");
+        assertTrue(playInfo.contains("sg.length() > 0 && !item.subtitleSelectionExplicit"));
+    }
+
     private static String rootChildId(Document layout, int index) {
         NodeList children = layout.getDocumentElement().getChildNodes();
         int elementIndex = 0;

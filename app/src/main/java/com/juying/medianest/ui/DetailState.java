@@ -51,6 +51,14 @@ final class DetailState {
         return subtitleTrackIndex(tracks, guid) + 1;
     }
 
+    static int subtitleDialogIndex(List<SubtitleTrack> tracks, String guid,
+                                   boolean selectionExplicit) {
+        if (selectionExplicit && (guid == null || guid.length() == 0)) {
+            return 0;
+        }
+        return subtitleDialogIndex(tracks, guid);
+    }
+
     private static int subtitleTrackIndex(List<SubtitleTrack> tracks, String guid) {
         if (tracks == null || tracks.isEmpty()) {
             return -1;

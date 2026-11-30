@@ -3,6 +3,10 @@ package com.juying.medianest.ui;
 import android.app.Activity;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.graphics.Canvas;
+import android.graphics.Paint;
+import android.graphics.PorterDuff;
+import android.graphics.PorterDuffColorFilter;
 import android.os.Handler;
 import android.widget.ImageView;
 
@@ -24,7 +28,7 @@ import java.util.Map;
  *
  * - 内存 LRU 缓存，命中直接设图，不重复请求
  * - 单线程串行下载，避免老设备并发连接池被 NAS 提前关闭
- * - 用 ImageView.setTag(url) 防止列表复用时旧请求覆盖新图
+ * - 用 ImageView.setTag(cacheKey) 防止列表复用时旧请求覆盖新图
  */
 public final class ImageLoader {
 
@@ -59,13 +63,26 @@ public final class ImageLoader {
     /** 官方主题可指定原包占位素材；0 表示清空图片并露出 View 自身主题背景。 */
     public void load(final String url, final ImageView iv, final String token,
                      final int placeholderRes) {
+        load(url, iv, token, placeholderRes, 0);
+    }
+
+    /** 保留透明 Logo 原色，根据整体亮度描边；参数是无法分析时使用的主题色。 */
+    public void loadLogo(final String url, final ImageView iv, final String token,
+                         final int themeOutlineColor) {
+        load(url, iv, token, 0, themeOutlineColor);
+    }
+
+    private void load(final String url, final ImageView iv, final String token,
+                      final int placeholderRes, final int themeOutlineColor) {
         if (url == null || url.length() == 0) {
             iv.setTag(null);
             setPlaceholder(iv, placeholderRes);
             return;
         }
-        iv.setTag(url);
-        Bitmap hit = cache.get(url);
+        final String cacheKey = themeOutlineColor == 0 ? url
+                : url + "#outline:" + Integer.toHexString(themeOutlineColor);
+        iv.setTag(cacheKey);
+        Bitmap hit = cache.get(cacheKey);
         if (hit != null) {
             iv.setImageBitmap(hit);
             return;
@@ -73,24 +90,78 @@ public final class ImageLoader {
         setPlaceholder(iv, placeholderRes);
         new Thread(new Runnable() {
             public void run() {
-                final Bitmap bm = fetch(url, token);
-                if (bm == null) {
+                Bitmap source = fetch(url, token);
+                if (source == null) {
                     return;
                 }
+                final Bitmap bm = themeOutlineColor == 0 ? source
+                        : addOutline(source, themeOutlineColor);
                 synchronized (cache) {
-                    cache.put(url, bm);
+                    cache.put(cacheKey, bm);
                 }
                 main.post(new Runnable() {
                     public void run() {
                         // 视图已被复用指向另一张图时，丢弃这次结果
                         Object tag = iv.getTag();
-                        if (isCurrentLoad(tag, url)) {
+                        if (isCurrentLoad(tag, cacheKey)) {
                             iv.setImageBitmap(bm);
                         }
                     }
                 });
             }
         }, "fntv-img").start();
+    }
+
+    private static Bitmap addOutline(Bitmap source, int themeOutlineColor) {
+        int width = source.getWidth();
+        int height = source.getHeight();
+        int outlineColor = outlineColorForLogo(source, themeOutlineColor);
+        int radius = Math.max(2, Math.min(20, Math.round(height * 0.02f)));
+        int padding = radius + 1;
+        Bitmap result = Bitmap.createBitmap(width + padding * 2, height + padding * 2,
+                Bitmap.Config.ARGB_8888);
+        Canvas canvas = new Canvas(result);
+        Paint outlinePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        outlinePaint.setColorFilter(new PorterDuffColorFilter(outlineColor,
+                PorterDuff.Mode.SRC_IN));
+        int diagonal = Math.max(1, Math.round(radius * 0.7071f));
+        int[] dx = {-radius, radius, 0, 0, -diagonal, -diagonal, diagonal, diagonal};
+        int[] dy = {0, 0, -radius, radius, -diagonal, diagonal, -diagonal, diagonal};
+        for (int i = 0; i < dx.length; i++) {
+            canvas.drawBitmap(source, padding + dx[i], padding + dy[i], outlinePaint);
+        }
+        Paint originalPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        canvas.drawBitmap(source, padding, padding, originalPaint);
+        return result;
+    }
+
+    private static int outlineColorForLogo(Bitmap source, int themeOutlineColor) {
+        int width = source.getWidth();
+        int height = source.getHeight();
+        int[] pixels = new int[width * height];
+        source.getPixels(pixels, 0, width, 0, 0, width, height);
+        return outlineColorForPixels(pixels, themeOutlineColor);
+    }
+
+    static int outlineColorForPixels(int[] pixels, int themeOutlineColor) {
+        long luminanceSum = 0;
+        long alphaWeight = 0;
+        for (int color : pixels) {
+            int alpha = color >>> 24;
+            if (alpha < 32) continue;
+            int red = (color >>> 16) & 0xFF;
+            int green = (color >>> 8) & 0xFF;
+            int blue = color & 0xFF;
+            int luminance = (red * 299 + green * 587 + blue * 114) / 1000;
+            luminanceSum += luminance * alpha;
+            alphaWeight += alpha;
+        }
+        return contrastingOutline(luminanceSum, alphaWeight, themeOutlineColor);
+    }
+
+    static int contrastingOutline(long luminanceSum, long alphaWeight, int themeOutlineColor) {
+        if (alphaWeight <= 0) return themeOutlineColor;
+        return luminanceSum / alphaWeight >= 128 ? 0xFF000000 : 0xFFFFFFFF;
     }
 
     /** 清除复用 View 的请求身份和图片，避免旧异步回包覆盖新占位状态。 */

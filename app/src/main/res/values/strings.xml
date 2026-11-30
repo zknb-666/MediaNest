@@ -88,6 +88,8 @@
     <string name="dialog_confirm">确定</string>
     <string name="dialog_cancel">取消</string>
     <string name="detail_overview">作品简介</string>
+    <string name="detail_subtitle_label">字幕：</string>
+    <string name="detail_audio_label">音轨：</string>
     <string name="third_party_notice">第三方客户端，与飞牛官方无关；播放与字幕使用项目现有开源组件。</string>
     <string name="detail_watched">已看</string>
     <string name="close">关闭</string>

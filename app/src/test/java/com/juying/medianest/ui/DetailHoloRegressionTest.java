@@ -51,7 +51,7 @@ public final class DetailHoloRegressionTest {
     }
 
     @Test
-    public void detailBackdropSitsBehindBlackScrimAndContent() throws Exception {
+    public void detailBackdropUsesThemeScrimAndSitsBehindContent() throws Exception {
         Document layout = xml(projectRoot().resolve("app/src/main/res/layout/activity_detail_native.xml"));
         Element root = layout.getDocumentElement();
         assertEquals("FrameLayout", root.getTagName());
@@ -78,9 +78,65 @@ public final class DetailHoloRegressionTest {
         String ui = method(source, "private void buildUi(");
         assertTrue(ui.contains("R.id.detail_backdrop"));
         assertTrue(ui.contains("R.id.detail_backdrop_layer"));
+        assertTrue(ui.contains("ThemePrefs.get(this) == ThemeChoice.LIGHT"));
+        assertTrue(ui.contains("0xB3FFFFFF"));
+        assertTrue(ui.contains("0xB3000000"));
         String images = method(source, "private void loadImages(");
         assertTrue(images.contains("item.backdropPath"));
         assertTrue(images.contains("backdropView"));
+    }
+
+    @Test
+    public void movieTrackButtonsHaveLabelsAndSynchronizedVisibility() throws Exception {
+        Path root = projectRoot();
+        String layout = source(root.resolve("app/src/main/res/layout/activity_detail_native.xml"));
+        int subtitleLabel = layout.indexOf("@+id/detail_subtitle_label");
+        int subtitleButton = layout.indexOf("@+id/detail_subtitle_dropdown");
+        int audioLabel = layout.indexOf("@+id/detail_audio_label");
+        int audioButton = layout.indexOf("@+id/detail_audio_dropdown");
+        assertTrue(subtitleLabel >= 0 && subtitleLabel < subtitleButton);
+        assertTrue(subtitleButton < audioLabel && audioLabel < audioButton);
+
+        String strings = source(root.resolve("app/src/main/res/values/strings.xml"));
+        assertTrue(strings.contains("name=\"detail_subtitle_label\">字幕："));
+        assertTrue(strings.contains("name=\"detail_audio_label\">音轨："));
+        String source = detail();
+        String build = method(source, "private void buildUi(");
+        assertTrue(build.contains("detail_subtitle_label"));
+        assertTrue(build.contains("detail_audio_label"));
+        String load = method(source, "private void loadMovieContent(");
+        assertTrue(load.contains("detail_subtitle_label).setVisibility(subtitleVisibility)"));
+        assertTrue(load.contains("subValue.setVisibility(subtitleVisibility)"));
+        assertTrue(load.contains("detail_audio_label).setVisibility(audioVisibility)"));
+        assertTrue(load.contains("audioValue.setVisibility(audioVisibility)"));
+    }
+
+    @Test
+    public void logoUsesAdaptiveOutlineWithoutRecoloringOriginal() throws Exception {
+        Path root = projectRoot();
+        String images = method(detail(), "private void loadImages(");
+        assertTrue(images.contains("ThemePrefs.get(this) == ThemeChoice.LIGHT"));
+        assertTrue(images.contains("? 0xFF000000 : 0xFFFFFFFF"));
+        assertTrue(images.contains("imageLoader.loadLogo("));
+        assertFalse(images.contains("imageLoader.load(api.imageUrl(cfg, item.logoPath"));
+
+        String loader = source(root.resolve(
+                "app/src/main/java/com/juying/medianest/ui/ImageLoader.java"));
+        String outline = method(loader, "private static Bitmap addOutline(");
+        assertTrue(outline.contains("outlineColorForLogo(source, themeOutlineColor)"));
+        assertTrue(outline.contains("PorterDuffColorFilter"));
+        assertTrue(outline.contains("PorterDuff.Mode.SRC_IN"));
+        assertTrue(outline.contains("canvas.drawBitmap(source, padding, padding, originalPaint);"));
+        String analyze = method(loader, "private static int outlineColorForLogo(");
+        assertTrue(analyze.contains("source.getPixels"));
+        assertTrue(analyze.contains("outlineColorForPixels(pixels, themeOutlineColor)"));
+        String pixels = method(loader, "static int outlineColorForPixels(");
+        assertTrue(pixels.contains("for (int color : pixels)"));
+        assertTrue(pixels.contains("contrastingOutline(luminanceSum, alphaWeight"));
+        String load = method(loader, "private void load(");
+        assertTrue(load.contains("url + \"#outline:\""));
+        assertTrue(load.contains("cache.put(cacheKey, bm);"));
+        assertTrue(load.contains("isCurrentLoad(tag, cacheKey)"));
     }
 
     @Test

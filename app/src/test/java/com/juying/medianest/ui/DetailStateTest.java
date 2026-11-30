@@ -3,6 +3,7 @@ package com.juying.medianest.ui;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
+import static org.junit.Assert.assertTrue;
 
 import com.juying.medianest.core.model.AudioTrack;
 import com.juying.medianest.core.model.MediaItem;
@@ -70,6 +71,27 @@ public final class DetailStateTest {
         assertEquals(15, DetailState.episodeColumns(0, 50, 15));
         assertEquals(50, DetailState.episodeColumns(1, 50, 15));
         assertEquals(1, DetailState.episodeColumns(1, 1, 15));
+    }
+
+    @Test
+    public void explicitSubtitleChoiceSurvivesPlayerHandoff() {
+        MediaItem item = new MediaItem();
+        item.guid = "movie-1";
+        item.subtitleGuid = "subtitle-chosen";
+        item.subtitleSelectionExplicit = true;
+
+        MediaItem handedOff = MediaItem.fromJson(item.toJson());
+
+        assertEquals("subtitle-chosen", handedOff.subtitleGuid);
+        assertTrue(handedOff.subtitleSelectionExplicit);
+    }
+
+    @Test
+    public void explicitSubtitleOffDoesNotFallBackToDefaultTrack() {
+        List<SubtitleTrack> tracks = Arrays.asList(subtitle(false), subtitle(true));
+
+        assertEquals(0, DetailState.subtitleDialogIndex(tracks, "", true));
+        assertEquals(2, DetailState.subtitleDialogIndex(tracks, "", false));
     }
 
     @Test

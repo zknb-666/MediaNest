@@ -17,6 +17,8 @@ public final class MediaItem {
     public String videoGuid = "";
     public String audioGuid = "";
     public String subtitleGuid = "";
+    /** 用户显式选过字幕（含关闭）时为真，禁止服务端默认值或历史偏好覆盖。 */
+    public boolean subtitleSelectionExplicit = false;
     public String title = "";
     public String subtitle = "";
     public String type = "Movie";
@@ -139,6 +141,7 @@ public final class MediaItem {
         m.put("videoGuid", videoGuid);
         m.put("audioGuid", audioGuid);
         m.put("subtitleGuid", subtitleGuid);
+        m.put("subtitleSelectionExplicit", Boolean.valueOf(subtitleSelectionExplicit));
         m.put("title", title);
         m.put("subtitle", subtitle);
         m.put("type", type);
@@ -193,6 +196,7 @@ public final class MediaItem {
         i.videoGuid = Json.str(m, "videoGuid", "");
         i.audioGuid = Json.str(m, "audioGuid", "");
         i.subtitleGuid = Json.str(m, "subtitleGuid", "");
+        i.subtitleSelectionExplicit = Json.bool(m, "subtitleSelectionExplicit", false);
         i.title = Json.str(m, "title", "未命名");
         i.subtitle = Json.str(m, "subtitle", "");
         i.type = Json.str(m, "type", "Movie");

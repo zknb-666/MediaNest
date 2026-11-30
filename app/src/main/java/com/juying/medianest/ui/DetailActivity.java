@@ -177,6 +177,8 @@ public final class DetailActivity extends PlatformActivity {
         scroll = (ScrollView) findViewById(R.id.detail_scroll);
         backdropLayer = (FrameLayout) findViewById(R.id.detail_backdrop_layer);
         backdropView = (ImageView) findViewById(R.id.detail_backdrop);
+        findViewById(R.id.detail_scrim).setBackgroundColor(
+                ThemePrefs.get(this) == ThemeChoice.LIGHT ? 0xB3FFFFFF : 0xB3000000);
         logo = (ImageView) findViewById(R.id.detail_logo);
         posterView = (ImageView) findViewById(R.id.detail_poster);
         titleText = (TextView) findViewById(R.id.detail_title);
@@ -244,7 +246,9 @@ public final class DetailActivity extends PlatformActivity {
         });
 
         progressRow.setVisibility(View.GONE);
+        findViewById(R.id.detail_subtitle_label).setVisibility(View.GONE);
         subValue.setVisibility(View.GONE);
+        findViewById(R.id.detail_audio_label).setVisibility(View.GONE);
         audioValue.setVisibility(View.GONE);
         findViewById(R.id.detail_view_cards).setVisibility(View.GONE);
         findViewById(R.id.detail_view_list).setVisibility(View.GONE);
@@ -503,6 +507,8 @@ public final class DetailActivity extends PlatformActivity {
     // ---------------- 图片 ----------------
 
     private void loadImages() {
+        int logoOutlineColor = ThemePrefs.get(this) == ThemeChoice.LIGHT
+                ? 0xFF000000 : 0xFFFFFFFF;
         if (item.backdropPath != null && item.backdropPath.length() > 0) {
             backdropLayer.setVisibility(View.VISIBLE);
             imageLoader.load(api.imageUrl(cfg, item.backdropPath, 1280), backdropView,
@@ -517,14 +523,14 @@ public final class DetailActivity extends PlatformActivity {
                         api.authorizationHeader(cfg));
             }
             if (item.logoPath != null && item.logoPath.length() > 0) {
-                imageLoader.load(api.imageUrl(cfg, item.logoPath, 0), logo,
-                        api.authorizationHeader(cfg));
+                imageLoader.loadLogo(api.imageUrl(cfg, item.logoPath, 0), logo,
+                        api.authorizationHeader(cfg), logoOutlineColor);
             }
             return;
         }
         if (item.logoPath != null && item.logoPath.length() > 0) {
-            imageLoader.load(api.imageUrl(cfg, item.logoPath, 0), logo,
-                    api.authorizationHeader(cfg));
+            imageLoader.loadLogo(api.imageUrl(cfg, item.logoPath, 0), logo,
+                    api.authorizationHeader(cfg), logoOutlineColor);
         }
     }
 
@@ -960,8 +966,12 @@ public final class DetailActivity extends PlatformActivity {
                         }
                         subTracks = subsFinal;
                         audioTracks = audiosFinal;
-                        subValue.setVisibility(subTracks.isEmpty() ? View.GONE : View.VISIBLE);
-                        audioValue.setVisibility(audioTracks.isEmpty() ? View.GONE : View.VISIBLE);
+                        int subtitleVisibility = subTracks.isEmpty() ? View.GONE : View.VISIBLE;
+                        int audioVisibility = audioTracks.isEmpty() ? View.GONE : View.VISIBLE;
+                        findViewById(R.id.detail_subtitle_label).setVisibility(subtitleVisibility);
+                        subValue.setVisibility(subtitleVisibility);
+                        findViewById(R.id.detail_audio_label).setVisibility(audioVisibility);
+                        audioValue.setVisibility(audioVisibility);
                         refreshSubtitleValue();
                         refreshAudioValue();
                     }
@@ -971,7 +981,8 @@ public final class DetailActivity extends PlatformActivity {
     }
 
     private void refreshSubtitleValue() {
-        int chosenIndex = DetailState.subtitleDialogIndex(subTracks, item.subtitleGuid) - 1;
+        int chosenIndex = DetailState.subtitleDialogIndex(
+                subTracks, item.subtitleGuid, item.subtitleSelectionExplicit) - 1;
         if (chosenIndex >= 0) {
             SubtitleTrack chosen = subTracks.get(chosenIndex);
             subValue.setText(chipName(chosen.title, chosen.language));
@@ -1035,7 +1046,8 @@ public final class DetailActivity extends PlatformActivity {
         }
         if (labels.isEmpty()) return;
         int selected = subtitle
-                ? DetailState.subtitleDialogIndex(subTracks, item.subtitleGuid)
+                ? DetailState.subtitleDialogIndex(
+                        subTracks, item.subtitleGuid, item.subtitleSelectionExplicit)
                 : DetailState.audioTrackIndex(audioTracks, item.audioGuid);
         final int checked = Math.max(0, selected);
         new AlertDialog.Builder(this)
@@ -1045,6 +1057,7 @@ public final class DetailActivity extends PlatformActivity {
                             public void onClick(DialogInterface dialog, int which) {
                                 if (subtitle) {
                                     item.subtitleGuid = guids.get(which);
+                                    item.subtitleSelectionExplicit = true;
                                     refreshSubtitleValue();
                                 } else {
                                     item.audioGuid = guids.get(which);

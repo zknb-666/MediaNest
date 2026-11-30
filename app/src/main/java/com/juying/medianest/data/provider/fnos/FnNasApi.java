@@ -1887,7 +1887,7 @@ public final class FnNasApi implements MediaApi {
                 item.audioGuid = ag;
             }
             String sg = Json.str(m, "subtitle_guid", "");
-            if (sg.length() > 0) {
+            if (sg.length() > 0 && !item.subtitleSelectionExplicit) {
                 item.subtitleGuid = sg;
             }
             item.resumeSeconds = Json.integer(m, "ts", item.resumeSeconds);

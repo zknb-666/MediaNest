@@ -618,6 +618,9 @@ public final class PlayerActivity extends PlatformActivity implements SurfaceHol
             itemJson = App.from(this).config().loadLastItem();
         }
         item = MediaItem.fromJson(Json.parse(itemJson == null || itemJson.length() == 0 ? "{}" : itemJson));
+        if (item.subtitleSelectionExplicit) {
+            saveSubtitleGuid(item.subtitleGuid);
+        }
         // 必须用副本：ConfigStore.load() 返回进程级缓存实例，切档/降级对
         // transcodeResolution / forceTranscode 的改写只能作用于本次播放，
         // 不能泄漏到退出后的下一次播放（否则「自动」会沿用上次失败的低档）。
@@ -733,6 +736,7 @@ public final class PlayerActivity extends PlatformActivity implements SurfaceHol
                         }
                     }
                     if (!subtitlePlanSeeded && !liveMode
+                            && !item.subtitleSelectionExplicit
                             && (item.subtitleGuid == null || item.subtitleGuid.length() == 0)) {
                         subtitlePlanSeeded = true;
                         String wanted = savedSubtitleGuid();
@@ -4130,6 +4134,7 @@ public final class PlayerActivity extends PlatformActivity implements SurfaceHol
     private void disableSubtitles() {
         boolean wasBurnedIn = activeSubtitle != null && activeSubtitle.isBurnedIn();
         item.subtitleGuid = "";
+        item.subtitleSelectionExplicit = true;
         activeSubtitle = null;
         subtitleFormat = "";
         subtitleStatus = "字幕：关闭";
@@ -4154,6 +4159,7 @@ public final class PlayerActivity extends PlatformActivity implements SurfaceHol
 
     private void selectSubtitle(final SubtitleTrack track) {
         item.subtitleGuid = track.guid;
+        item.subtitleSelectionExplicit = true;
         saveSubtitleGuid(track.guid);
         activeSubtitle = track;
         subtitleFormat = track.format == null ? "" : track.format;
@@ -4553,13 +4559,18 @@ public final class PlayerActivity extends PlatformActivity implements SurfaceHol
     }
 
     private void restoreSavedSubtitleNow() {
-        String remembered = savedSubtitleGuid();
-        // 用户主动关闭过（记住的是空串）就保持关闭
-        if (remembered != null && remembered.length() == 0) {
+        String remembered = item.subtitleSelectionExplicit ? null : savedSubtitleGuid();
+        // 非显式选择时，用户主动关闭过（记住的是空串）就保持关闭
+        if (!item.subtitleSelectionExplicit && remembered != null && remembered.length() == 0) {
             return;
         }
-        // 用户选择优先于 play/info；两者都没有时才跟随 NAS 的默认字幕轨
-        final String wanted = remembered != null ? remembered : item.subtitleGuid;
+        // 详情页的本次选择优先；普通起播才使用历史选择或 play/info。
+        final String wanted = item.subtitleSelectionExplicit
+                ? (item.subtitleGuid == null ? "" : item.subtitleGuid)
+                : remembered != null ? remembered : item.subtitleGuid;
+        if (item.subtitleSelectionExplicit && wanted.length() == 0) {
+            return;
+        }
         if (liveMode || activeSubtitle != null || destroyed) {
             return;
         }
@@ -4584,7 +4595,8 @@ public final class PlayerActivity extends PlatformActivity implements SurfaceHol
                 SubtitleTrack hit = null;
                 boolean byPref = false;
                 // 设置里的「首选字幕语言」：用户没手动选过这条片源时优先匹配语言
-                if (remembered == null && prefLanguage(KEY_SUBTITLE_LANG) != 0) {
+                if (!item.subtitleSelectionExplicit && remembered == null
+                        && prefLanguage(KEY_SUBTITLE_LANG) != 0) {
                     hit = matchSubtitleLanguage(tracks, prefLanguage(KEY_SUBTITLE_LANG));
                     byPref = hit != null;
                 }

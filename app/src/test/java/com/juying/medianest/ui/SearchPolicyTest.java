@@ -35,6 +35,31 @@ public final class SearchPolicyTest {
     }
 
     @Test
+    public void logoOutlineContrastsWithLogoInsteadOfBlindlyFollowingTheme() {
+        assertEquals(0xFF000000,
+                ImageLoader.contrastingOutline(245 * 255, 255, 0xFFFFFFFF));
+        assertEquals(0xFFFFFFFF,
+                ImageLoader.contrastingOutline(24 * 255, 255, 0xFF000000));
+        assertEquals(0xFF000000,
+                ImageLoader.contrastingOutline(0, 0, 0xFF000000));
+    }
+
+    @Test
+    public void darkLogoWithLightAntialiasingUsesWhiteOutline() {
+        int[] pixels = new int[25];
+        for (int i = 0; i < pixels.length; i++) {
+            pixels[i] = 0x28FFFFFF;
+        }
+        for (int y = 1; y < 4; y++) {
+            for (int x = 1; x < 4; x++) {
+                pixels[y * 5 + x] = 0xFF202020;
+            }
+        }
+
+        assertEquals(0xFFFFFFFF, ImageLoader.outlineColorForPixels(pixels, 0xFF000000));
+    }
+
+    @Test
     public void imageLoadCompletionOnlyAppliesToTheCurrentTag() {
         assertTrue(ImageLoader.isCurrentLoad("https://example/poster", "https://example/poster"));
         assertFalse(ImageLoader.isCurrentLoad(null, "https://example/poster"));
