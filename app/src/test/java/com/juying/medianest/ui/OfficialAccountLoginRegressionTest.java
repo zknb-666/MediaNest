@@ -1,5 +1,6 @@
 package com.juying.medianest.ui;
 
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 import org.junit.Test;
@@ -10,6 +11,23 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 
 public final class OfficialAccountLoginRegressionTest {
+    @Test
+    public void accountServerAndLoginActivitiesUseTheSelectedContentTheme() throws Exception {
+        String manifest = source("app/src/main/AndroidManifest.xml");
+        String[] activities = {
+                "OfficialAccountActivity", "OfficialScanDeviceActivity",
+                "OfficialAddServerActivity", "OfficialLoginActivity"
+        };
+        for (String activity : activities) {
+            int name = manifest.indexOf("android:name=\"com.juying.medianest.ui." + activity + "\"");
+            assertTrue(activity, name >= 0);
+            int start = manifest.lastIndexOf("<activity", name);
+            int end = manifest.indexOf('>', name);
+            String tag = manifest.substring(start, end);
+            assertFalse(activity + " must not pin the dark theme", tag.contains("android:theme="));
+        }
+    }
+
     @Test
     public void loginKeepsTheRequiredFocusChainAndJellyfinAdvancedExclusion() throws Exception {
         String login = login();

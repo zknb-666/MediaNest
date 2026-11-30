@@ -27,7 +27,9 @@ import com.juying.medianest.domain.repository.ConfigRepository;
 import com.juying.medianest.domain.usecase.DiscoveryService;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 /**
  * Holo「选择影视服务器」页（账号页 / 登录页的「切换服务器」入口）。
@@ -62,6 +64,9 @@ public final class OfficialScanDeviceActivity extends HoloActivity {
     private FrameLayout grid;
     private View addCard;
     private final List<View> serverCards = new ArrayList<View>();
+    private final Set<String> removedDiscoveryUrls = new HashSet<String>();
+    private RemovedServerStore removedServers;
+    private int discoveryGeneration;
     private DiscoveryService discovery;
 
     private static final class Entry {
@@ -78,6 +83,8 @@ public final class OfficialScanDeviceActivity extends HoloActivity {
         super.onCreate(savedInstanceState);
         store = App.from(this).config();
         accountStore = App.from(this).accounts();
+        removedServers = new RemovedServerStore(this);
+        removedDiscoveryUrls.addAll(removedServers.load());
         bundle = store.load();
         cfg = bundle.server;
         accounts = accountStore.load();
@@ -109,6 +116,9 @@ public final class OfficialScanDeviceActivity extends HoloActivity {
         List<Entry> list = new ArrayList<Entry>();
         List<String> seen = new ArrayList<String>();
         for (ServerConfig a : accounts) {
+            if (ServerRemovalPolicy.isDiscoveryUrlSuppressed(removedDiscoveryUrls, a.baseUrl)) {
+                continue;
+            }
             Entry e = new Entry();
             e.account = a;
             e.manual = "MANUAL".equalsIgnoreCase(a.sourceMethod);
@@ -122,7 +132,10 @@ public final class OfficialScanDeviceActivity extends HoloActivity {
                 list.add(e);
             }
         }
-        if (cfg != null && cfg.baseUrl.length() > 0 && !seen.contains(norm(cfg.baseUrl))) {
+        if (ServerRemovalPolicy.hasCollectableCurrentServer(cfg)
+                && !ServerRemovalPolicy.isDiscoveryUrlSuppressed(
+                    removedDiscoveryUrls, cfg.baseUrl)
+                && !seen.contains(norm(cfg.baseUrl))) {
             Entry e = new Entry();
             e.manual = "MANUAL".equalsIgnoreCase(cfg.sourceMethod);
             e.baseUrl = cfg.baseUrl;
@@ -134,7 +147,9 @@ public final class OfficialScanDeviceActivity extends HoloActivity {
             list.add(e);
         }
         for (ConfigCodec.ServerInfo info : bundle.discovered) {
-            if (info.baseUrl.length() == 0 || seen.contains(norm(info.baseUrl))) continue;
+            if (info.baseUrl.length() == 0 || seen.contains(norm(info.baseUrl))
+                    || ServerRemovalPolicy.isDiscoveryUrlSuppressed(
+                        removedDiscoveryUrls, info.baseUrl)) continue;
             Entry e = new Entry();
             e.manual = "MANUAL".equalsIgnoreCase(info.method);
             e.baseUrl = info.baseUrl;
@@ -276,7 +291,7 @@ public final class OfficialScanDeviceActivity extends HoloActivity {
         });
         card.setOnLongClickListener(new View.OnLongClickListener() {
             public boolean onLongClick(View v) {
-                if (entry.account != null) {
+                if (entry.manual) {
                     showRemoveDialog(entry);
                 } else {
                     Ui.toast(OfficialScanDeviceActivity.this, "仅支持移除手动添加的服务器");
@@ -355,19 +370,35 @@ public final class OfficialScanDeviceActivity extends HoloActivity {
 
     private void startDiscovery() {
         if (discovery != null) discovery.cancel();
+        final int generation = ++discoveryGeneration;
         scanSpinner.setVisibility(View.VISIBLE);
         scanStatus.setText("正在搜索局域网服务器…");
+        ServerConfig discoveryConfig = cfg == null ? new ServerConfig() : cfg.copy();
+        if (ServerRemovalPolicy.isDiscoveryUrlSuppressed(
+                removedDiscoveryUrls, discoveryConfig.baseUrl)) {
+            discoveryConfig.baseUrl = "";
+        }
+        List<ConfigCodec.ServerInfo> known = ServerRemovalPolicy.filterSuppressed(
+                bundle.discovered, removedDiscoveryUrls);
         discovery = App.from(this).discovery(this);
-        discovery.discover(cfg, bundle.discovered, new DiscoveryService.Callback() {
+        discovery.discover(discoveryConfig, known, new DiscoveryService.Callback() {
             public void onProgress(final String text) {
                 runOnUiThread(new Runnable() {
-                    public void run() { scanStatus.setText(text); }
+                    public void run() {
+                        if (generation != discoveryGeneration) return;
+                        scanStatus.setText(text);
+                    }
                 });
             }
 
             public void onFound(final ConfigCodec.ServerInfo server) {
                 runOnUiThread(new Runnable() {
                     public void run() {
+                        if (generation != discoveryGeneration
+                                || ServerRemovalPolicy.isDiscoveryUrlSuppressed(
+                                    removedDiscoveryUrls, server.baseUrl)) {
+                            return;
+                        }
                         int index = serverIndex(server.baseUrl);
                         if (index < 0) {
                             bundle.discovered.add(server);
@@ -382,8 +413,13 @@ public final class OfficialScanDeviceActivity extends HoloActivity {
             public void onDone(final List<ConfigCodec.ServerInfo> result) {
                 runOnUiThread(new Runnable() {
                     public void run() {
+                        if (generation != discoveryGeneration) return;
+                        List<ConfigCodec.ServerInfo> visible = ServerRemovalPolicy.filterSuppressed(
+                                result, removedDiscoveryUrls);
+                        bundle.discovered = ServerRemovalPolicy.filterSuppressed(
+                                bundle.discovered, removedDiscoveryUrls);
                         scanSpinner.setVisibility(View.GONE);
-                        scanStatus.setText("扫描完成，找到 " + result.size() + " 台服务器");
+                        scanStatus.setText("扫描完成，找到 " + visible.size() + " 台服务器");
                         store.save(bundle);
                         refreshCards(null);
                     }
@@ -561,17 +597,17 @@ public final class OfficialScanDeviceActivity extends HoloActivity {
     }
 
     private void removeEntry(Entry entry) {
-        for (int i = accounts.size() - 1; i >= 0; i--) {
-            if (accountStore.same(accounts.get(i), entry.account)) accounts.remove(i);
-        }
+        ServerRemovalPolicy.suppressDiscoveryUrl(removedDiscoveryUrls, entry.baseUrl);
+        removedServers.save(removedDiscoveryUrls);
+        ServerRemovalPolicy.removeAccountsForUrl(accounts, entry.baseUrl);
         accountStore.save(accounts);
-        if (cfg != null && norm(cfg.baseUrl).equals(norm(entry.baseUrl))) {
-            cfg.username = "";
-            cfg.password = "";
-            cfg.token = "";
-            cfg.userId = "";
-            store.save(bundle);
+        for (int i = bundle.discovered.size() - 1; i >= 0; i--) {
+            if (norm(bundle.discovered.get(i).baseUrl).equals(norm(entry.baseUrl))) {
+                bundle.discovered.remove(i);
+            }
         }
+        ServerRemovalPolicy.clearCurrentConnection(cfg, entry.baseUrl);
+        store.save(bundle);
         refreshCards(null);
     }
 
@@ -593,6 +629,9 @@ public final class OfficialScanDeviceActivity extends HoloActivity {
                 String mode = data.getStringExtra("pendingMode");
                 String method = data.getStringExtra("pendingMethod");
                 if (baseUrl != null && baseUrl.length() > 0) {
+                    ServerRemovalPolicy.allowDiscoveryUrl(removedDiscoveryUrls, baseUrl);
+                    removedServers.save(removedDiscoveryUrls);
+                    refreshCards(null);
                     openLogin(baseUrl, name, mode, method);
                     return;
                 }
@@ -602,6 +641,7 @@ public final class OfficialScanDeviceActivity extends HoloActivity {
     }
 
     protected void onDestroy() {
+        discoveryGeneration++;
         if (discovery != null) discovery.cancel();
         super.onDestroy();
     }

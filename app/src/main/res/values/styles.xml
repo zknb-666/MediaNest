@@ -156,8 +156,6 @@
 
     <style name="Holo.ActionBar" parent="@android:style/Widget.Holo.ActionBar">
         <item name="android:background">@color/holo_actionbar</item>
-        <item name="android:titleTextColor">@color/holo_text</item>
-        <item name="android:subtitleTextColor">@color/holo_text_secondary</item>
     </style>
 
     <style name="Holo.ActionBarTab" parent="@android:style/Widget.Holo.ActionBar.TabView">

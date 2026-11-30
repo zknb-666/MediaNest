@@ -1,7 +1,5 @@
 package com.juying.medianest.ui;
 
-import com.juying.medianest.core.policy.SubtitlePolicy;
-
 import org.junit.Test;
 import org.w3c.dom.Document;
 import org.w3c.dom.Element;
@@ -38,7 +36,7 @@ public final class PlayerHoloRegressionTest {
     public void subtitleAdjustRoutesRowsAndHorizontalAdjustmentsToCorrectState() throws Exception {
         String player = player();
         String adjust = method(player, "private void stepSubAdjust(");
-        assertTrue(adjust.contains("SubtitlePolicy.step("));
+        assertTrue(adjust.contains("SubtitleAdjustPolicy.step("));
         assertTrue(adjust.contains("subOffsetMs = next.offsetMs;"));
         assertTrue(adjust.contains("subScale = next.scale;"));
         assertTrue(adjust.contains("subYOffset = next.yOffset;"));
@@ -59,32 +57,32 @@ public final class PlayerHoloRegressionTest {
 
     @Test
     public void subtitleAdjustStateStepsOnlyItsOwnValueAndClamps() {
-        SubtitlePolicy.Values original = new SubtitlePolicy.Values(500L, 1f, 10);
-        SubtitlePolicy.Values offset = SubtitlePolicy.step(SubtitlePolicy.OFFSET, 1, original);
+        SubtitleAdjustPolicy.Values original = new SubtitleAdjustPolicy.Values(500L, 1f, 10);
+        SubtitleAdjustPolicy.Values offset = SubtitleAdjustPolicy.step(SubtitleAdjustPolicy.OFFSET, 1, original);
         assertEquals(600L, offset.offsetMs);
         assertEquals(1f, offset.scale, 0f);
         assertEquals(10, offset.yOffset);
-        SubtitlePolicy.Values size = SubtitlePolicy.step(SubtitlePolicy.SIZE, -1, original);
+        SubtitleAdjustPolicy.Values size = SubtitleAdjustPolicy.step(SubtitleAdjustPolicy.SIZE, -1, original);
         assertEquals(500L, size.offsetMs);
         assertEquals(0.9f, size.scale, 0f);
         assertEquals(10, size.yOffset);
-        SubtitlePolicy.Values position = SubtitlePolicy.step(SubtitlePolicy.POSITION, -1, original);
+        SubtitleAdjustPolicy.Values position = SubtitleAdjustPolicy.step(SubtitleAdjustPolicy.POSITION, -1, original);
         assertEquals(500L, position.offsetMs);
         assertEquals(1f, position.scale, 0f);
         assertEquals(-14, position.yOffset);
 
-        assertEquals(30000L, SubtitlePolicy.step(SubtitlePolicy.OFFSET, 1,
-                new SubtitlePolicy.Values(30000L, 1f, 0)).offsetMs);
-        assertEquals(-30000L, SubtitlePolicy.step(SubtitlePolicy.OFFSET, -1,
-                new SubtitlePolicy.Values(-30000L, 1f, 0)).offsetMs);
-        assertEquals(400, SubtitlePolicy.step(SubtitlePolicy.POSITION, 1,
-                new SubtitlePolicy.Values(0L, 1f, 400)).yOffset);
-        assertEquals(-400, SubtitlePolicy.step(SubtitlePolicy.POSITION, -1,
-                new SubtitlePolicy.Values(0L, 1f, -400)).yOffset);
-        assertEquals(0.9f, SubtitlePolicy.step(SubtitlePolicy.SIZE, -1,
-                new SubtitlePolicy.Values(0L, 0.9f, 0)).scale, 0f);
-        assertEquals(2f, SubtitlePolicy.step(SubtitlePolicy.SIZE, 1,
-                new SubtitlePolicy.Values(0L, 2f, 0)).scale, 0f);
+        assertEquals(30000L, SubtitleAdjustPolicy.step(SubtitleAdjustPolicy.OFFSET, 1,
+                new SubtitleAdjustPolicy.Values(30000L, 1f, 0)).offsetMs);
+        assertEquals(-30000L, SubtitleAdjustPolicy.step(SubtitleAdjustPolicy.OFFSET, -1,
+                new SubtitleAdjustPolicy.Values(-30000L, 1f, 0)).offsetMs);
+        assertEquals(400, SubtitleAdjustPolicy.step(SubtitleAdjustPolicy.POSITION, 1,
+                new SubtitleAdjustPolicy.Values(0L, 1f, 400)).yOffset);
+        assertEquals(-400, SubtitleAdjustPolicy.step(SubtitleAdjustPolicy.POSITION, -1,
+                new SubtitleAdjustPolicy.Values(0L, 1f, -400)).yOffset);
+        assertEquals(0.9f, SubtitleAdjustPolicy.step(SubtitleAdjustPolicy.SIZE, -1,
+                new SubtitleAdjustPolicy.Values(0L, 0.9f, 0)).scale, 0f);
+        assertEquals(2f, SubtitleAdjustPolicy.step(SubtitleAdjustPolicy.SIZE, 1,
+                new SubtitleAdjustPolicy.Values(0L, 2f, 0)).scale, 0f);
     }
 
     @Test

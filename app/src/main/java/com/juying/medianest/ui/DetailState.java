@@ -16,6 +16,10 @@ final class DetailState {
                 ? episode.episodeCount : index + 1;
     }
 
+    static int episodeColumns(int viewMode, int episodeCount, int numericColumns) {
+        return viewMode == 0 ? numericColumns : episodeCount;
+    }
+
     static int currentEpisodeNumber(List<MediaItem> episodes, MediaItem current) {
         if (current == null || episodes == null) {
             return 0;

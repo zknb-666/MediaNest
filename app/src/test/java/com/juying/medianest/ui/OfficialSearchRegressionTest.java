@@ -36,14 +36,25 @@ public final class OfficialSearchRegressionTest {
     }
 
     @Test
-    public void resultFocusSelectsBeforeChildLookupAndFailedMovesRemainUnconsumed() throws Exception {
+    public void resultFocusRestoresFocusAfterSelectionAndConsumesRetries() throws Exception {
         String source = activitySource();
         String focus = method(source, "private boolean focusResult(final int position, final int attempt)");
-        int selection = focus.indexOf("resultsGrid.setSelection(position)");
         int lookup = focus.indexOf("resultsGrid.getChildCount()");
-        assertTrue("Result selection must precede child lookup", selection >= 0 && lookup > selection);
-        assertTrue("Off-screen rows need a post-layout retry", focus.contains("resultsGrid.post("));
+        int request = focus.indexOf("child.requestFocus()");
+        int selection = focus.indexOf("resultsGrid.setSelection(position)");
+        int refocus = focus.indexOf("resultsGrid.post(", selection);
+        assertTrue("Visible children must be focused before GridView selection can reclaim focus",
+                lookup >= 0 && request > lookup && selection > request);
+        assertTrue("Focus must be restored after selection layout", refocus > selection);
 
+        int retry = focus.indexOf("if (attempt < 3)");
+        int scheduled = focus.indexOf("resultsGrid.post(", retry);
+        int consumed = focus.indexOf("return true;", scheduled);
+        assertTrue("A scheduled focus retry must consume the key so GridView cannot race selection",
+                retry >= 0 && scheduled > retry && consumed > scheduled);
+
+        assertTrue("Search result rows must not wrap focus at horizontal edges",
+                source.contains("GridNavigation.moveWithoutRowWrap(pos, results.size(), columns, direction)"));
         assertTrue("A failed result move must not be consumed",
                 source.contains("return focusResult(next);"));
         assertFalse("Result movement must not unconditionally consume failed focus",

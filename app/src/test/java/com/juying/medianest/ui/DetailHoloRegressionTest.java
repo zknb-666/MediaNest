@@ -108,6 +108,10 @@ public final class DetailHoloRegressionTest {
         String detail = detail();
         String episodes = method(detail, "private void configureEpisodeGrid(");
         assertTrue(episodes.contains("int direction = HoloFocus.direction(keyCode);"));
+        assertTrue("Episode rows must not wrap focus at horizontal edges",
+                episodes.contains("GridNavigation.moveWithoutRowWrap("));
+        assertTrue("Episode navigation must use the column count for the rendered mode",
+                episodes.contains("DetailState.episodeColumns(episodeViewMode, episodeViews.size(), EPISODE_COLUMNS)"));
         assertTrue(episodes.contains("return HoloFocus.requestFocus(destination);"));
         assertFalse(episodes.contains("episodeViews.get(target).requestFocus();"));
         assertFalse(episodes.contains("return true;"));

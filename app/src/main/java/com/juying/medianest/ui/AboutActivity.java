@@ -6,6 +6,8 @@ import com.juying.medianest.app.R;
 import android.os.Bundle;
 import android.view.KeyEvent;
 import android.view.MenuItem;
+import android.view.View;
+import android.widget.ScrollView;
 import android.widget.TextView;
 
 /** 聚映 MediaNest 关于页。 */
@@ -19,6 +21,8 @@ public final class AboutActivity extends HoloActivity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_about_holo);
+        ScrollView scroll = (ScrollView) findViewById(R.id.about_scroll);
+        scroll.setNextFocusUpId(android.R.id.home);
         enableActionBar(true);
         installActionBarInset();
         if (getActionBar() != null) {
@@ -29,6 +33,23 @@ public final class AboutActivity extends HoloActivity {
         intro.setText(INTRO);
         TextView version = (TextView) findViewById(R.id.about_version);
         version.setText("聚映 MediaNest " + BuildConfig.VERSION_NAME);
+    }
+
+    @Override
+    public boolean dispatchKeyEvent(KeyEvent event) {
+        if (event.getAction() == KeyEvent.ACTION_DOWN
+                && event.getKeyCode() == KeyEvent.KEYCODE_DPAD_UP) {
+            View focused = getCurrentFocus();
+            if (focused != null && focused.getId() == R.id.about_scroll) {
+                View home = findViewById(android.R.id.home);
+                if (home != null && home.requestFocus()) {
+                    return true;
+                }
+                finish();
+                return true;
+            }
+        }
+        return super.dispatchKeyEvent(event);
     }
 
     public boolean onOptionsItemSelected(MenuItem item) {

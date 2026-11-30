@@ -3987,8 +3987,8 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
     }
 
     private void stepSubAdjust(int direction) {
-        SubtitlePolicy.Values next = SubtitlePolicy.step(subAdjustKind, direction,
-                new SubtitlePolicy.Values(subOffsetMs, subScale, subYOffset));
+        SubtitleAdjustPolicy.Values next = SubtitleAdjustPolicy.step(subAdjustKind, direction,
+                new SubtitleAdjustPolicy.Values(subOffsetMs, subScale, subYOffset));
         subOffsetMs = next.offsetMs;
         subScale = next.scale;
         subYOffset = next.yOffset;

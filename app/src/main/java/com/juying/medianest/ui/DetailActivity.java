@@ -1218,8 +1218,9 @@ public final class DetailActivity extends HoloActivity {
                     if (direction < 0) {
                         return false;
                     }
-                    int target = GridNavigation.move(index, episodeViews.size(),
-                            episodeViewMode == 0 ? EPISODE_COLUMNS : 1, direction);
+                    int target = GridNavigation.moveWithoutRowWrap(index, episodeViews.size(),
+                            DetailState.episodeColumns(episodeViewMode, episodeViews.size(), EPISODE_COLUMNS),
+                            direction);
                     View destination = v;
                     if (target >= 0) {
                         destination = episodeViews.get(target);

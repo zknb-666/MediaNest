@@ -800,7 +800,7 @@ public final class OfficialSearchActivity extends HoloActivity {
                         focusKey(lastKeyPos);
                         return true;
                     }
-                    int next = GridNavigation.move(pos, results.size(), columns, direction);
+                    int next = GridNavigation.moveWithoutRowWrap(pos, results.size(), columns, direction);
                     if (next < 0) {
                         return true;
                     }
@@ -828,21 +828,33 @@ public final class OfficialSearchActivity extends HoloActivity {
         if (destroyed || position < 0 || position >= results.size()) {
             return false;
         }
-        resultsGrid.setSelection(position);
         for (int i = 0; i < resultsGrid.getChildCount(); i++) {
             View child = resultsGrid.getChildAt(i);
             Object tag = child.getTag();
-            if (tag instanceof Integer && ((Integer) tag).intValue() == position
-                    && child.requestFocus()) {
-                return true;
+            if (tag instanceof Integer && ((Integer) tag).intValue() == position) {
+                if (child.requestFocus()) {
+                    resultsGrid.setSelection(position);
+                    resultsGrid.post(new Runnable() {
+                        public void run() {
+                            child.requestFocus();
+                        }
+                    });
+                    return true;
+                }
+                break;
             }
         }
         if (attempt < 3) {
+            // Selection is needed only to materialize an off-screen target. Setting it for a
+            // visible child makes GridView reclaim focus after requestFocus() on API 17.
+            resultsGrid.setSelection(position);
             resultsGrid.post(new Runnable() {
                 public void run() {
                     focusResult(position, attempt + 1);
                 }
             });
+            // The posted lookup owns this move; native GridView handling would race its selection.
+            return true;
         }
         return false;
     }

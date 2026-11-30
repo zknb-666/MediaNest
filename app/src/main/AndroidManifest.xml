@@ -58,16 +58,12 @@
         <activity android:name="com.juying.medianest.ui.OfficialSettingsActivity" android:label="@string/title_settings"
             android:configChanges="keyboard|keyboardHidden|navigation" />
         <activity android:name="com.juying.medianest.ui.OfficialAccountActivity" android:label="账号管理"
-            android:theme="@style/AppTheme.HoloDark"
             android:configChanges="keyboard|keyboardHidden|navigation" />
         <activity android:name="com.juying.medianest.ui.OfficialScanDeviceActivity" android:label="选择影视服务器"
-            android:theme="@style/AppTheme.HoloDark"
             android:configChanges="keyboard|keyboardHidden|navigation" />
         <activity android:name="com.juying.medianest.ui.OfficialAddServerActivity" android:label="添加影视服务器"
-            android:theme="@style/AppTheme.HoloDark"
             android:configChanges="keyboard|keyboardHidden|navigation" />
         <activity android:name="com.juying.medianest.ui.OfficialLoginActivity" android:label="登录"
-            android:theme="@style/AppTheme.HoloDark"
             android:configChanges="keyboard|keyboardHidden|navigation" />
         <activity android:name="com.juying.medianest.ui.DetailActivity" android:label="@string/title_library" />
         <activity android:name="com.juying.medianest.ui.PersonDetailActivity" android:label="人物" />

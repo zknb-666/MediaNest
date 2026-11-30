@@ -117,7 +117,7 @@ public final class Task12RegressionTest {
                     document.getDocumentElement().getTagName());
         }
         for (String id : new String[] {"more_settings", "more_update", "more_about", "more_version",
-                "about_intro", "about_version"}) {
+                "about_scroll", "about_intro", "about_version"}) {
             Document layout = xml("app/src/main/res/layout/activity_"
                     + (id.startsWith("more_") ? "more" : "about") + "_holo.xml");
             assertTrue("Missing layout ID " + id, hasId(layout, "@+id/" + id));
@@ -130,6 +130,13 @@ public final class Task12RegressionTest {
         assertTrue(more.contains("BuildConfig.VERSION_NAME"));
         String about = source("app/src/main/java/com/juying/medianest/ui/AboutActivity.java");
         assertTrue(about.contains("setContentView(R.layout.activity_about_holo);"));
+        assertTrue(about.contains("findViewById(R.id.about_scroll)"));
+        assertTrue(about.contains("setNextFocusUpId(android.R.id.home)"));
+        assertTrue(about.contains("dispatchKeyEvent("));
+        assertTrue(about.contains("KeyEvent.KEYCODE_DPAD_UP"));
+        assertTrue(about.contains("focused.getId() == R.id.about_scroll"));
+        assertTrue(about.contains("findViewById(android.R.id.home)"));
+        assertTrue(about.contains("home.requestFocus()"));
         assertTrue(about.contains("intro.setText(INTRO);"));
         assertTrue(about.contains("version.setText("));
         for (String activity : new String[] {more, about}) {
