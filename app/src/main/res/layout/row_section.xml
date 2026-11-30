@@ -5,25 +5,25 @@
     android:layout_height="wrap_content"
     android:orientation="horizontal"
     android:gravity="center_vertical"
-    android:paddingTop="22dp"
-    android:paddingBottom="10dp">
+    android:paddingTop="44px"
+    android:paddingBottom="20px">
 
     <TextView
         android:id="@+id/section_title"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:textColor="@color/text"
-        android:textSize="22sp"
+        android:textSize="44px"
         android:textStyle="bold" />
 
     <TextView
         android:id="@+id/section_more"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:layout_marginLeft="10dp"
+        android:layout_marginLeft="20px"
         android:text="›"
         android:textColor="@color/accent"
-        android:textSize="22sp"
+        android:textSize="44px"
         android:background="@drawable/filter_btn_selector"
         android:focusable="true"
         android:clickable="true"

@@ -5,7 +5,6 @@ import com.juying.medianest.app.R;
 import com.juying.medianest.app.App;
 import com.juying.medianest.core.util.L;
 
-import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.DialogInterface;
 import android.content.Intent;
@@ -16,6 +15,7 @@ import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
 import android.util.TypedValue;
 import android.view.Gravity;
+import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.FrameLayout;
@@ -56,7 +56,7 @@ import java.util.Locale;
  * <p>官方没有的不加：无返回按钮（遥控器 BACK 退出）、无「更多」菜单、无右侧大封面。
  * 背景整屏铺满横版 backdrops，季详情没有 backdrops 时按网页端规则用竖版海报低分辨率放大。
  */
-public final class DetailActivity extends Activity {
+public final class DetailActivity extends ScaledActivity {
 
     // ---- 官方配色（取自 181 截图取色） ----
     private static final int C_TEXT = 0xFFFFFFFF;
@@ -83,6 +83,10 @@ public final class DetailActivity extends Activity {
     private static final int EP_BTN_W = 96;
     private static final int EP_BTN_H = 64;
     private static final int EP_BTN_GAP = 22;
+    private static final int EPISODE_COLUMNS = 15;
+    // Non-resource IDs keep focus targets unique for any episode count on API 16.
+    private static final int EPISODE_VIEW_ID_BASE = 0x6E000000;
+    private static final int CAST_VIEW_ID_BASE = 0x6D000000;
     private static final int EP_CARD_W = 544;
     private static final int EP_CARD_IMG_H = 308;
     private static final int EP_CARD_GAP = 40;
@@ -134,6 +138,10 @@ public final class DetailActivity extends Activity {
     private MediaItem currentEpisode;
     private int currentEpNumber = 0;
     private int episodeViewMode = 0;
+    private View firstEpisodeView;
+    private final List<View> episodeViews = new ArrayList<View>();
+    private View firstCastView;
+    private final List<View> castViews = new ArrayList<View>();
 
     private boolean gridFocused = false;
     private long lastOpenAt = 0L;
@@ -162,7 +170,7 @@ public final class DetailActivity extends Activity {
     // ---------------- 基础工具 ----------------
 
     private int px(int design) {
-        return Math.round(design * getResources().getDisplayMetrics().widthPixels / 1920f);
+        return design;
     }
 
     private TextView text(String value, int size, int color, boolean bold) {
@@ -405,11 +413,12 @@ public final class DetailActivity extends Activity {
             public void onClick(View view) {
                 final String full = item.overview != null && item.overview.length() > 0
                         ? item.overview : "暂无简介";
-                new AlertDialog.Builder(DetailActivity.this)
+                AlertDialog dialog = new AlertDialog.Builder(UiScale.dialogContext(DetailActivity.this))
                         .setTitle(item.displayTitle())
                         .setMessage(full)
                         .setPositiveButton("关闭", null)
                         .show();
+                UiScale.wrapDialog(dialog);
             }
         });
         return v;
@@ -441,6 +450,7 @@ public final class DetailActivity extends Activity {
         row.setGravity(Gravity.CENTER_VERTICAL);
 
         playPill = new LinearLayout(this);
+        playPill.setId(R.id.detail_play);
         playPill.setOrientation(LinearLayout.HORIZONTAL);
         playPill.setGravity(Gravity.LEFT | Gravity.CENTER_VERTICAL);
         playPill.setFocusable(true);
@@ -486,6 +496,7 @@ public final class DetailActivity extends Activity {
 
         if (!isLive()) {
             watchButton = circleButton(R.drawable.ic_watched, C_TEXT, false);
+            watchButton.setId(R.id.detail_watched);
             watchButton.setOnClickListener(new View.OnClickListener() {
                 public void onClick(View v) {
                     toggleWatched();
@@ -1005,7 +1016,7 @@ public final class DetailActivity extends Activity {
         RoundedClipLayout clip = new RoundedClipLayout(this, px(8));
         clip.setClipChildren(false);
         ImageView poster = new ImageView(this);
-        poster.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        poster.setScaleType(ImageView.ScaleType.FIT_CENTER);
         clip.addView(poster, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         if (season.posterPath != null && season.posterPath.length() > 0) {
@@ -1053,7 +1064,6 @@ public final class DetailActivity extends Activity {
 
         card.setOnFocusChangeListener(new View.OnFocusChangeListener() {
             public void onFocusChange(View v, boolean hasFocus) {
-                animateCard(card, hasFocus, 1.05f);
                 border.setVisibility(hasFocus ? View.VISIBLE : View.GONE);
                 setGridFocused(hasFocus);
                 if (hasFocus) {
@@ -1149,6 +1159,8 @@ public final class DetailActivity extends Activity {
 
     private void renderSeasonBody() {
         body.removeAllViews();
+        firstEpisodeView = null;
+        episodeViews.clear();
 
         LinearLayout header = new LinearLayout(this);
         header.setOrientation(LinearLayout.HORIZONTAL);
@@ -1170,6 +1182,8 @@ public final class DetailActivity extends Activity {
         } else {
             renderEpisodeCards(area);
         }
+        configureEpisodeGrid();
+        configureEpisodeFocus();
         appendCastSection();
     }
 
@@ -1183,6 +1197,8 @@ public final class DetailActivity extends Activity {
 
         final FrameLayout cardIcon = switcherIcon(R.drawable.ic_view_monitor, episodeViewMode == 1);
         final FrameLayout listIcon = switcherIcon(R.drawable.ic_view_grid, episodeViewMode == 0);
+        cardIcon.setId(R.id.detail_view_cards);
+        listIcon.setId(R.id.detail_view_list);
         cardIcon.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
                 if (episodeViewMode != 1) {
@@ -1228,13 +1244,76 @@ public final class DetailActivity extends Activity {
         return box;
     }
 
+    private static int episodeViewId(int index) {
+        return EPISODE_VIEW_ID_BASE + index;
+    }
+
+    private void configureEpisodeGrid() {
+        int count = episodeViews.size();
+        for (int i = 0; i < count; i++) {
+            final int index = i;
+            final View current = episodeViews.get(i);
+            current.setOnKeyListener(new View.OnKeyListener() {
+                public boolean onKey(View v, int keyCode, KeyEvent event) {
+                    if (event.getAction() != KeyEvent.ACTION_DOWN) {
+                        return false;
+                    }
+                    View target = null;
+                    if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT) {
+                        target = index > 0 ? episodeViews.get(index - 1) : v;
+                    } else if (keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) {
+                        target = index + 1 < episodeViews.size() ? episodeViews.get(index + 1) : v;
+                    } else if (keyCode == KeyEvent.KEYCODE_DPAD_UP) {
+                        target = episodeViewMode == 0 && index >= EPISODE_COLUMNS
+                                ? episodeViews.get(index - EPISODE_COLUMNS) : playPill;
+                    } else if (keyCode == KeyEvent.KEYCODE_DPAD_DOWN) {
+                        if (episodeViewMode == 0 && index + EPISODE_COLUMNS < episodeViews.size()) {
+                            target = episodeViews.get(index + EPISODE_COLUMNS);
+                        } else {
+                            target = firstCastView != null ? firstCastView : v;
+                        }
+                    }
+                    if (target == null) {
+                        return false;
+                    }
+                    target.requestFocus();
+                    return true;
+                }
+            });
+        }
+    }
+
+    private void configureEpisodeFocus() {
+        if (firstEpisodeView == null || watchButton == null) {
+            return;
+        }
+        View cardView = findViewById(R.id.detail_view_cards);
+        View listView = findViewById(R.id.detail_view_list);
+        playPill.setNextFocusRightId(watchButton.getId());
+        playPill.setNextFocusDownId(firstEpisodeView.getId());
+        watchButton.setNextFocusLeftId(playPill.getId());
+        watchButton.setNextFocusRightId(episodeViewMode == 1
+                ? R.id.detail_view_cards : R.id.detail_view_list);
+        watchButton.setNextFocusDownId(firstEpisodeView.getId());
+        if (cardView != null) {
+            cardView.setNextFocusLeftId(watchButton.getId());
+            cardView.setNextFocusRightId(R.id.detail_view_list);
+            cardView.setNextFocusDownId(firstEpisodeView.getId());
+        }
+        if (listView != null) {
+            listView.setNextFocusLeftId(R.id.detail_view_cards);
+            listView.setNextFocusRightId(R.id.detail_view_list);
+            listView.setNextFocusDownId(firstEpisodeView.getId());
+        }
+        firstEpisodeView.setNextFocusUpId(playPill.getId());
+    }
+
     private void renderEpisodeNumbers(LinearLayout area) {
-        int perRow = 15;
         LinearLayout row = null;
         for (int i = 0; i < episodes.size(); i++) {
             final MediaItem ep = episodes.get(i);
             int number = ep.episodeCount > 0 ? ep.episodeCount : i + 1;
-            if (i % perRow == 0) {
+            if (i % EPISODE_COLUMNS == 0) {
                 row = new LinearLayout(this);
                 row.setOrientation(LinearLayout.HORIZONTAL);
                 area.addView(row, lp(ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -1242,6 +1321,8 @@ public final class DetailActivity extends Activity {
             }
             final TextView b = text(String.valueOf(number), 30,
                     number == currentEpNumber ? C_ACCENT : C_TEXT, false);
+            b.setId(episodeViewId(i));
+            episodeViews.add(b);
             b.setGravity(Gravity.CENTER);
             b.setFocusable(true);
             b.setClickable(true);
@@ -1262,7 +1343,24 @@ public final class DetailActivity extends Activity {
                     openEpisode(ep);
                 }
             });
-            row.addView(b, lp(px(EP_BTN_W), px(EP_BTN_H), i % perRow == 0 ? 0 : px(EP_BTN_GAP), 0));
+            if (i == 0) {
+                firstEpisodeView = b;
+            }
+            row.addView(b, lp(px(EP_BTN_W), px(EP_BTN_H), i % EPISODE_COLUMNS == 0 ? 0 : px(EP_BTN_GAP), 0));
+        }
+    }
+
+    private void refreshEpisodeSelection() {
+        if (episodeViewMode != 0) {
+            return;
+        }
+        for (int i = 0; i < episodeViews.size() && i < episodes.size(); i++) {
+            View view = episodeViews.get(i);
+            if (view instanceof TextView) {
+                boolean selected = episodes.get(i).episodeCount == currentEpNumber;
+                ((TextView) view).setTextColor(view.hasFocus() ? C_DARK_TEXT
+                        : (selected ? C_ACCENT : C_TEXT));
+            }
         }
     }
 
@@ -1285,6 +1383,8 @@ public final class DetailActivity extends Activity {
 
     private View buildEpisodeCard(final MediaItem ep, int index) {
         final LinearLayout card = new LinearLayout(this);
+        card.setId(episodeViewId(index));
+        episodeViews.add(card);
         card.setOrientation(LinearLayout.VERTICAL);
         card.setFocusable(true);
         card.setClickable(true);
@@ -1302,11 +1402,9 @@ public final class DetailActivity extends Activity {
 
         String quality = qualityLabel(ep);
         if (quality.length() > 0) {
-            TextView badge = text(quality, 20, C_TEXT, false);
-            badge.setBackground(stroked(0x66000000, px(1), px(3)));
-            badge.setPadding(px(8), 0, px(8), 0);
+            TextView badge = Ui.qualityBadge(this, quality);
             FrameLayout.LayoutParams bp = new FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, px(34));
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             bp.gravity = Gravity.RIGHT | Gravity.BOTTOM;
             bp.rightMargin = px(12);
             bp.bottomMargin = px(12);
@@ -1336,8 +1434,10 @@ public final class DetailActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         int number = ep.episodeCount > 0 ? ep.episodeCount : index + 1;
-        String name = ep.subtitle != null && ep.subtitle.length() > 0 ? ep.subtitle
-                : (ep.title != null && !ep.title.equals(item.title) ? ep.title : "");
+        String name = ep.title == null ? "" : ep.title.trim();
+        if (name.equals(item.title) || name.equals(item.showTitle)) {
+            name = "";
+        }
         String title = name.length() > 0 ? number + "." + name : "第 " + number + " 集";
         card.addView(text(title, 32, C_TEXT, false), lp(ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 0, px(12)));
@@ -1351,7 +1451,6 @@ public final class DetailActivity extends Activity {
 
         card.setOnFocusChangeListener(new View.OnFocusChangeListener() {
             public void onFocusChange(View v, boolean hasFocus) {
-                animateCard(card, hasFocus, 1.05f);
                 border.setVisibility(hasFocus ? View.VISIBLE : View.GONE);
                 setGridFocused(hasFocus);
                 if (hasFocus) {
@@ -1364,6 +1463,9 @@ public final class DetailActivity extends Activity {
                 openEpisode(ep);
             }
         });
+        if (index == 0) {
+            firstEpisodeView = card;
+        }
         return card;
     }
 
@@ -1566,7 +1668,7 @@ public final class DetailActivity extends Activity {
         if (labels.isEmpty()) {
             return;
         }
-        new AlertDialog.Builder(this)
+        AlertDialog dialog = new AlertDialog.Builder(UiScale.dialogContext(this))
                 .setTitle(subtitle ? "字幕" : "音频")
                 .setItems(labels.toArray(new CharSequence[labels.size()]),
                         new DialogInterface.OnClickListener() {
@@ -1586,6 +1688,7 @@ public final class DetailActivity extends Activity {
                         })
                 .setNegativeButton("取消", null)
                 .show();
+        UiScale.wrapDialog(dialog);
     }
 
     // ---------------- 状态与跳转 ----------------
@@ -1593,6 +1696,7 @@ public final class DetailActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        refreshEpisodeSelection();
         refreshFavoriteFromServer();
         refreshWatchedFromServer();
         refreshCollectIcon(collectButton != null && collectButton.hasFocus());
@@ -1723,6 +1827,7 @@ public final class DetailActivity extends Activity {
         if (ep.episodeCount > 0) {
             currentEpNumber = ep.episodeCount;
         }
+        refreshEpisodeSelection();
         updatePlayLabel();
         openPlayer(ep);
     }
@@ -1749,6 +1854,8 @@ public final class DetailActivity extends Activity {
         if (isLive() || item == null || item.guid == null || item.guid.length() == 0) {
             return;
         }
+        firstCastView = null;
+        castViews.clear();
         final LinearLayout section = new LinearLayout(this);
         section.setOrientation(LinearLayout.VERTICAL);
         section.setVisibility(View.GONE);
@@ -1769,11 +1876,12 @@ public final class DetailActivity extends Activity {
                 final List<Person> peopleFinal = people;
                 runOnUiThread(new Runnable() {
                     public void run() {
-                        if (peopleFinal.isEmpty() || isFinishing()) {
+                        if (peopleFinal.isEmpty() || isFinishing() || section.getParent() == null) {
                             return;
                         }
                         fillCastSection(section, peopleFinal);
                         section.setVisibility(View.VISIBLE);
+                        configureCastFocus();
                     }
                 });
             }
@@ -1792,13 +1900,31 @@ public final class DetailActivity extends Activity {
         section.addView(scroll, lp(ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 0, px(24)));
         for (int i = 0; i < people.size(); i++) {
-            row.addView(buildPersonCard(people.get(i)), lp(px(200),
+            row.addView(buildPersonCard(people.get(i), i), lp(px(200),
                     ViewGroup.LayoutParams.WRAP_CONTENT, i == 0 ? 0 : px(24), 0));
         }
     }
 
-    private View buildPersonCard(final Person p) {
+    private void configureCastFocus() {
+        for (int i = 0; i < castViews.size(); i++) {
+            View current = castViews.get(i);
+            View left = i > 0 ? castViews.get(i - 1) : current;
+            View right = i + 1 < castViews.size() ? castViews.get(i + 1) : current;
+            View up = firstEpisodeView != null ? firstEpisodeView : current;
+            current.setNextFocusLeftId(left.getId());
+            current.setNextFocusRightId(right.getId());
+            current.setNextFocusUpId(up.getId());
+            current.setNextFocusDownId(current.getId());
+        }
+    }
+
+    private View buildPersonCard(final Person p, final int index) {
         final LinearLayout card = new LinearLayout(this);
+        card.setId(CAST_VIEW_ID_BASE + index);
+        castViews.add(card);
+        if (index == 0) {
+            firstCastView = card;
+        }
         card.setOrientation(LinearLayout.VERTICAL);
         card.setGravity(Gravity.CENTER_HORIZONTAL);
         card.setFocusable(true);
@@ -1830,7 +1956,30 @@ public final class DetailActivity extends Activity {
                 avatar.setRingWidth(px(hasFocus ? 3 : 1));
                 if (hasFocus) {
                     setGridFocused(false);
+                    ensureVisible(card);
                 }
+            }
+        });
+        card.setOnKeyListener(new View.OnKeyListener() {
+            public boolean onKey(View v, int keyCode, KeyEvent event) {
+                if (event.getAction() != KeyEvent.ACTION_DOWN) {
+                    return false;
+                }
+                View target = null;
+                if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT) {
+                    target = index > 0 ? castViews.get(index - 1) : v;
+                } else if (keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) {
+                    target = index + 1 < castViews.size() ? castViews.get(index + 1) : v;
+                } else if (keyCode == KeyEvent.KEYCODE_DPAD_UP) {
+                    target = firstEpisodeView != null ? firstEpisodeView : v;
+                } else if (keyCode == KeyEvent.KEYCODE_DPAD_DOWN) {
+                    target = v;
+                }
+                if (target == null) {
+                    return false;
+                }
+                target.requestFocus();
+                return true;
             }
         });
         card.setOnClickListener(new View.OnClickListener() {
@@ -1848,12 +1997,7 @@ public final class DetailActivity extends Activity {
             return;
         }
         gridFocused = focused;
-        dim.animate().alpha(focused ? DIM_ALPHA : 0f).setDuration(180).start();
-    }
-
-    private void animateCard(View v, boolean focused, float scale) {
-        v.animate().scaleX(focused ? scale : 1f).scaleY(focused ? scale : 1f)
-                .setDuration(150).start();
+        dim.setAlpha(focused ? DIM_ALPHA : 0f);
     }
 
     private void ensureVisible(View v) {

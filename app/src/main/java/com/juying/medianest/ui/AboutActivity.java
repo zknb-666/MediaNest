@@ -2,7 +2,6 @@ package com.juying.medianest.ui;
 
 import com.juying.medianest.app.R;
 
-import android.app.Activity;
 import android.graphics.Typeface;
 import android.os.Bundle;
 import android.util.TypedValue;
@@ -15,7 +14,7 @@ import android.widget.ImageView;
 import android.widget.TextView;
 
 /** 聚映 MediaNest 关于页，布局参考官方 TV 客户端。 */
-public final class AboutActivity extends Activity {
+public final class AboutActivity extends ScaledActivity {
 
     private static final int COLOR_BG = 0xFF15171A;
     private static final int COLOR_TITLE = 0xCCFFFFFF;
@@ -27,23 +26,22 @@ public final class AboutActivity extends Activity {
             + "支持媒体库浏览、剧集详情、收藏与已观看同步、直播、字幕及智能选流。"
             + "后续计划接入 Emby 等服务。";
 
-    private float scale;
     /** 官方内置正文字体 assets/NotoFZ-Medium-final.ttf，用于标题/介绍/版权行以对齐官方字形。 */
     private Typeface textFont;
 
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        scale = Math.max(0.1f, getResources().getDisplayMetrics().widthPixels / 1920f);
         textFont = Typeface.createFromAsset(getAssets(), "noto_fz.ttf");
         setContentView(build());
     }
 
     private int s(int designPx) {
-        return Math.round(designPx * scale);
+        return designPx;
     }
 
+    /** 文本按官方 sp × 1.3 渲染（官方 181 fontScale=1.3）。 */
     private float ts(int designSp) {
-        return designSp * 1.3f * scale;
+        return designSp * 1.3f;
     }
 
     private View build() {

@@ -5,12 +5,12 @@ import com.juying.medianest.app.R;
 import com.juying.medianest.app.App;
 import com.juying.medianest.core.util.L;
 
-import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.DialogInterface;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.os.Bundle;
+import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.LayoutInflater;
@@ -56,7 +56,7 @@ import java.util.Map;
  * minSdk=1：只用 API 1 就有的 LinearLayout / HorizontalScrollView / ImageView，
  *          图片加载走自研 ImageLoader（线程池 + LRU），无 RecyclerView/Glide 依赖。
  */
-public final class MainActivity extends Activity {
+public final class MainActivity extends ScaledActivity {
 
     private static final String[] CAT_KEYS = {"all", "movie", "tv", "live", "other"};
     private static final int[] CAT_LABELS = {
@@ -401,17 +401,15 @@ public final class MainActivity extends Activity {
         e.commit();
     }
 
-    /** 内容区可用宽度（dp）：实际测量值优先，首帧未测量时按屏幕宽度减去 200dp 导航。 */
+    /** 内容区可用宽度（dp）：画布密度固定为 2，测量值优先，首帧按 1920 设计宽度减去 200dp 导航。 */
     private int contentWidthDp() {
-        android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
-        float density = dm.density > 0 ? dm.density : 1f;
         int w = contentList.getWidth();
         if (w <= 0) {
-            w = dm.widthPixels - (officialRenderer != null
-                    ? officialRenderer.s(160) : (int) (200f * density));
+            w = UiScale.DESIGN_WIDTH - (officialRenderer != null
+                    ? officialRenderer.s(160) : UiScale.fromDp(200));
         }
         w -= contentList.getPaddingLeft() + contentList.getPaddingRight();
-        return Math.max(0, (int) (w / density));
+        return Math.max(0, Math.round(w / 2f));
     }
 
     private int currentYear() {
@@ -904,7 +902,7 @@ public final class MainActivity extends Activity {
         LinearLayout bar = new LinearLayout(this);
         bar.setOrientation(LinearLayout.HORIZONTAL);
         // 底部留白统一由与网格相同的 bottomMargin 控制，避免控制按钮贴住第一行卡片
-        bar.setPadding(0, 4, 0, 0);
+        bar.setPadding(0, UiScale.fromDp(4), 0, 0);
 
         if (spec.showFilter) {
             filterBarViews.add(addFilterButton(bar, getString(R.string.filter_label) + " ▾",
@@ -936,19 +934,18 @@ public final class MainActivity extends Activity {
 
         TextView countView = new TextView(this);
         countView.setText(getString(R.string.total_items, count));
-        countView.setTextSize(14);
+        countView.setTextSize(TypedValue.COMPLEX_UNIT_PX, UiScale.fromSp(14));
         countView.setTextColor(getResources().getColor(R.color.text_muted));
         countView.setGravity(Gravity.CENTER_VERTICAL);
         LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(0,
                 LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
         countView.setLayoutParams(cp);
-        countView.setPadding(16, 0, 0, 0);
+        countView.setPadding(UiScale.fromDp(16), 0, 0, 0);
         bar.addView(countView);
         LinearLayout.LayoutParams barLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT);
-        barLp.bottomMargin = (int) (ViewRules.GRID_GAP_DP
-                * getResources().getDisplayMetrics().density);
+        barLp.bottomMargin = UiScale.fromDp(ViewRules.GRID_GAP_DP);
         contentList.addView(bar, barLp);
     }
 
@@ -956,12 +953,13 @@ public final class MainActivity extends Activity {
         TextView b = new TextView(this);
         b.setText(text);
         b.setTag("bar:" + text);
-        b.setTextSize(14);
+        b.setTextSize(TypedValue.COMPLEX_UNIT_PX, UiScale.fromSp(14));
         b.setTextColor(getResources().getColor(R.color.web_text));
-        b.setPadding(20, 10, 20, 10);
+        b.setPadding(UiScale.fromDp(20), UiScale.fromDp(10),
+                UiScale.fromDp(20), UiScale.fromDp(10));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        lp.rightMargin = 12;
+        lp.rightMargin = UiScale.fromDp(12);
         b.setLayoutParams(lp);
         attachRemoteFocus(b, click);
         parent.addView(b);
@@ -984,29 +982,29 @@ public final class MainActivity extends Activity {
         LinearLayout panel = new LinearLayout(this);
         panel.setOrientation(LinearLayout.VERTICAL);
         panel.setBackgroundColor(0xFF232323);
-        panel.setPadding(20, 16, 20, 12);
+        panel.setPadding(UiScale.fromDp(20), UiScale.fromDp(16),
+                UiScale.fromDp(20), UiScale.fromDp(12));
 
         List<FilterEngine.Group> groups =
                 FilterEngine.groups(spec.kind, filterTags, unfiltered, currentYear());
         if (groups.isEmpty()) {
             TextView hint = new TextView(this);
             hint.setText("正在读取可用筛选条件…");
-            hint.setTextSize(14);
+            hint.setTextSize(TypedValue.COMPLEX_UNIT_PX, UiScale.fromSp(14));
             hint.setTextColor(getResources().getColor(R.color.text_muted));
             panel.addView(hint);
         }
-        float density = getResources().getDisplayMetrics().density;
         for (int i = 0; i < groups.size(); i++) {
             final FilterEngine.Group g = groups.get(i);
             LinearLayout line = new LinearLayout(this);
             line.setOrientation(LinearLayout.HORIZONTAL);
-            line.setPadding(0, 6, 0, 6);
+            line.setPadding(0, UiScale.fromDp(6), 0, UiScale.fromDp(6));
 
             TextView label = new TextView(this);
             label.setText(g.label);
-            label.setTextSize(14);
+            label.setTextSize(TypedValue.COMPLEX_UNIT_PX, UiScale.fromSp(14));
             label.setTextColor(getResources().getColor(R.color.text_muted));
-            label.setWidth((int) (130f * density));
+            label.setWidth(UiScale.fromDp(130));
             line.addView(label);
 
             HorizontalScrollView hsv = new HorizontalScrollView(this);
@@ -1026,10 +1024,11 @@ public final class MainActivity extends Activity {
                 TextView b = new TextView(this);
                 b.setText(active ? "✓ " + value : value);
                 b.setTag(g.id + ":" + value);
-                b.setTextSize(14);
+                b.setTextSize(TypedValue.COMPLEX_UNIT_PX, UiScale.fromSp(14));
                 b.setTextColor(getResources().getColor(
                         active ? R.color.web_blue : R.color.web_text));
-                b.setPadding(16, 8, 16, 8);
+                b.setPadding(UiScale.fromDp(16), UiScale.fromDp(8),
+                        UiScale.fromDp(16), UiScale.fromDp(8));
                 attachRemoteFocus(b, new View.OnClickListener() {
                     public void onClick(View v) {
                         filterSelection.put(g.id, value);
@@ -1052,7 +1051,7 @@ public final class MainActivity extends Activity {
 
         LinearLayout footer = new LinearLayout(this);
         footer.setOrientation(LinearLayout.HORIZONTAL);
-        footer.setPadding(0, 10, 0, 2);
+        footer.setPadding(0, UiScale.fromDp(10), 0, UiScale.fromDp(2));
         List<View> footerViews = new ArrayList<View>();
         footerViews.add(addFilterButton(footer, "清空筛选", new View.OnClickListener() {
             public void onClick(View v) {
@@ -1074,7 +1073,7 @@ public final class MainActivity extends Activity {
         ScrollView scroll = new ScrollView(this);
         scroll.addView(panel);
         filterDialogRoot = scroll;
-        AlertDialog.Builder builder = new AlertDialog.Builder(this);
+        AlertDialog.Builder builder = new AlertDialog.Builder(UiScale.dialogContext(this));
         builder.setTitle("筛选 · " + titleOf(currentCategory));
         builder.setView(scroll);
         filterDialog = builder.create();
@@ -1089,10 +1088,10 @@ public final class MainActivity extends Activity {
             }
         });
         filterDialog.show();
-        android.view.Window w = filterDialog.getWindow();
-        if (w != null) {
-            w.setLayout((int) (contentWidthDp() * density) - 32, (int) (560f * density));
-        }
+        UiScale.wrapDialog(filterDialog);
+        scroll.setLayoutParams(new FrameLayout.LayoutParams(
+                UiScale.fromDp(contentWidthDp()) - UiScale.fromDp(16),
+                UiScale.DESIGN_HEIGHT * 3 / 4, Gravity.CENTER));
         if (!filterRowFirstViews.isEmpty()) {
             filterRowFirstViews.get(0).requestFocus();
         }
@@ -1149,7 +1148,7 @@ public final class MainActivity extends Activity {
             items[i] = fields[i] + (fields[i].equals(effectiveSortField(spec)) ? " ✓" : "");
         }
         items[fields.length] = sortAscending ? "切换为降序 ↓" : "切换为升序 ↑";
-        new AlertDialog.Builder(this)
+        AlertDialog dialog = new AlertDialog.Builder(UiScale.dialogContext(this))
                 .setTitle("排序")
                 .setItems(items, new DialogInterface.OnClickListener() {
                     public void onClick(DialogInterface d, int which) {
@@ -1163,6 +1162,7 @@ public final class MainActivity extends Activity {
                 })
                 .setNegativeButton("取消", null)
                 .show();
+        UiScale.wrapDialog(dialog);
     }
 
     /** 布局下拉：视图模式按类型给定（直播多「列表」），列数可自动或用户指定，均持久化。 */
@@ -1193,7 +1193,7 @@ public final class MainActivity extends Activity {
             kinds.add(Integer.valueOf(2));
             values.add(Integer.valueOf(c));
         }
-        new AlertDialog.Builder(this)
+        AlertDialog dialog = new AlertDialog.Builder(UiScale.dialogContext(this))
                 .setTitle("布局")
                 .setItems(labels.toArray(new String[labels.size()]),
                         new DialogInterface.OnClickListener() {
@@ -1209,6 +1209,7 @@ public final class MainActivity extends Activity {
                         })
                 .setNegativeButton("取消", null)
                 .show();
+        UiScale.wrapDialog(dialog);
     }
 
     // ---------------- 媒体库行（拼接海报） ----------------
@@ -1221,10 +1222,11 @@ public final class MainActivity extends Activity {
             // mdb/list 失败时也不伪造一个「媒体库」卡，给可点的重试提示即可
             TextView hint = new TextView(this);
             hint.setText("媒体库列表加载失败，点击重试");
-            hint.setTextSize(16);
+            hint.setTextSize(TypedValue.COMPLEX_UNIT_PX, UiScale.fromSp(16));
             hint.setTextColor(getResources().getColor(R.color.text_muted));
             hint.setBackgroundResource(R.drawable.filter_btn_selector);
-            hint.setPadding(16, 48, 16, 48);
+            hint.setPadding(UiScale.fromDp(16), UiScale.fromDp(48),
+                    UiScale.fromDp(16), UiScale.fromDp(48));
             hint.setFocusable(true);
             hint.setClickable(true);
             hint.setOnClickListener(new View.OnClickListener() {
@@ -1236,7 +1238,7 @@ public final class MainActivity extends Activity {
             row.addView(hint);
         } else {
             // 网页端：每个媒体库一张四宫格拼图卡，新增库即时出现在这里
-            int gap = (int) (ViewRules.GRID_GAP_DP * getResources().getDisplayMetrics().density);
+            int gap = UiScale.fromDp(ViewRules.GRID_GAP_DP);
             for (int i = 0; i < libraries.size(); i++) {
                 Library lib = libraries.get(i);
                 View card = buildLibraryCard(lib, "lib:" + lib.guid);
@@ -1286,11 +1288,10 @@ public final class MainActivity extends Activity {
         HorizontalScrollView hsv = new HorizontalScrollView(this);
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
-        float density = getResources().getDisplayMetrics().density;
-        int gap = (int) (ViewRules.GRID_GAP_DP * density);
+        int gap = UiScale.fromDp(ViewRules.GRID_GAP_DP);
         // 进度条宽度 = 卡片宽度 - 左右各 8dp 内边距
         int maxPx = Math.max(1, getResources().getDimensionPixelSize(R.dimen.continue_w)
-                - (int) (16f * density));
+                - UiScale.fromDp(16));
         for (int i = 0; i < cont.size(); i++) {
             final MediaItem item = cont.get(i);
             View card = LayoutInflater.from(this).inflate(R.layout.card_continue, contentList, false);
@@ -1332,7 +1333,7 @@ public final class MainActivity extends Activity {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         // 与横版行共用同一套间距常量（GRID_GAP_DP），竖版海报不再紧贴
-        int gap = (int) (ViewRules.GRID_GAP_DP * getResources().getDisplayMetrics().density);
+        int gap = UiScale.fromDp(ViewRules.GRID_GAP_DP);
         for (int i = 0; i < items.size(); i++) {
             View card = buildPosterCard(items.get(i));
             LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) card.getLayoutParams();
@@ -1350,15 +1351,13 @@ public final class MainActivity extends Activity {
         // 列数按屏幕可用宽度（或用户指定）确定，再把宽度均分给每列，让整行铺满
         int view = savedView();
         int columns = ViewRules.columnsFor(contentWidthDp(), view, savedColumns());
-        android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
-        float density = dm.density > 0 ? dm.density : 1f;
         // 列间与行间用同一个留白值，避免卡片上下贴在一起
-        int gap = (int) (ViewRules.GRID_GAP_DP * density);
+        int gap = UiScale.fromDp(ViewRules.GRID_GAP_DP);
         int available = contentList.getWidth()
                 - contentList.getPaddingLeft() - contentList.getPaddingRight();
         if (available <= 0) {
-            available = dm.widthPixels - (officialRenderer != null
-                    ? officialRenderer.s(160) : (int) (200f * density))
+            available = UiScale.DESIGN_WIDTH - (officialRenderer != null
+                    ? officialRenderer.s(160) : UiScale.fromDp(200))
                     - contentList.getPaddingLeft() - contentList.getPaddingRight();
         }
         int cardW = ViewRules.cardWidthPx(available, columns, gap);
@@ -1521,15 +1520,14 @@ public final class MainActivity extends Activity {
 
     /** 横幅海报视图（16:9 横卡），仅影视类页面的布局下拉里出现。 */
     private View buildHorizontalCard(final MediaItem item, int widthPx) {
-        float d = getResources().getDisplayMetrics().density;
-        int w = widthPx > 0 ? widthPx : (int) (320f * d);
-        int pad = (int) (8f * d);
+        int w = widthPx > 0 ? widthPx : UiScale.fromDp(320);
+        int pad = UiScale.fromDp(8);
         int imgW = Math.max(1, w - 2 * pad);
         int h = (int) (imgW * 9f / 16f);
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
         card.setBackgroundResource(R.drawable.poster_card_selector);
-        card.setPadding(8, 8, 8, 8);
+        card.setPadding(pad, pad, pad, pad);
         card.setFocusable(true);
         card.setClickable(true);
         ImageView img = new ImageView(this);
@@ -1548,13 +1546,13 @@ public final class MainActivity extends Activity {
                 LinearLayout.LayoutParams.MATCH_PARENT, h));
         TextView title = new TextView(this);
         title.setText(item.title);
-        title.setTextSize(16);
+        title.setTextSize(TypedValue.COMPLEX_UNIT_PX, UiScale.fromSp(16));
         title.setSingleLine(true);
         title.setTextColor(getResources().getColor(R.color.text));
         card.addView(title);
         TextView sub = new TextView(this);
         sub.setText(posterSubtitle(item));
-        sub.setTextSize(13);
+        sub.setTextSize(TypedValue.COMPLEX_UNIT_PX, UiScale.fromSp(13));
         sub.setTextColor(getResources().getColor(R.color.text_muted));
         card.addView(sub);
         card.setOnClickListener(new View.OnClickListener() {
@@ -1568,37 +1566,38 @@ public final class MainActivity extends Activity {
 
     /** 列表视图（直播页「海报墙 / 列表」切换后的单行条目）。 */
     private View buildListRow(final MediaItem item) {
-        float d = getResources().getDisplayMetrics().density;
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setLayoutParams(new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT));
         row.setBackgroundResource(R.drawable.poster_card_selector);
-        row.setPadding(12, 8, 12, 8);
+        row.setPadding(UiScale.fromDp(12), UiScale.fromDp(8),
+                UiScale.fromDp(12), UiScale.fromDp(8));
         row.setFocusable(true);
         row.setClickable(true);
         ImageView img = new ImageView(this);
-        img.setLayoutParams(new LinearLayout.LayoutParams((int) (96f * d), (int) (54f * d)));
+        img.setLayoutParams(new LinearLayout.LayoutParams(
+                UiScale.fromDp(96), UiScale.fromDp(54)));
         // 直播台标多为宽幅图片，适配显示完整台标而不是裁掉上下
         img.setScaleType(ImageView.ScaleType.FIT_CENTER);
         img.setBackgroundColor(0xFF1A1A1A);
         img.setContentDescription("完整台标");
         imageLoader.load(api.imageUrl(cfg, item.posterPath, 240), img, api.authorizationHeader(cfg));
-        int thumbW = (int) (96f * d);
-        int thumbH = (int) (54f * d);
+        int thumbW = UiScale.fromDp(96);
+        int thumbH = UiScale.fromDp(54);
         row.addView(wrapWithBadges(img, item, thumbW, thumbH));
         LinearLayout text = new LinearLayout(this);
         text.setOrientation(LinearLayout.VERTICAL);
-        text.setPadding((int) (16f * d), 0, 0, 0);
+        text.setPadding(UiScale.fromDp(16), 0, 0, 0);
         TextView title = new TextView(this);
         title.setText(item.title);
-        title.setTextSize(17);
+        title.setTextSize(TypedValue.COMPLEX_UNIT_PX, UiScale.fromSp(17));
         title.setTextColor(getResources().getColor(R.color.text));
         text.addView(title);
         TextView sub = new TextView(this);
         sub.setText(posterSubtitle(item));
-        sub.setTextSize(13);
+        sub.setTextSize(TypedValue.COMPLEX_UNIT_PX, UiScale.fromSp(13));
         sub.setTextColor(getResources().getColor(R.color.text_muted));
         text.addView(sub);
         row.addView(text, new LinearLayout.LayoutParams(0,
@@ -1619,24 +1618,13 @@ public final class MainActivity extends Activity {
             return;
         }
         List<String> badges = QualityBadges.from(item.resolutions);
-        float d = getResources().getDisplayMetrics().density;
         for (int i = 0; i < badges.size(); i++) {
             String label = badges.get(i);
-            TextView b = new TextView(this);
-            b.setText(label);
-            b.setTextSize(11);
-            boolean inverted = QualityBadges.inverted(label);
-            android.graphics.drawable.GradientDrawable gd =
-                    new android.graphics.drawable.GradientDrawable();
-            gd.setColor(inverted ? 0xFFF5F5F5 : 0xDD101010);
-            gd.setCornerRadius(4f * d);
-            b.setBackground(gd);
-            b.setTextColor(inverted ? 0xFF101010 : 0xFFF5F5F5);
-            b.setPadding((int) (7f * d), (int) (2f * d), (int) (7f * d), (int) (2f * d));
+            TextView b = Ui.qualityBadge(this, label);
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.WRAP_CONTENT,
                     LinearLayout.LayoutParams.WRAP_CONTENT);
-            lp.leftMargin = i > 0 ? (int) (5f * d) : 0;
+            lp.leftMargin = i > 0 ? UiScale.fromDp(5) : 0;
             box.addView(b, lp);
         }
         box.setVisibility(badges.isEmpty() ? View.GONE : View.VISIBLE);
@@ -1655,7 +1643,7 @@ public final class MainActivity extends Activity {
                 FrameLayout.LayoutParams.WRAP_CONTENT,
                 FrameLayout.LayoutParams.WRAP_CONTENT);
         lp.gravity = Gravity.BOTTOM | Gravity.RIGHT;
-        lp.bottomMargin = (int) (6f * getResources().getDisplayMetrics().density);
+        lp.bottomMargin = UiScale.fromDp(6);
         lp.rightMargin = lp.bottomMargin;
         box.addView(badges, lp);
         addQualityBadges(badges, item);
@@ -1681,8 +1669,7 @@ public final class MainActivity extends Activity {
         View card = LayoutInflater.from(this).inflate(R.layout.card_poster, contentList, false);
         if (widthPx > 0) {
             // 卡片有 8dp 内边距，海报实际宽度要扣掉；否则 2:3 比例偏大导致轻微裁切
-            float d = getResources().getDisplayMetrics().density;
-            int imgW = Math.max(1, widthPx - (int) (16f * d));
+            int imgW = Math.max(1, widthPx - UiScale.fromDp(16));
             View frame = (View) ((ImageView) card.findViewById(R.id.card_image)).getParent();
             ViewGroup.LayoutParams fp = frame.getLayoutParams();
             fp.height = (int) (imgW * 3f / 2f);
@@ -1729,7 +1716,6 @@ public final class MainActivity extends Activity {
         if (!(img.getParent() instanceof FrameLayout)) {
             return;
         }
-        float d = getResources().getDisplayMetrics().density;
         ImageView mark = new ImageView(this);
         mark.setImageResource(R.drawable.ic_watched_filled);
         mark.setColorFilter(0xFF15171A);
@@ -1739,20 +1725,20 @@ public final class MainActivity extends Activity {
         gd.setShape(android.graphics.drawable.GradientDrawable.OVAL);
         gd.setColor(0xE6FFFFFF);
         mark.setBackground(gd);
-        int size = (int) (22f * d);
+        int size = UiScale.fromDp(22);
         FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(size, size);
         lp.gravity = Gravity.BOTTOM | Gravity.LEFT;
-        lp.leftMargin = (int) (6f * d);
-        lp.bottomMargin = (int) (6f * d);
+        lp.leftMargin = UiScale.fromDp(6);
+        lp.bottomMargin = UiScale.fromDp(6);
         ((FrameLayout) img.getParent()).addView(mark, lp);
     }
 
     private View buildEmptyView() {
         TextView t = new TextView(this);
         t.setText(R.string.no_data);
-        t.setTextSize(20);
+        t.setTextSize(TypedValue.COMPLEX_UNIT_PX, UiScale.fromSp(20));
         t.setTextColor(getResources().getColor(R.color.text_muted));
-        t.setPadding(0, 80, 0, 80);
+        t.setPadding(0, UiScale.fromDp(80), 0, UiScale.fromDp(80));
         return t;
     }
 
@@ -1803,8 +1789,9 @@ public final class MainActivity extends Activity {
             final String tab = tabs[i];
             TextView t = new TextView(this);
             t.setText(tab);
-            t.setTextSize(17);
-            t.setPadding(18, 10, 18, 10);
+            t.setTextSize(TypedValue.COMPLEX_UNIT_PX, UiScale.fromSp(17));
+            t.setPadding(UiScale.fromDp(18), UiScale.fromDp(10),
+                    UiScale.fromDp(18), UiScale.fromDp(10));
             boolean active = tab.equals(favoriteTab);
             t.setTextColor(getResources().getColor(active ? R.color.web_blue : R.color.text_muted));
             t.setFocusable(true);
@@ -1835,9 +1822,9 @@ public final class MainActivity extends Activity {
         contentList.removeAllViews();
         TextView t = new TextView(this);
         t.setText(msg);
-        t.setTextSize(20);
+        t.setTextSize(TypedValue.COMPLEX_UNIT_PX, UiScale.fromSp(20));
         t.setTextColor(getResources().getColor(R.color.accent));
-        t.setPadding(0, 100, 0, 0);
+        t.setPadding(0, UiScale.fromDp(100), 0, 0);
         contentList.addView(t);
     }
 
@@ -1848,9 +1835,9 @@ public final class MainActivity extends Activity {
         contentList.removeAllViews();
         TextView t = new TextView(this);
         t.setText(msg);
-        t.setTextSize(20);
+        t.setTextSize(TypedValue.COMPLEX_UNIT_PX, UiScale.fromSp(20));
         t.setTextColor(getResources().getColor(R.color.danger));
-        t.setPadding(0, 100, 0, 0);
+        t.setPadding(0, UiScale.fromDp(100), 0, 0);
         contentList.addView(t);
     }
 
@@ -1859,13 +1846,14 @@ public final class MainActivity extends Activity {
     private void showSearchDialog() {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
-        box.setPadding(32, 24, 32, 12);
+        box.setPadding(UiScale.fromDp(32), UiScale.fromDp(24),
+                UiScale.fromDp(32), UiScale.fromDp(12));
         final EditText input = new EditText(this);
         input.setHint(R.string.search_hint);
-        input.setTextSize(20);
+        input.setTextSize(TypedValue.COMPLEX_UNIT_PX, UiScale.fromSp(20));
         input.setSingleLine(true);
         box.addView(input);
-        new AlertDialog.Builder(this)
+        AlertDialog dialog = new AlertDialog.Builder(UiScale.dialogContext(this))
                 .setTitle(R.string.search_hint)
                 .setView(box)
                 .setPositiveButton("搜索", new DialogInterface.OnClickListener() {
@@ -1876,6 +1864,7 @@ public final class MainActivity extends Activity {
                 })
                 .setNegativeButton("取消", null)
                 .show();
+        UiScale.wrapDialog(dialog);
     }
 
     private void showSearchResults(String query) {

@@ -4,7 +4,6 @@ import com.juying.medianest.app.R;
 
 import com.juying.medianest.app.App;
 
-import android.app.Activity;
 import android.content.Intent;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
@@ -41,7 +40,7 @@ import com.juying.medianest.domain.usecase.MediaUseCases;
  * 登录走 MediaUseCases.verify(cfg)（即 FnNasApi.login + server/info），成功写回 ConfigRepository
  * 并跳回首页；失败按 FnException.userMessage() 提示（密码错误 / 签名错误等）。
  */
-public final class OfficialLoginActivity extends Activity {
+public final class OfficialLoginActivity extends ScaledActivity {
 
     private static final int COLOR_BG = 0xFF15171A;
     private static final int COLOR_TEXT = 0xFFFFFFFF;
@@ -55,7 +54,6 @@ public final class OfficialLoginActivity extends Activity {
     private static final int COLOR_INPUT_FOCUS = 0xFF33353B;
     private static final int COLOR_FOCUS_BORDER = 0xFFFFFFFF;
 
-    private float scale;
     private Typeface icons;
     private ConfigRepository store;
     private ConfigCodec.ConfigBundle bundle;
@@ -82,7 +80,6 @@ public final class OfficialLoginActivity extends Activity {
 
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        scale = Math.max(0.1f, getResources().getDisplayMetrics().widthPixels / 1920f);
         icons = Typeface.createFromAsset(getAssets(), "official_icons.ttf");
         store = App.from(this).config();
         bundle = store.load();
@@ -121,8 +118,8 @@ public final class OfficialLoginActivity extends Activity {
         loadWebAuthConfig();
     }
 
-    private int s(int v) { return Math.round(v * scale); }
-    private float sf(int v) { return v * scale; }
+    private int s(int v) { return v; }
+    private float sf(int v) { return v; }
 
     private View build() {
         FrameLayout root = new FrameLayout(this);

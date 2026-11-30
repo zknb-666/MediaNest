@@ -4,7 +4,6 @@ import com.juying.medianest.app.R;
 
 import com.juying.medianest.app.App;
 
-import android.app.Activity;
 import android.content.Intent;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
@@ -38,7 +37,7 @@ import java.util.List;
  * 用户列表为客户端本地存储（SharedPreferences fntv_accounts），
  * 每项为完整 ServerConfig JSON。
  */
-public final class OfficialAccountActivity extends Activity {
+public final class OfficialAccountActivity extends ScaledActivity {
 
     private static final int COLOR_TEXT = 0xFFFFFFFF;
     private static final int COLOR_SUB = 0xFF9A9B9E;
@@ -60,7 +59,6 @@ public final class OfficialAccountActivity extends Activity {
     private static final int FOCUS_DX = -16;
     private static final int FOCUS_DY = -22;
 
-    private float scale;
     private Typeface icons;
     private ConfigRepository store;
     private AccountRepository accountStore;
@@ -75,7 +73,6 @@ public final class OfficialAccountActivity extends Activity {
 
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        scale = Math.max(0.1f, getResources().getDisplayMetrics().widthPixels / 1920f);
         icons = Typeface.createFromAsset(getAssets(), "official_icons.ttf");
         store = App.from(this).config();
         accountStore = App.from(this).accounts();
@@ -93,8 +90,8 @@ public final class OfficialAccountActivity extends Activity {
         }
     }
 
-    private int s(int v) { return Math.round(v * scale); }
-    private float sf(int v) { return v * scale; }
+    private int s(int v) { return v; }
+    private float sf(int v) { return v; }
 
     private void ensureCurrentInAccounts() {
         if (cfg == null || cfg.username.length() == 0) return;

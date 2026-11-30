@@ -62,7 +62,6 @@ final class OfficialHomeRenderer {
     private final LinearLayout contentList;
     private final ScrollView contentScroll;
     private final ImageLoader imageLoader;
-    private final float scale;
     private final Handler clockHandler = new Handler();
     private final TextView clock;
     private boolean clockRunning;
@@ -88,18 +87,16 @@ final class OfficialHomeRenderer {
         this.contentList = contentList;
         this.contentScroll = contentScroll;
         this.imageLoader = imageLoader;
-        int width = activity.getResources().getDisplayMetrics().widthPixels;
-        this.scale = Math.max(0.1f, width / 1920f);
         this.clock = (TextView) activity.findViewById(R.id.official_clock);
         configureChrome();
     }
 
     int s(int designPx) {
-        return Math.round(designPx * scale);
+        return designPx;
     }
 
     private float sf(int designPx) {
-        return designPx * scale;
+        return designPx;
     }
 
     void onResume() {
@@ -485,7 +482,7 @@ final class OfficialHomeRenderer {
 
     /** 官方 dialog_play_list_menu：504×565、标题 32 + 6 个 28sp 菜单项。 */
     private void showPlayListMenu(final MediaItem item, final ServerConfig cfg, final MediaUseCases api) {
-        final Dialog dialog = new Dialog(activity,
+        final Dialog dialog = new Dialog(UiScale.dialogContext(activity),
                 android.R.style.Theme_Translucent_NoTitleBar_Fullscreen);
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
         FrameLayout root = new FrameLayout(activity);
@@ -588,6 +585,7 @@ final class OfficialHomeRenderer {
         dialog.setContentView(root);
         dialog.setCancelable(true);
         dialog.show();
+        UiScale.wrapDialog(dialog);
         if (panel.getChildCount() > 1) {
             panel.getChildAt(1).requestFocus();
         }

@@ -15,7 +15,7 @@
         <!-- 顶部大图背景 + 返回 -->
         <FrameLayout
             android:layout_width="match_parent"
-            android:layout_height="360dp">
+            android:layout_height="720px">
 
             <ImageView
                 android:id="@+id/detail_backdrop"
@@ -31,13 +31,13 @@
 
             <ImageButton
                 android:id="@+id/detail_back"
-                android:layout_width="56dp"
-                android:layout_height="56dp"
-                android:layout_margin="20dp"
+                android:layout_width="112px"
+                android:layout_height="112px"
+                android:layout_margin="40px"
                 android:background="@drawable/circle_btn_selector"
                 android:src="@drawable/ic_back"
                 android:scaleType="centerInside"
-                android:padding="14dp"
+                android:padding="28px"
                 android:contentDescription="返回" />
         </FrameLayout>
 
@@ -46,102 +46,102 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:orientation="horizontal"
-            android:paddingLeft="40dp"
-            android:paddingRight="40dp"
-            android:paddingBottom="16dp">
+            android:paddingLeft="80px"
+            android:paddingRight="80px"
+            android:paddingBottom="32px">
 
             <ImageView
                 android:id="@+id/detail_poster"
-                android:layout_width="200dp"
-                android:layout_height="300dp"
+                android:layout_width="400px"
+                android:layout_height="600px"
                 android:scaleType="centerCrop"
                 android:src="@drawable/poster_normal"
                 android:background="@drawable/poster_card_selector" />
 
             <LinearLayout
-                android:layout_width="0dp"
+                android:layout_width="0px"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
                 android:orientation="vertical"
-                android:paddingLeft="32dp"
-                android:paddingTop="8dp">
+                android:paddingLeft="64px"
+                android:paddingTop="16px">
 
                 <TextView
                     android:id="@+id/detail_title"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:textColor="@color/text"
-                    android:textSize="42sp"
+                    android:textSize="84px"
                     android:textStyle="bold" />
 
                 <TextView
                     android:id="@+id/detail_meta"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="10dp"
+                    android:layout_marginTop="20px"
                     android:textColor="@color/text_muted"
-                    android:textSize="18sp" />
+                    android:textSize="36px" />
 
                 <TextView
                     android:id="@+id/detail_rating"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="10dp"
+                    android:layout_marginTop="20px"
                     android:textColor="#FFF5C542"
-                    android:textSize="20sp"
+                    android:textSize="40px"
                     android:textStyle="bold" />
 
                 <LinearLayout
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="28dp"
+                    android:layout_marginTop="56px"
                     android:orientation="horizontal">
 
                     <Button
                         android:id="@+id/detail_play"
                         android:layout_width="wrap_content"
-                        android:layout_height="64dp"
+                        android:layout_height="128px"
                         android:background="@drawable/primary_btn_selector"
                         android:drawableLeft="@drawable/ic_play"
-                        android:drawablePadding="12dp"
-                        android:paddingLeft="32dp"
-                        android:paddingRight="32dp"
+                        android:drawablePadding="24px"
+                        android:paddingLeft="64px"
+                        android:paddingRight="64px"
                         android:text="@string/continue_play"
                         android:textColor="#FFFFFFFF"
-                        android:textSize="20sp"
+                        android:textSize="40px"
                         android:textStyle="bold" />
 
                     <ImageButton
                         android:id="@+id/detail_favorite"
-                        android:layout_width="64dp"
-                        android:layout_height="64dp"
-                        android:layout_marginLeft="16dp"
+                        android:layout_width="128px"
+                        android:layout_height="128px"
+                        android:layout_marginLeft="32px"
                         android:background="@drawable/circle_btn_selector"
                         android:src="@drawable/ic_favorite"
                         android:scaleType="centerInside"
-                        android:padding="16dp"
+                        android:padding="32px"
                         android:contentDescription="收藏" />
 
                     <ImageButton
                         android:id="@+id/detail_watched"
-                        android:layout_width="64dp"
-                        android:layout_height="64dp"
-                        android:layout_marginLeft="16dp"
+                        android:layout_width="128px"
+                        android:layout_height="128px"
+                        android:layout_marginLeft="32px"
                         android:background="@drawable/circle_btn_selector"
                         android:src="@drawable/ic_watched"
                         android:scaleType="centerInside"
-                        android:padding="16dp"
+                        android:padding="32px"
                         android:contentDescription="已看" />
 
                     <ImageButton
                         android:id="@+id/detail_more"
-                        android:layout_width="64dp"
-                        android:layout_height="64dp"
-                        android:layout_marginLeft="16dp"
+                        android:layout_width="128px"
+                        android:layout_height="128px"
+                        android:layout_marginLeft="32px"
                         android:background="@drawable/circle_btn_selector"
                         android:src="@drawable/ic_more"
                         android:scaleType="centerInside"
-                        android:padding="16dp"
+                        android:padding="32px"
                         android:contentDescription="更多" />
                 </LinearLayout>
             </LinearLayout>
@@ -152,14 +152,14 @@
             android:id="@+id/detail_overview"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="16dp"
-            android:paddingLeft="40dp"
-            android:paddingRight="40dp"
+            android:layout_marginTop="32px"
+            android:paddingLeft="80px"
+            android:paddingRight="80px"
             android:maxLines="4"
             android:ellipsize="end"
             android:textColor="@color/text_muted"
-            android:textSize="16sp"
-            android:lineSpacingExtra="4dp" />
+            android:textSize="32px"
+            android:lineSpacingExtra="8px" />
 
         <!-- 剧集区（TV 时显示） -->
         <LinearLayout
@@ -167,8 +167,8 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:orientation="vertical"
-            android:paddingLeft="40dp"
-            android:paddingRight="40dp"
+            android:paddingLeft="80px"
+            android:paddingRight="80px"
             android:visibility="gone">
 
             <TextView
@@ -176,14 +176,14 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:background="@drawable/circle_btn"
-                android:padding="10dp"
+                android:padding="20px"
                 android:textColor="@color/text"
-                android:textSize="16sp" />
+                android:textSize="32px" />
 
             <HorizontalScrollView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="12dp"
+                android:layout_marginTop="24px"
                 android:scrollbars="none">
                 <LinearLayout
                     android:id="@+id/detail_episodes"

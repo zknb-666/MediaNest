@@ -7,7 +7,7 @@
     android:background="@drawable/poster_card_selector"
     android:focusable="true"
     android:clickable="true"
-    android:padding="8dp">
+    android:padding="16px">
 
     <FrameLayout
         android:layout_width="match_parent"
@@ -22,12 +22,12 @@
 
         <FrameLayout
             android:layout_width="match_parent"
-            android:layout_height="5dp"
+            android:layout_height="10px"
             android:layout_gravity="bottom"
             android:background="#66FFFFFF">
             <View
                 android:id="@+id/continue_progress"
-                android:layout_width="0dp"
+                android:layout_width="0px"
                 android:layout_height="match_parent"
                 android:background="@drawable/progress_fill" />
         </FrameLayout>
@@ -37,21 +37,21 @@
         android:id="@+id/continue_title"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="8dp"
+        android:layout_marginTop="16px"
         android:gravity="center_horizontal"
         android:maxLines="1"
         android:ellipsize="end"
         android:textColor="@color/text"
-        android:textSize="17sp" />
+        android:textSize="34px" />
 
     <TextView
         android:id="@+id/continue_subtitle"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="2dp"
+        android:layout_marginTop="4px"
         android:gravity="center_horizontal"
         android:maxLines="1"
         android:ellipsize="end"
         android:textColor="@color/text_muted"
-        android:textSize="13sp" />
+        android:textSize="26px" />
 </LinearLayout>

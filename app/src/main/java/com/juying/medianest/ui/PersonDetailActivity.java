@@ -5,7 +5,6 @@ import com.juying.medianest.app.R;
 import com.juying.medianest.app.App;
 import com.juying.medianest.core.util.L;
 
-import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
 import android.graphics.Typeface;
@@ -43,7 +42,7 @@ import java.util.Locale;
  * <p>人物接口：GET /person/{guid} 补简介与原名，POST /person/item/list 取作品；
  * NAS 的 person/item/list 不返回逐条职务，因此分节标题取入口带过来的 job。
  */
-public final class PersonDetailActivity extends Activity {
+public final class PersonDetailActivity extends ScaledActivity {
 
     private static final int C_TEXT = 0xFFFFFFFF;
     private static final int C_SUB = 0xCCFFFFFF;
@@ -292,7 +291,7 @@ public final class PersonDetailActivity extends Activity {
     // ---------------- 基础工具 ----------------
 
     private int px(int design) {
-        return Math.round(design * getResources().getDisplayMetrics().widthPixels / 1920f);
+        return design;
     }
 
     private TextView text(String value, int size, int color, boolean bold) {

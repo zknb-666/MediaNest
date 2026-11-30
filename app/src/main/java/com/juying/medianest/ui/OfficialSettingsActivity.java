@@ -5,7 +5,6 @@ import com.juying.medianest.app.R;
 import com.juying.medianest.app.App;
 import com.juying.medianest.core.util.L;
 
-import android.app.Activity;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.graphics.Canvas;
@@ -47,7 +46,7 @@ import java.util.Set;
  * 首选语言走 GET/POST /user/info 的 lan、audio_lan，卡片显示项走 /user/getData|setData 的
  * list:card:setting。进入页面时以服务端为准回读；服务端不可达则沿用本地值。
  */
-public final class OfficialSettingsActivity extends Activity {
+public final class OfficialSettingsActivity extends ScaledActivity {
 
     private static final String PREFS = "official_settings";
     /** 设置变更后置位，首页 onResume 据此重建卡片（如「已观看」标记）。 */
@@ -70,7 +69,6 @@ public final class OfficialSettingsActivity extends Activity {
     private static final int COLOR_MUTED = 0xFF8E8F92;
     private static final int COLOR_FOCUS_TEXT = 0xFF15171A;
 
-    private float scale;
     private Typeface icons;
     private SharedPreferences prefs;
     private ConfigRepository store;
@@ -89,7 +87,6 @@ public final class OfficialSettingsActivity extends Activity {
 
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        scale = Math.max(0.1f, getResources().getDisplayMetrics().widthPixels / 1920f);
         icons = Typeface.createFromAsset(getAssets(), "official_icons.ttf");
         prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
         store = App.from(this).config();
@@ -100,11 +97,11 @@ public final class OfficialSettingsActivity extends Activity {
     }
 
     private int s(int designPx) {
-        return Math.round(designPx * scale);
+        return designPx;
     }
 
     private float sf(int designPx) {
-        return designPx * scale;
+        return designPx;
     }
 
     private int newId() {

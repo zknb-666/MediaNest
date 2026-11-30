@@ -23,6 +23,7 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
+import android.util.TypedValue;
 import android.view.KeyEvent;
 import android.view.SurfaceHolder;
 import android.view.SurfaceView;
@@ -1172,6 +1173,7 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
         root.addView(panel, new FrameLayout.LayoutParams(650,
                 FrameLayout.LayoutParams.WRAP_CONTENT, android.view.Gravity.CENTER));
         d.show();
+        UiScale.wrapDialog(d);
         btn.requestFocus();
     }
 
@@ -1210,6 +1212,7 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
         root.addView(panel, new FrameLayout.LayoutParams(504,
                 FrameLayout.LayoutParams.WRAP_CONTENT, android.view.Gravity.CENTER));
         d.show();
+        UiScale.wrapDialog(d);
         btn.requestFocus();
         L.i("Osd", "directlink tip shown");
     }
@@ -1726,6 +1729,7 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
         boolean hadFocus = surface.isFocused();
         parent.removeView(surface);
         SurfaceView fresh = new SurfaceView(this);
+        fresh.setId(R.id.player_surface);
         FrameLayout.LayoutParams lp;
         if (oldLp instanceof FrameLayout.LayoutParams) {
             FrameLayout.LayoutParams old = (FrameLayout.LayoutParams) oldLp;
@@ -2504,7 +2508,7 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
         int to = Math.min(total, from + EPISODE_PAGE_SIZE);
         int pageCount = to - from;
         episodeGridColumns = Math.max(1, Math.min(EPISODE_COLUMNS, pageCount));
-        int availableWidth = getResources().getDisplayMetrics().widthPixels - 84;
+        int availableWidth = UiScale.DESIGN_WIDTH - UiScale.fromDp(42);
         int cellGap = 12;
         if (episodeGridColumns > 1) {
             int fittedGap = (availableWidth - 102 * episodeGridColumns)
@@ -2529,7 +2533,7 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
             final TextView cell = new TextView(this);
             int number = ep.episodeCount > 0 ? ep.episodeCount : i + 1;
             cell.setText(String.valueOf(number));
-            cell.setTextSize(26);
+            cell.setTextSize(TypedValue.COMPLEX_UNIT_PX, 26);
             cell.setGravity(android.view.Gravity.CENTER);
             cell.setFocusable(true);
             cell.setFocusableInTouchMode(true);
@@ -2614,12 +2618,12 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
             row.setClickable(true);
             final TextView icon = new TextView(this);
             icon.setText(icons[i]);
-            icon.setTextSize(24);
+            icon.setTextSize(TypedValue.COMPLEX_UNIT_PX, 24);
             icon.setGravity(android.view.Gravity.CENTER);
             row.addView(icon, new android.widget.LinearLayout.LayoutParams(40, 40));
             final TextView label = new TextView(this);
             label.setText(SET_GROUPS[i]);
-            label.setTextSize(22);
+            label.setTextSize(TypedValue.COMPLEX_UNIT_PX, 22);
             label.setIncludeFontPadding(false);
             label.setGravity(android.view.Gravity.CENTER_VERTICAL);
             row.addView(label, new android.widget.LinearLayout.LayoutParams(
@@ -2730,7 +2734,7 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
     private void addSettingTitle(String text, int topMargin) {
         TextView tv = new TextView(this);
         tv.setText(text);
-        tv.setTextSize(22);
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_PX, 22);
         tv.setTextColor(getResources().getColor(R.color.text));
         tv.setGravity(android.view.Gravity.TOP | android.view.Gravity.LEFT);
         android.widget.LinearLayout.LayoutParams lp =
@@ -2831,7 +2835,7 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
 
     /** 片头/片尾时长设置：按官方 204 对话框几何（800×579，居中）还原。 */
     private void showTrailerDialog(final boolean outro) {
-        final android.app.Dialog dialog = new android.app.Dialog(this);
+        final android.app.Dialog dialog = new android.app.Dialog(UiScale.dialogContext(this));
         dialog.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);
         final FrameLayout root = new FrameLayout(this);
         root.setBackground(pill(0xF2141414, 12));
@@ -2959,13 +2963,14 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
         });
         menuOpen = true;
         dialog.show();
+        UiScale.wrapDialog(dialog);
         custom.requestFocus();
     }
 
-    private TextView dialogText(String text, int sizeSp, int colorRes) {
+    private TextView dialogText(String text, int sizePx, int colorRes) {
         TextView v = new TextView(this);
         v.setText(text);
-        v.setTextSize(sizeSp);
+        v.setTextSize(TypedValue.COMPLEX_UNIT_PX, sizePx);
         v.setTextColor(getResources().getColor(colorRes));
         v.setSingleLine(false);
         return v;
@@ -3430,7 +3435,7 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
             TextView hint = new TextView(this);
             hint.setText("图像模式需解码器和显示设备同时支持。卡顿或色彩异常时，建议切换为较低规格。"
                     + "播放不支持的格式时，将自动转码并色调映射（需开启 GPU 加速）。");
-            hint.setTextSize(16);
+            hint.setTextSize(TypedValue.COMPLEX_UNIT_PX, 16);
             hint.setTextColor(getResources().getColor(R.color.text_muted));
             hint.setLineSpacing(0, 1.2f);
             advancedRight.addView(hint, new android.widget.LinearLayout.LayoutParams(
@@ -4285,7 +4290,7 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
 
     private android.app.Dialog newOsdDialog() {
         dismissOsdDialog();
-        android.app.Dialog d = new android.app.Dialog(this,
+        android.app.Dialog d = new android.app.Dialog(UiScale.dialogContext(this),
                 android.R.style.Theme_Translucent_NoTitleBar_Fullscreen);
         android.view.Window w = d.getWindow();
         if (w != null) {
@@ -4426,6 +4431,7 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
         addActionButton(buttons, "取消", 32, null);
 
         d.show();
+        UiScale.wrapDialog(d);
         search.requestFocus();
     }
 
@@ -4558,6 +4564,7 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
         });
 
         d.show();
+        UiScale.wrapDialog(d);
         langBtn.requestFocus();
         searchSubtitlesInto(listBox, stateBox);
     }
@@ -4911,6 +4918,7 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
         });
 
         d.show();
+        UiScale.wrapDialog(d);
         loadNasDirectory(listBox, pathLabel, null);
     }
 
@@ -5269,6 +5277,7 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
         panel.addView(dialogButton("取消", null), clp);
 
         d.show();
+        UiScale.wrapDialog(d);
         del.requestFocus();
     }
 
@@ -5465,7 +5474,7 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
 
         final TextView text = new TextView(this);
         text.setText(label);
-        text.setTextSize(22);
+        text.setTextSize(TypedValue.COMPLEX_UNIT_PX, 22);
         text.setIncludeFontPadding(false);
         text.setPadding(optionGap ? 29 : 0, 0, 0, 0);
         text.setTextColor(getResources().getColor(
@@ -5479,7 +5488,7 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
         if (detail != null) {
             detailView = new TextView(this);
             detailView.setText(detail);
-            detailView.setTextSize(22);
+            detailView.setTextSize(TypedValue.COMPLEX_UNIT_PX, 22);
             detailView.setSingleLine(true);
             detailView.setTextColor(getResources().getColor(R.color.text_muted));
             detailView.setPadding(0, 0, 0, 0);
@@ -6298,6 +6307,7 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
         });
         menuOpen = true;
         dialog.show();
+        UiScale.wrapDialog(dialog);
     }
 
     // ------------------------------------------------------------------
@@ -6466,7 +6476,7 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
         }
         L.i("Osd", "quality-menu usable=" + nasQualities.size()
                 + " items=" + labels.size() + " values=" + joinCsv(values));
-        showMenu(new AlertDialog.Builder(this)
+        showMenu(new AlertDialog.Builder(UiScale.dialogContext(this))
                 .setTitle("清晰度 · 当前 " + qualityLabel + " · 本机可选 " + nasQualities.size() + " 档")
                 .setItems(labels.toArray(new String[labels.size()]),
                         new DialogInterface.OnClickListener() {
@@ -6518,7 +6528,7 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
             labels[i] = r.displayName()
                     + (r.guid.equals(currentRouteGuid) ? " ✓" : "");
         }
-        showMenu(new AlertDialog.Builder(this)
+        showMenu(new AlertDialog.Builder(UiScale.dialogContext(this))
                 .setTitle("线路选择 · 当前 " + (routeLabel.length() > 0 ? routeLabel : "自动")
                         + " · NAS 共 " + nasRoutes.size() + " 条")
                 .setItems(labels, new DialogInterface.OnClickListener() {
@@ -7006,7 +7016,7 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
                         }
                         L.i("Osd", "subtitle-menu nas=" + tracks.size()
                                 + " current=" + (current.length() == 0 ? "off" : "on"));
-                        showMenu(new AlertDialog.Builder(PlayerActivity.this)
+                        showMenu(new AlertDialog.Builder(UiScale.dialogContext(PlayerActivity.this))
                                 .setTitle("字幕 · 来自 NAS" + (tracks.isEmpty() ? "（暂无轨道）" : ""))
                                 .setItems(labels.toArray(new String[labels.size()]),
                                         new DialogInterface.OnClickListener() {
@@ -7777,6 +7787,7 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
             }
         });
         d.show();
+        UiScale.wrapDialog(d);
         focusTarget.requestFocus();
     }
 
@@ -7879,7 +7890,7 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
             String name = ep.episodeCount > 0 ? "第 " + ep.episodeCount + " 集" : ep.displayTitle();
             labels[i] = (i == episodeAt ? "▶ " : "　 ") + name;
         }
-        showMenu(new AlertDialog.Builder(this)
+        showMenu(new AlertDialog.Builder(UiScale.dialogContext(this))
                 .setTitle("选集")
                 .setItems(labels, new DialogInterface.OnClickListener() {
                     public void onClick(DialogInterface d, int which) {
@@ -8014,7 +8025,7 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
                 // 预热的会话判死——这正是上一轮 19:15 误杀的直接原因。
                 if (legacyPlayer && elapsed < PREPARE_HARD_CAP_MS * 3
                         && (inFlight || idle < idleLimit)) {
-                    loading.setText("NAS 正在转码，等待首段就绪… " + (elapsed / 1000L) + "s");
+                    loading.setText("服务端正在转码" + (elapsed / 1000L) + "s");
                     L.i("Player", "prepare 超过 " + (elapsed / 1000L) + " 秒但 NAS 仍在出片"
                             + "（在途=" + (inFlight ? "1" : "0") + " 空闲=" + (idle / 1000L)
                             + "s），继续等待");
@@ -8032,7 +8043,7 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
                 return;
             }
             if (inFlight && st.waitingMs >= 1000L) {
-                loading.setText("NAS 正在转码，等待首段就绪… " + (elapsed / 1000L) + "s");
+                loading.setText("服务端正在转码" + (elapsed / 1000L) + "s");
                 L.i("Player", "prepare 等待中：首片请求在途 " + (st.waitingMs / 1000L)
                         + "s，累计 " + (elapsed / 1000L) + "s（NAS 转码预热）");
                 ui.postDelayed(this, PREPARE_STAGE_MS);
@@ -8469,7 +8480,7 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
 
     private void showOptions() {
         String[] opts = {"切换为 NAS 解码流", "重新加载播放方案", "重新检测设备能力", "返回片库"};
-        showMenu(new AlertDialog.Builder(this)
+        showMenu(new AlertDialog.Builder(UiScale.dialogContext(this))
                 .setTitle("播放设置")
                 .setItems(opts, new DialogInterface.OnClickListener() {
                     public void onClick(DialogInterface d, int which) {

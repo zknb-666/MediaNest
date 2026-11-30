@@ -4,7 +4,6 @@ import com.juying.medianest.app.R;
 
 import com.juying.medianest.app.App;
 
-import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
 import android.graphics.Canvas;
@@ -35,7 +34,7 @@ import com.juying.medianest.domain.repository.ConfigRepository;
  *
  * 连接后把服务器返回给「选择影视服务器」页，并立即进入账号登录。
  */
-public final class OfficialAddServerActivity extends Activity {
+public final class OfficialAddServerActivity extends ScaledActivity {
 
     private static final int COLOR_BG = 0xFF15171A;
     private static final int COLOR_TEXT = 0xFFFFFFFF;
@@ -43,7 +42,6 @@ public final class OfficialAddServerActivity extends Activity {
     private static final int COLOR_INPUT = 0xFF1B1D21;
     private static final int COLOR_INPUT_BORDER = 0xFF3A3B40;
 
-    private float scale;
     private ConfigRepository store;
     private ConfigCodec.ConfigBundle bundle;
     private EditText etHost;
@@ -56,14 +54,13 @@ public final class OfficialAddServerActivity extends Activity {
 
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        scale = Math.max(0.1f, getResources().getDisplayMetrics().widthPixels / 1920f);
         store = App.from(this).config();
         bundle = store.load();
         setContentView(build());
     }
 
-    private int s(int v) { return Math.round(v * scale); }
-    private float sf(int v) { return v * scale; }
+    private int s(int v) { return v; }
+    private float sf(int v) { return v; }
 
     private View build() {
         FrameLayout root = new FrameLayout(this);

@@ -3,7 +3,6 @@ package com.juying.medianest.ui;
 import com.juying.medianest.app.BuildConfig;
 import com.juying.medianest.app.R;
 
-import android.app.Activity;
 import android.content.Intent;
 import android.graphics.Canvas;
 import android.graphics.Paint;
@@ -33,7 +32,7 @@ import java.util.ArrayList;
  * 「关于飞牛」图标 75×75、顶部 88。底部版本行 26sp #59FFFFFF、y=1003。
  * 卡片描边见 {@link CardBorder}。
  */
-public final class OfficialMoreActivity extends Activity {
+public final class OfficialMoreActivity extends ScaledActivity {
 
     private static final int COLOR_BG = 0xFF15171A;
     private static final int COLOR_TEXT = 0xCCFFFFFF;
@@ -42,7 +41,6 @@ public final class OfficialMoreActivity extends Activity {
     private static final int COLOR_SUB = 0xA6FFFFFF;
     private static final int COLOR_FOOTER = 0x59FFFFFF;
 
-    private float scale;
     private Typeface icons;
     private Typeface textFont;
     private View firstCard;
@@ -50,7 +48,6 @@ public final class OfficialMoreActivity extends Activity {
 
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        scale = Math.max(0.1f, getResources().getDisplayMetrics().widthPixels / 1920f);
         icons = Typeface.createFromAsset(getAssets(), "official_icons.ttf");
         textFont = Typeface.createFromAsset(getAssets(), "noto_fz.ttf");
         setContentView(build());
@@ -60,12 +57,12 @@ public final class OfficialMoreActivity extends Activity {
     }
 
     private int s(int designPx) {
-        return Math.round(designPx * scale);
+        return designPx;
     }
 
-    /** 文本按官方 sp × 1.3 渲染（官方 181 fontScale=1.3，density=1）。 */
+    /** 文本按官方 sp × 1.3 渲染（官方 181 fontScale=1.3）。 */
     private float ts(int designSp) {
-        return designSp * 1.3f * scale;
+        return designSp * 1.3f;
     }
 
     private View build() {
@@ -128,7 +125,7 @@ public final class OfficialMoreActivity extends Activity {
     }
 
     private void layoutCards(FrameLayout root, ArrayList<View> cards) {
-        int availableWidth = getResources().getDisplayMetrics().widthPixels - s(114) * 2;
+        int availableWidth = UiScale.DESIGN_WIDTH - s(114) * 2;
         int columnStep = s(448);
         int columns = Math.max(1, 1 + (availableWidth - s(348)) / columnStep);
         for (int i = 0; i < cards.size(); i++) {
@@ -268,7 +265,7 @@ public final class OfficialMoreActivity extends Activity {
     }
 
     private float sf(float designPx) {
-        return designPx * scale;
+        return designPx;
     }
 
     public boolean onKeyDown(int keyCode, KeyEvent event) {

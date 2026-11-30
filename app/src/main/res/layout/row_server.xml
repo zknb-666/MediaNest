@@ -2,19 +2,19 @@
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:minHeight="76dp"
+    android:minHeight="152px"
     android:orientation="horizontal"
     android:gravity="center_vertical"
     android:background="@drawable/focus_frame"
     android:focusable="false"
     android:descendantFocusability="blocksDescendants"
-    android:paddingLeft="16dp"
-    android:paddingRight="16dp"
-    android:paddingTop="10dp"
-    android:paddingBottom="10dp">
+    android:paddingLeft="32px"
+    android:paddingRight="32px"
+    android:paddingTop="20px"
+    android:paddingBottom="20px">
 
     <LinearLayout
-        android:layout_width="0dp"
+        android:layout_width="0px"
         android:layout_height="wrap_content"
         android:layout_weight="1"
         android:orientation="vertical">
@@ -24,7 +24,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:text="http://nas.example.com:5666"
-            android:textSize="21sp"
+            android:textSize="42px"
             android:textColor="@color/text" />
 
         <TextView
@@ -32,7 +32,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:text="端口 / 指纹 / 延迟"
-            android:textSize="14sp"
+            android:textSize="28px"
             android:textColor="@color/text_muted" />
     </LinearLayout>
 
@@ -41,6 +41,6 @@
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:text="已验证"
-        android:textSize="15sp"
+        android:textSize="30px"
         android:textColor="@color/focus" />
 </LinearLayout>

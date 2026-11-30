@@ -6,12 +6,8 @@ import com.juying.medianest.app.App;
 import com.juying.medianest.core.util.L;
 import com.juying.medianest.player.DeviceProbe;
 
-import android.app.Activity;
 import android.content.Intent;
 import android.os.Bundle;
-import android.util.TypedValue;
-import android.widget.FrameLayout;
-import android.widget.ImageView;
 import android.widget.TextView;
 
 import com.juying.medianest.core.model.ConfigCodec;
@@ -27,7 +23,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * 后续启动：已登录时直接读能力快照并进入主界面；未登录时进入服务器选择页。
  * 设置页的「重新检测」会带 redetect=true 进来，强制重测一次。
  */
-public final class BootstrapActivity extends Activity {
+public final class BootstrapActivity extends ScaledActivity {
 
     private TextView status;
     private ConfigRepository store;
@@ -40,7 +36,6 @@ public final class BootstrapActivity extends Activity {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_bootstrap);
         status = (TextView) findViewById(R.id.boot_status);
-        applySplashScale();
         store = App.from(this).config();
 
         final boolean force = getIntent().getBooleanExtra("redetect", false);
@@ -83,23 +78,6 @@ public final class BootstrapActivity extends Activity {
                 });
             }
         }, "fntv-probe").start();
-    }
-
-    /** 官方启动页按 1920×1080 像素设计，这里按实际屏宽等比缩放。 */
-    private void applySplashScale() {
-        float scale = Math.max(0.1f, getResources().getDisplayMetrics().widthPixels / 1920f);
-        ImageView logo = (ImageView) findViewById(R.id.boot_logo);
-        FrameLayout.LayoutParams logoLp = (FrameLayout.LayoutParams) logo.getLayoutParams();
-        logoLp.width = Math.round(580 * scale);
-        logoLp.height = Math.round(160 * scale);
-        logo.setLayoutParams(logoLp);
-
-        TextView copyright = (TextView) findViewById(R.id.boot_copyright);
-        FrameLayout.LayoutParams copyLp =
-                (FrameLayout.LayoutParams) copyright.getLayoutParams();
-        copyLp.bottomMargin = Math.round(50 * scale);
-        copyright.setLayoutParams(copyLp);
-        copyright.setTextSize(TypedValue.COMPLEX_UNIT_PX, 24 * scale);
     }
 
     private void finishProbe(ConfigCodec.ConfigBundle bundle,

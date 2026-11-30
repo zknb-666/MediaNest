@@ -4,7 +4,6 @@ import com.juying.medianest.app.R;
 
 import com.juying.medianest.app.App;
 
-import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -50,7 +49,7 @@ import java.util.List;
  * 右侧 1254px：搜索历史（含清空历史）或结果网格（4 列 252×481 卡片）。
  * 尺寸全部来自 1920×1080 参考机实测；输入即时请求 /v/api/v1/search/list。
  */
-public final class OfficialSearchActivity extends Activity {
+public final class OfficialSearchActivity extends ScaledActivity {
 
     private static final int COLOR_BG = 0xFF15171A;
     private static final int COLOR_CARD = 0xFF23242B;
@@ -70,7 +69,6 @@ public final class OfficialSearchActivity extends Activity {
     private final List<String> history = new ArrayList<String>();
     private final StringBuilder query = new StringBuilder();
 
-    private float scale;
     private ConfigRepository store;
     private ServerConfig cfg;
     private MediaUseCases api;
@@ -108,7 +106,6 @@ public final class OfficialSearchActivity extends Activity {
 
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        scale = Math.max(0.1f, getResources().getDisplayMetrics().widthPixels / 1920f);
         store = App.from(this).config();
         ConfigCodec.ConfigBundle bundle = store.load();
         cfg = bundle.server;
@@ -150,11 +147,11 @@ public final class OfficialSearchActivity extends Activity {
     // ---------------- 布局 ----------------
 
     private int s(int designPx) {
-        return Math.round(designPx * scale);
+        return designPx;
     }
 
     private float sf(int designPx) {
-        return designPx * scale;
+        return designPx;
     }
 
     private View buildRoot() {

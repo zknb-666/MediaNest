@@ -11,6 +11,23 @@
         android:layout_width="match_parent"
         android:layout_height="match_parent" />
 
+    <!-- 字幕层：官方 204 实测（_o2/_o3 截图）字幕固定在画面底部，
+         OSD 展开时不位移、且被 OSD 渐变与标签行盖住——即字幕在 OSD 之下。
+         字幕层与视频 Surface 都留在未缩放根层，字幕渲染坐标保持不变。 -->
+    <FrameLayout
+        android:id="@+id/player_subtitle"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:clickable="false"
+        android:focusable="false"
+        android:visibility="gone" />
+
+    <!-- 控制层统一使用 1920×1080 设计像素，并由 DesignCanvasLayout 等比缩放。 -->
+    <com.juying.medianest.ui.DesignCanvasLayout
+        android:id="@+id/player_design_canvas"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent">
+
     <!-- 中心播放/暂停图标：官方 iv_play_state [870,450][1050,630] 180×180。
          暂停时显示，不聚焦不拦截（官方 focusable=false），Typeface 图标字体在代码里设置。 -->
     <TextView
@@ -51,21 +68,10 @@
             android:includeFontPadding="false"
             android:maxLines="2"
             android:text="正在准备播放…"
-            android:textSize="20sp"
+            android:textSize="40px"
             android:textColor="#CCFFFFFF"
             android:visibility="gone" />
     </LinearLayout>
-
-    <!-- 字幕层：官方 204 实测（_o2/_o3 截图）字幕固定在画面底部，
-         OSD 展开时不位移、且被 OSD 渐变与标签行盖住——即字幕在 OSD 之下。
-         因此这里必须放在 osd_panel 之前，后添加的 osd_panel 才能绘制在字幕上层。 -->
-    <FrameLayout
-        android:id="@+id/player_subtitle"
-        android:layout_width="match_parent"
-        android:layout_height="match_parent"
-        android:clickable="false"
-        android:focusable="false"
-        android:visibility="gone" />
 
     <!-- 控制层容器：官方 player_info_view + view_mask 合并。
          从 y=237 渐变到底部（[0,237][1920,1080]），内部子控件按官方 bounds 绝对定位。 -->
@@ -89,7 +95,7 @@
             android:singleLine="true"
             android:ellipsize="end"
             android:text="编码信息"
-            android:textSize="22sp"
+            android:textSize="44px"
             android:textColor="#CCFFFFFF" />
 
         <!-- 标题：官方 tv_title [80,743][666,848] → 相对面板 (80,506) 586×105 -->
@@ -103,7 +109,7 @@
             android:singleLine="true"
             android:ellipsize="end"
             android:text="影片"
-            android:textSize="48sp"
+            android:textSize="96px"
             android:textStyle="bold"
             android:textColor="@color/text" />
 
@@ -151,7 +157,7 @@
             android:gravity="center_vertical"
             android:singleLine="true"
             android:text="00:00 / 00:00"
-            android:textSize="20sp"
+            android:textSize="40px"
             android:textColor="@color/text" />
 
         <!-- 一次性提示（快进/暂停/线路切换等），置于时间右侧，不占官方静态 bounds -->
@@ -165,7 +171,7 @@
             android:singleLine="true"
             android:ellipsize="end"
             android:text=""
-            android:textSize="22sp"
+            android:textSize="44px"
             android:textColor="@color/focus" />
 
         <!-- 官方聚焦标签胶囊：198×70 全圆角（radius 35），相对 180×64 的标签槽
@@ -185,7 +191,7 @@
             android:background="@null"
             android:layout_width="180px"
             android:layout_height="64px"
-            android:textSize="26sp"
+            android:textSize="52px"
             android:layout_marginLeft="36px"
             android:layout_marginTop="719px"
             android:visibility="gone" />
@@ -194,7 +200,7 @@
             android:background="@null"
             android:layout_width="180px"
             android:layout_height="64px"
-            android:textSize="26sp"
+            android:textSize="52px"
             android:layout_marginLeft="280px"
             android:layout_marginTop="719px" />
         <TextView android:id="@+id/btn_subtitle" style="@style/PlayerControl"
@@ -202,7 +208,7 @@
             android:background="@null"
             android:layout_width="180px"
             android:layout_height="64px"
-            android:textSize="26sp"
+            android:textSize="52px"
             android:layout_marginLeft="524px"
             android:layout_marginTop="719px" />
         <TextView android:id="@+id/tab_audio" style="@style/PlayerControl"
@@ -210,7 +216,7 @@
             android:background="@null"
             android:layout_width="180px"
             android:layout_height="64px"
-            android:textSize="26sp"
+            android:textSize="52px"
             android:layout_marginLeft="768px"
             android:layout_marginTop="719px" />
         <TextView android:id="@+id/tab_speed" style="@style/PlayerControl"
@@ -218,7 +224,7 @@
             android:background="@null"
             android:layout_width="180px"
             android:layout_height="64px"
-            android:textSize="26sp"
+            android:textSize="52px"
             android:layout_marginLeft="1012px"
             android:layout_marginTop="719px" />
         <TextView android:id="@+id/btn_settings" style="@style/PlayerControl"
@@ -226,7 +232,7 @@
             android:background="@null"
             android:layout_width="180px"
             android:layout_height="64px"
-            android:textSize="26sp"
+            android:textSize="52px"
             android:layout_marginLeft="1256px"
             android:layout_marginTop="719px" />
 
@@ -272,7 +278,7 @@
                     android:paddingRight="36px"
                     android:text="选择字幕"
                     android:textColor="@color/text"
-                    android:textSize="26sp" />
+                    android:textSize="52px" />
 
                 <TextView
                     android:id="@+id/osd_sub_tab_adjust"
@@ -287,7 +293,7 @@
                     android:paddingRight="36px"
                     android:text="调整字幕"
                     android:textColor="@color/text"
-                    android:textSize="26sp" />
+                    android:textSize="52px" />
             </LinearLayout>
 
             <!-- 选集页（204 实测）：顶部「共 N」[40,677][883,726]，
@@ -301,7 +307,7 @@
                 android:layout_marginTop="41px"
                 android:gravity="center_vertical"
                 android:singleLine="true"
-                android:textSize="22sp"
+                android:textSize="44px"
                 android:textColor="@color/text"
                 android:visibility="gone" />
 
@@ -315,7 +321,7 @@
                 android:clickable="true"
                 android:focusable="true"
                 android:text="‹"
-                android:textSize="30sp"
+                android:textSize="60px"
                 android:textColor="@color/text"
                 android:visibility="gone" />
 
@@ -329,7 +335,7 @@
                 android:clickable="true"
                 android:focusable="true"
                 android:text="›"
-                android:textSize="30sp"
+                android:textSize="60px"
                 android:textColor="@color/text"
                 android:visibility="gone" />
 
@@ -416,7 +422,7 @@
                 android:layout_marginTop="40px"
                 android:gravity="center"
                 android:text="未知错误"
-                android:textSize="36sp"
+                android:textSize="72px"
                 android:textColor="#CCFFFFFF" />
 
             <!-- 按钮栏：官方 [0,724][1920,804] 80px 高。
@@ -438,7 +444,7 @@
                     android:focusableInTouchMode="true"
                     android:clickable="true"
                     android:text="重试"
-                    android:textSize="28sp"
+                    android:textSize="56px"
                     android:textColor="#CCFFFFFF" />
 
                 <View
@@ -457,7 +463,7 @@
                     android:focusableInTouchMode="true"
                     android:clickable="true"
                     android:text="退出"
-                    android:textSize="28sp"
+                    android:textSize="56px"
                     android:textColor="#CCFFFFFF" />
             </FrameLayout>
         </LinearLayout>
@@ -585,4 +591,5 @@
             android:orientation="vertical"
             android:padding="32px" />
     </FrameLayout>
+    </com.juying.medianest.ui.DesignCanvasLayout>
 </FrameLayout>

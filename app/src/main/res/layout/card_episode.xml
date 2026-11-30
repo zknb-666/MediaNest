@@ -1,17 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/ep_root"
-    android:layout_width="200dp"
+    android:layout_width="400px"
     android:layout_height="wrap_content"
     android:orientation="vertical"
     android:background="@drawable/poster_card_selector"
     android:focusable="true"
     android:clickable="true"
-    android:padding="6dp">
+    android:padding="12px">
 
     <FrameLayout
         android:layout_width="match_parent"
-        android:layout_height="112dp">
+        android:layout_height="224px">
         <ImageView
             android:id="@+id/ep_image"
             android:layout_width="match_parent"
@@ -23,10 +23,10 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_gravity="top|left"
-            android:layout_margin="4dp"
+            android:layout_margin="8px"
             android:background="@drawable/rating_badge"
             android:textColor="#FF222222"
-            android:textSize="12sp"
+            android:textSize="24px"
             android:textStyle="bold"
             android:visibility="gone" />
     </FrameLayout>
@@ -35,10 +35,10 @@
         android:id="@+id/ep_title"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="6dp"
+        android:layout_marginTop="12px"
         android:gravity="center_horizontal"
         android:maxLines="2"
         android:ellipsize="end"
         android:textColor="@color/text"
-        android:textSize="14sp" />
+        android:textSize="28px" />
 </LinearLayout>

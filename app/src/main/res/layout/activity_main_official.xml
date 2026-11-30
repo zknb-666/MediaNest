@@ -207,20 +207,20 @@
     <!-- MainActivity 共用查找目标；官方主题没有左侧导航和旧顶栏标题。 -->
     <TextView
         android:id="@+id/top_title"
-        android:layout_width="0dp"
-        android:layout_height="0dp"
+        android:layout_width="0px"
+        android:layout_height="0px"
         android:visibility="gone" />
 
     <TextView
         android:id="@+id/top_server"
-        android:layout_width="0dp"
-        android:layout_height="0dp"
+        android:layout_width="0px"
+        android:layout_height="0px"
         android:visibility="gone" />
 
     <LinearLayout
         android:id="@+id/nav_list"
-        android:layout_width="0dp"
-        android:layout_height="0dp"
+        android:layout_width="0px"
+        android:layout_height="0px"
         android:orientation="vertical"
         android:visibility="gone" />
 </FrameLayout>

@@ -9,12 +9,12 @@
     </style>
 
     <style name="TvBigText">
-        <item name="android:textSize">24sp</item>
+        <item name="android:textSize">48px</item>
         <item name="android:textColor">@color/text</item>
     </style>
 
     <style name="TvSmallText">
-        <item name="android:textSize">16sp</item>
+        <item name="android:textSize">32px</item>
         <item name="android:textColor">@color/text_muted</item>
     </style>
 
@@ -30,18 +30,18 @@
         <item name="android:focusable">true</item>
         <item name="android:focusableInTouchMode">true</item>
         <item name="android:clickable">true</item>
-        <item name="android:paddingLeft">10dp</item>
-        <item name="android:paddingRight">10dp</item>
+        <item name="android:paddingLeft">20px</item>
+        <item name="android:paddingRight">20px</item>
         <item name="android:layout_marginLeft">@dimen/player_gap</item>
     </style>
 
     <style name="TvButton">
-        <item name="android:textSize">20sp</item>
+        <item name="android:textSize">40px</item>
         <item name="android:textColor">@color/text</item>
         <item name="android:background">@drawable/focus_frame</item>
         <item name="android:focusable">true</item>
-        <item name="android:minHeight">56dp</item>
-        <item name="android:paddingLeft">20dp</item>
-        <item name="android:paddingRight">20dp</item>
+        <item name="android:minHeight">112px</item>
+        <item name="android:paddingLeft">40px</item>
+        <item name="android:paddingRight">40px</item>
     </style>
 </resources>

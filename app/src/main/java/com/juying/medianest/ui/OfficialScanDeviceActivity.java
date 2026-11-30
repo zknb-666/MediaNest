@@ -4,7 +4,6 @@ import com.juying.medianest.app.R;
 
 import com.juying.medianest.app.App;
 
-import android.app.Activity;
 import android.content.Intent;
 import android.graphics.Canvas;
 import android.graphics.Paint;
@@ -42,7 +41,7 @@ import java.util.List;
  * 数据来源：本地已登录账号（Manual）+ 配置里的探测记录 + 当前服务器；
  * 点击服务器卡切换（有账号直接切换，无账号进登录页），长按手动添加的服务器可移除。
  */
-public final class OfficialScanDeviceActivity extends Activity {
+public final class OfficialScanDeviceActivity extends ScaledActivity {
 
     private static final int COLOR_TEXT = 0xFFFFFFFF;
     private static final int COLOR_MUTED = 0xFF9A9B9E;
@@ -58,7 +57,6 @@ public final class OfficialScanDeviceActivity extends Activity {
     private static final int GRID_TOP_INNER = 30;
     private static final int COL_COUNT = 5;
 
-    private float scale;
     private ConfigRepository store;
     private AccountRepository accountStore;
     private ConfigCodec.ConfigBundle bundle;
@@ -85,7 +83,6 @@ public final class OfficialScanDeviceActivity extends Activity {
 
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        scale = Math.max(0.1f, getResources().getDisplayMetrics().widthPixels / 1920f);
         store = App.from(this).config();
         accountStore = App.from(this).accounts();
         bundle = store.load();
@@ -109,8 +106,8 @@ public final class OfficialScanDeviceActivity extends Activity {
         if (hasFocus && pendingFocus != null) pendingFocus.requestFocus();
     }
 
-    private int s(int v) { return Math.round(v * scale); }
-    private float sf(int v) { return v * scale; }
+    private int s(int v) { return v; }
+    private float sf(int v) { return v; }
 
     private List<Entry> collect() {
         List<Entry> list = new ArrayList<Entry>();

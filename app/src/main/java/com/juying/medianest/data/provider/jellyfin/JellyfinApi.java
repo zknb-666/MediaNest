@@ -42,6 +42,9 @@ public final class JellyfinApi implements MediaApi {
     private static final String VERSION = "1.0.0";
     private static final String FIELDS = "Genres,ProductionLocations,MediaSources,MediaStreams,"
             + "UserData,People,ParentId,AncestorIds";
+    private static final String EPISODE_FIELDS = "Genres,ProductionLocations,MediaSources,Overview,"
+            + "UserData,ParentId,AncestorIds";
+    private static final int EPISODE_PAGE_SIZE = 25;
     private static final int ENRICH_LIMIT = 12;
 
     public ConfigCodec.ServerInfo verify(ServerConfig cfg) throws FnException {
@@ -186,17 +189,35 @@ public final class JellyfinApi implements MediaApi {
     }
 
     public List<MediaItem> listEpisodes(ServerConfig cfg, String seasonGuid) throws FnException {
-        Map<String, String> params = baseParams(cfg);
-        params.put("ParentId", seasonGuid);
-        params.put("IncludeItemTypes", "Episode");
-        params.put("Fields", FIELDS);
-        params.put("EnableImages", "true");
-        params.put("EnableUserData", "true");
-        params.put("ImageTypeLimit", "1");
-        params.put("EnableImageTypes", "Primary,Thumb,Backdrop,Logo");
-        params.put("SortBy", "IndexNumber");
-        Object data = requestAuthenticated(cfg, "GET", "/Items", params, null);
-        return mapItems(Json.map(data).get("Items"));
+        List<MediaItem> out = new ArrayList<MediaItem>();
+        int startIndex = 0;
+        int total = Integer.MAX_VALUE;
+        while (out.size() < total) {
+            Map<String, String> params = baseParams(cfg);
+            params.put("ParentId", seasonGuid);
+            params.put("IncludeItemTypes", "Episode");
+            params.put("Fields", EPISODE_FIELDS);
+            params.put("EnableImages", "true");
+            params.put("EnableUserData", "true");
+            params.put("ImageTypeLimit", "1");
+            params.put("EnableImageTypes", "Primary,Thumb,Backdrop,Logo");
+            params.put("SortBy", "IndexNumber");
+            params.put("StartIndex", String.valueOf(startIndex));
+            params.put("Limit", String.valueOf(EPISODE_PAGE_SIZE));
+            params.put("EnableTotalRecordCount", "true");
+            Map<String, Object> result = Json.map(requestAuthenticated(cfg, "GET", "/Items", params, null));
+            List<MediaItem> page = mapItems(result.get("Items"));
+            total = Json.integer(result, "TotalRecordCount", Integer.MAX_VALUE);
+            if (page.isEmpty()) {
+                break;
+            }
+            out.addAll(page);
+            startIndex += page.size();
+            if (page.size() < EPISODE_PAGE_SIZE) {
+                break;
+            }
+        }
+        return out;
     }
 
     public List<MediaItem> listSeasons(ServerConfig cfg, String showGuid) throws FnException {
@@ -808,6 +829,7 @@ public final class JellyfinApi implements MediaApi {
         if ("Episode".equalsIgnoreCase(item.mediaType)) {
             int season = Json.integer(value, "ParentIndexNumber", 0);
             int episode = Json.integer(value, "IndexNumber", 0);
+            item.episodeCount = episode;
             if (season > 0 || episode > 0) {
                 item.subtitle = "S" + season + "E" + episode;
             }
