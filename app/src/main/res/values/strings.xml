@@ -99,4 +99,19 @@
     <string name="server_host">IP / FN ID / 域名</string>
     <string name="server_https">HTTPS</string>
     <string name="connect">连接</string>
+    <string name="play_pause">播放或暂停</string>
+    <string name="rewind">快退</string>
+    <string name="forward">快进</string>
+    <string name="episodes">选集</string>
+    <string name="quality">画质</string>
+    <string name="subtitle">字幕</string>
+    <string name="audio">音轨</string>
+    <string name="speed">倍速</string>
+    <string name="select_subtitle">选择字幕</string>
+    <string name="adjust_subtitle">调整字幕</string>
+    <string name="previous_page">上一页</string>
+    <string name="next_page">下一页</string>
+    <string name="retry">重试</string>
+    <string name="exit">退出</string>
+    <string name="play_info">播放信息</string>
 </resources>

@@ -87,6 +87,15 @@ public final class HoloWidgets {
         view.setClickable(true);
     }
 
+    /** Let row children draw with the focused row's enabled/selected state. */
+    public static void inheritParentState(View... views) {
+        for (View view : views) {
+            if (view != null) {
+                view.setDuplicateParentStateEnabled(true);
+            }
+        }
+    }
+
     static Activity findActivity(Context context) {
         while (context != null) {
             if (context instanceof Activity) {

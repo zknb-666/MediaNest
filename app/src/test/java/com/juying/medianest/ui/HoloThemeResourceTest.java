@@ -31,7 +31,7 @@ public final class HoloThemeResourceTest {
             }
         }
         assertNotNull("PlayerActivity manifest entry", player);
-        assertEquals("@style/PlayerTheme", player.getAttribute("android:theme"));
+        assertEquals("@style/AppTheme.HoloDark", player.getAttribute("android:theme"));
 
         Document styles = xml(root.resolve("app/src/main/res/values/styles.xml"));
         Element theme = namedElement(styles, "style", "PlayerTheme");
@@ -43,6 +43,165 @@ public final class HoloThemeResourceTest {
         assertItem(theme, "android:windowBackground", "@color/holo_player_background");
         assertItem(theme, "android:colorBackground", "@color/holo_player_background");
         assertItem(theme, "holoText", "@color/holo_text");
+    }
+
+    @Test
+    public void playerKeepsVideoAndSubtitlesOutsideScaledCanvas() throws Exception {
+        Document layout = xml(projectRoot()
+                .resolve("app/src/main/res/layout/activity_player_holo.xml"));
+        Element root = layout.getDocumentElement();
+        assertEquals("FrameLayout", root.getTagName());
+        java.util.List<Element> layers = new java.util.ArrayList<Element>();
+        NodeList layerNodes = root.getChildNodes();
+        for (int i = 0; i < layerNodes.getLength(); i++) {
+            if (layerNodes.item(i) instanceof Element) {
+                layers.add((Element) layerNodes.item(i));
+            }
+        }
+        assertEquals("Surface, subtitle and canvas are the only root layers", 3, layers.size());
+        assertEquals("@+id/player_surface", layers.get(0).getAttribute("android:id"));
+        assertEquals("@+id/player_subtitle", layers.get(1).getAttribute("android:id"));
+        Element canvas = layers.get(2);
+        assertEquals("com.juying.medianest.ui.DesignCanvasLayout", canvas.getTagName());
+        assertEquals("@+id/player_design_canvas", canvas.getAttribute("android:id"));
+
+        NodeList overlays = canvas.getChildNodes();
+        for (int i = 0; i < overlays.getLength(); i++) {
+            if (!(overlays.item(i) instanceof Element)) {
+                continue;
+            }
+            String id = ((Element) overlays.item(i)).getAttribute("android:id");
+            assertFalse("OSD layer must be inside the canvas: " + id,
+                    "@+id/player_surface".equals(id) || "@+id/player_subtitle".equals(id));
+        }
+        Element panel = null;
+        NodeList elements = layout.getElementsByTagName("*");
+        for (int i = 0; i < elements.getLength(); i++) {
+            Element element = (Element) elements.item(i);
+            if ("@+id/osd_panel".equals(element.getAttribute("android:id"))) {
+                panel = element;
+            }
+        }
+        assertNotNull("Bottom OSD panel", panel);
+        assertEquals("@dimen/player_osd_h", panel.getAttribute("android:layout_height"));
+        assertEquals("bottom", panel.getAttribute("android:layout_gravity"));
+    }
+
+    @Test
+    public void playerTabPanelKeepsOverlayFrameLayoutGeometry() throws Exception {
+        Document layout = xml(projectRoot()
+                .resolve("app/src/main/res/layout/activity_player_holo.xml"));
+        Element content = byId(layout, "@+id/osd_tab_content");
+        assertNotNull("Tab content overlay", content);
+        assertEquals("FrameLayout", content.getTagName());
+        assertEquals("@+id/player_design_canvas", idOf(content.getParentNode()));
+        assertEquals("1920px", content.getAttribute("android:layout_width"));
+        assertEquals("444px", content.getAttribute("android:layout_height"));
+        assertEquals("399px", content.getAttribute("android:layout_marginTop"));
+        assertFalse("Tab overlay must not inherit LinearLayout-only padding",
+                content.hasAttribute("android:padding"));
+
+        Element list = byId(layout, "@+id/osd_tab_list");
+        assertEquals(content, list.getParentNode());
+        assertEquals("1150px", list.getAttribute("android:layout_width"));
+        assertEquals("444px", list.getAttribute("android:layout_height"));
+        assertEquals("385px", list.getAttribute("android:layout_marginLeft"));
+        Element subtitle = byId(layout, "@+id/osd_sub_left");
+        assertEquals(content, subtitle.getParentNode());
+        assertEquals("@dimen/content_gap_large", subtitle.getAttribute("android:layout_marginLeft"));
+        assertEquals("40px", subtitle.getAttribute("android:layout_marginTop"));
+        for (String id : new String[] {"@+id/osd_set_left_clip", "@+id/osd_set_right_clip"}) {
+            assertEquals("Settings columns overlap the tab list", "FrameLayout",
+                    byId(layout, id).getTagName());
+        }
+    }
+
+    @Test
+    public void episodePaginationButtonsStayInsideOverlayWithoutOverlap() throws Exception {
+        Document layout = xml(projectRoot()
+                .resolve("app/src/main/res/layout/activity_player_holo.xml"));
+        Element overlay = byId(layout, "@+id/osd_tab_content");
+        Element prev = byId(layout, "@+id/osd_ep_prev");
+        Element next = byId(layout, "@+id/osd_ep_next");
+        assertNotNull(prev);
+        assertNotNull(next);
+
+        Element row = (Element) prev.getParentNode();
+        assertEquals("Pagination buttons share a horizontal row", "LinearLayout", row.getTagName());
+        assertEquals(overlay, row.getParentNode());
+        assertEquals(next.getParentNode(), row);
+        assertEquals("horizontal", row.getAttribute("android:orientation"));
+        assertEquals("wrap_content", row.getAttribute("android:layout_width"));
+        assertEquals("wrap_content", row.getAttribute("android:layout_height"));
+        assertEquals("top|end", row.getAttribute("android:layout_gravity"));
+        assertEquals("42px", row.getAttribute("android:layout_marginRight"));
+        assertEquals("36px", row.getAttribute("android:layout_marginTop"));
+
+        int overlayWidth = 1920;
+        int overlayHeight = 444;
+        int rowRight = overlayWidth - px(row, "android:layout_marginRight");
+        int rowWidth = px(prev, "android:layout_width")
+                + px(next, "android:layout_marginLeft") + px(next, "android:layout_width");
+        int prevLeft = rowRight - rowWidth;
+        int prevRight = prevLeft + px(prev, "android:layout_width");
+        int nextLeft = prevRight + px(next, "android:layout_marginLeft");
+        int nextRight = nextLeft + px(next, "android:layout_width");
+        int rowTop = px(row, "android:layout_marginTop");
+        int rowBottom = rowTop + px(prev, "android:layout_height");
+
+        assertTrue("Previous button must start inside the overlay", prevLeft >= 0);
+        assertTrue("Pagination buttons must not overlap", prevRight <= nextLeft);
+        assertTrue("Next button must end inside the 1920px overlay", nextRight <= overlayWidth);
+        assertEquals("Next button aligns to the 42px end inset", 1878, nextRight);
+        assertTrue("Pagination row must end inside the overlay", rowBottom <= overlayHeight);
+    }
+
+    @Test
+    public void subtitleAdjustPanelUsesFullOverlayFrameLayout() throws Exception {
+        Document layout = xml(projectRoot()
+                .resolve("app/src/main/res/layout/activity_player_holo.xml"));
+        Element overlay = byId(layout, "@+id/sub_adjust_overlay");
+        assertNotNull("Subtitle adjustment overlay", overlay);
+        assertEquals("FrameLayout", overlay.getTagName());
+        assertEquals("@+id/player_design_canvas", idOf(overlay.getParentNode()));
+        assertEquals("match_parent", overlay.getAttribute("android:layout_width"));
+        assertEquals("match_parent", overlay.getAttribute("android:layout_height"));
+        Element panel = byId(layout, "@+id/sub_adjust_panel");
+        assertEquals(overlay, panel.getParentNode());
+        assertEquals("bottom|end", panel.getAttribute("android:layout_gravity"));
+        assertEquals("40px", panel.getAttribute("android:layout_marginRight"));
+        assertEquals("40px", panel.getAttribute("android:layout_marginBottom"));
+    }
+
+    @Test
+    public void rebuildingAndShowingTabsRestoreModeAwareMetadata() throws Exception {
+        String source = source();
+        String rebuild = method(source, "private void rebuildTabList()");
+        assertFalse("Rebuilding must not permanently hide compact metadata",
+                rebuild.contains("setOsdMetaVisible(false)"));
+        assertTrue("Showing OSD must reapply VOD/live metadata visibility",
+                method(source, "private void showOsd()").contains("applyOsdMode();"));
+        String mode = method(source, "private void applyOsdMode()");
+        assertTrue(mode.contains("osdMeta.setVisibility(vod ? View.VISIBLE : View.GONE);"));
+        assertTrue(mode.contains("progressBox.setVisibility(vod ? View.VISIBLE : View.GONE);"));
+        assertTrue(mode.contains("playerTime.setVisibility(vod ? View.VISIBLE : View.GONE);"));
+    }
+
+    @Test
+    public void playPauseIconTracksEngineStateOutsideToggle() throws Exception {
+        String source = source();
+        String sync = method(source, "private void syncPlayPauseButton()");
+        assertTrue(sync.contains("player.isPlaying()"));
+        assertTrue(sync.contains("android.R.drawable.ic_media_pause"));
+        assertTrue(sync.contains("android.R.drawable.ic_media_play"));
+        assertTrue(method(source, "private void bindPlayerChrome()")
+                .contains("syncPlayPauseButton();"));
+        String prepared = source.substring(source.indexOf("public void onEnginePrepared()"),
+                source.indexOf("public void onEngineSeekComplete()"));
+        assertTrue("Prepared state must refresh the icon", prepared.contains("syncPlayPauseButton();"));
+        assertTrue(method(source, "protected void onResume()").contains("syncPlayPauseButton();"));
+        String toggle = method(source, "private void togglePlay()");
+        assertTrue(toggle.contains("syncPlayPauseButton();"));
     }
 
     @Test
@@ -105,6 +264,50 @@ public final class HoloThemeResourceTest {
         Element selected = (Element) items.item(selectedIndex);
         assertEquals("@color/holo_focused", focused.getAttribute("android:drawable"));
         assertEquals("@color/holo_accent", selected.getAttribute("android:drawable"));
+    }
+
+    private static int px(Element element, String attribute) {
+        String value = element.getAttribute(attribute);
+        assertTrue(attribute + " must be a fixed pixel size: " + value, value.endsWith("px"));
+        return Integer.parseInt(value.substring(0, value.length() - 2));
+    }
+
+    private static Element byId(Document document, String id) {
+        NodeList elements = document.getElementsByTagName("*");
+        for (int i = 0; i < elements.getLength(); i++) {
+            Element element = (Element) elements.item(i);
+            if (id.equals(element.getAttribute("android:id"))) {
+                return element;
+            }
+        }
+        return null;
+    }
+
+    private static String idOf(org.w3c.dom.Node node) {
+        return node instanceof Element ? ((Element) node).getAttribute("android:id") : "";
+    }
+
+    private static String method(String source, String signature) {
+        int start = source.indexOf(signature);
+        assertTrue(signature, start >= 0);
+        int body = source.indexOf('{', start);
+        assertTrue(signature + " body", body >= 0);
+        int depth = 0;
+        for (int i = body; i < source.length(); i++) {
+            char c = source.charAt(i);
+            if (c == '{') {
+                depth++;
+            } else if (c == '}' && --depth == 0) {
+                return source.substring(start, i + 1);
+            }
+        }
+        throw new AssertionError(signature + " is not closed");
+    }
+
+    private static String source() throws Exception {
+        return new String(Files.readAllBytes(projectRoot()
+                .resolve("app/src/main/java/com/juying/medianest/ui/PlayerActivity.java")),
+                java.nio.charset.StandardCharsets.UTF_8);
     }
 
     private static int firstMatchingItem(NodeList items, boolean enabled,

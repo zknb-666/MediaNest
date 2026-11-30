@@ -227,19 +227,12 @@ public final class HoloWidgetsResourceTest {
     public void legacyStylesAndContentColorsUseThemeSemantics() throws Exception {
         Document styles = xml(projectRoot().resolve("app/src/main/res/values/styles.xml"));
         for (String name : new String[] {"PlayerControl", "TvButton", "TvBigText", "TvSmallText"}) {
-            Element style = namedElement(styles, "style", name);
-            assertNotNull(name, style);
-            if ("PlayerControl".equals(name) || "TvButton".equals(name)) {
-                assertItem(style, "android:background", "?attr/holoButtonBackground");
-            }
-            assertItem(style, "android:textColor", "TvSmallText".equals(name)
-                    ? "?attr/holoTextSecondary" : "?attr/holoText");
+            assertNull(name + " legacy alias must be removed", namedElement(styles, "style", name));
         }
         try (java.util.stream.Stream<Path> layouts = Files.list(
                 projectRoot().resolve("app/src/main/res/layout"))) {
             for (Path layout : (Iterable<Path>) layouts::iterator) {
-                if (!layout.toString().endsWith(".xml")
-                        || "activity_player.xml".equals(layout.getFileName().toString())) {
+                if (!layout.toString().endsWith(".xml")) {
                     continue;
                 }
                 String source = new String(Files.readAllBytes(layout), StandardCharsets.UTF_8);
@@ -251,6 +244,56 @@ public final class HoloWidgetsResourceTest {
                 assertFalse(layout + " uses a fixed Holo content color", fixedContentColor);
             }
         }
+    }
+
+    @Test
+    public void settingsPreviewUsesRetainedArtworkWithoutStretching() throws Exception {
+        String source = source("app/src/main/java/com/juying/medianest/ui/OfficialSettingsActivity.java");
+        int start = source.indexOf("private View buildAppearancePanel()");
+        int end = source.indexOf("\n    private ", start + 1);
+        String panel = source.substring(start, end < 0 ? source.length() : end);
+        assertTrue(panel.contains("poster.setImageResource(R.drawable.big_video_placeholder);"));
+        assertTrue(panel.contains("poster.setScaleType(ImageView.ScaleType.FIT_CENTER);"));
+        assertFalse(panel.contains("ic_menu_gallery"));
+        assertFalse(panel.contains("ScaleType.CENTER_CROP"));
+    }
+
+    @Test
+    public void subtitleBrowserRowsUseASubtitleGlyph() throws Exception {
+        String source = source("app/src/main/java/com/juying/medianest/ui/PlayerActivity.java");
+        int start = source.indexOf("private View nasRow(");
+        int end = source.indexOf("\n    private ", start + 1);
+        String row = source.substring(start, end < 0 ? source.length() : end);
+        assertTrue(row.contains("textGlyph(\"CC\", 32, 0xCCFFFFFF)"));
+        assertFalse(row.contains("ic_menu_sort_alphabetically"));
+    }
+
+    @Test
+    public void livePlayerLayoutUsesTheAddedSpacingDimensions() throws Exception {
+        Document dimens = xml(projectRoot().resolve("app/src/main/res/values/dimens.xml"));
+        String[] names = {"content_gap_small", "content_gap_medium", "content_gap_large",
+                "player_control_h", "player_osd_h", "player_gap"};
+        String[] values = {"24px", "32px", "80px", "104px", "280px", "32px"};
+        for (int i = 0; i < names.length; i++) {
+            Element dimen = namedElement(dimens, "dimen", names[i]);
+            assertNotNull(names[i], dimen);
+            assertEquals(names[i], values[i], dimen.getTextContent());
+        }
+
+        Document player = document("app/src/main/res/layout/activity_player_holo.xml");
+        assertEquals("@dimen/content_gap_small", attribute(
+                namedElement(player, "LinearLayout", "osd_header"), "padding"));
+        assertEquals("@dimen/content_gap_medium", attribute(
+                namedElement(player, "LinearLayout", "player_loading_indicator"), "padding"));
+        assertEquals("@dimen/content_gap_large", attribute(
+                namedElement(player, "LinearLayout", "osd_header"), "layout_marginLeft"));
+        assertEquals("@dimen/player_osd_h", attribute(
+                namedElement(player, "LinearLayout", "osd_panel"), "layout_height"));
+        Element playPause = namedElement(player, "ImageButton", "player_play_pause");
+        assertEquals("@dimen/player_control_h", attribute(playPause, "layout_width"));
+        assertEquals("@dimen/player_control_h", attribute(playPause, "layout_height"));
+        assertEquals("@dimen/player_gap", attribute(
+                namedElement(player, "LinearLayout", "play_info_columns"), "layout_marginTop"));
     }
 
     @Test

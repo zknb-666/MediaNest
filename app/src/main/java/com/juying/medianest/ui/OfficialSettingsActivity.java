@@ -435,8 +435,8 @@ public final class OfficialSettingsActivity extends HoloActivity {
         preview.setBackground(roundRect(HoloWidgets.color(this, R.attr.holoSurfaceRaised), 8));
         preview.setClipChildren(true);
         ImageView poster = new ImageView(this);
-        poster.setImageResource(R.drawable.official_video_placeholder);
-        poster.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        poster.setImageResource(R.drawable.big_video_placeholder);
+        poster.setScaleType(ImageView.ScaleType.FIT_CENTER);
         preview.addView(poster, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
@@ -485,7 +485,7 @@ public final class OfficialSettingsActivity extends HoloActivity {
 
     private ImageView watchedMark() {
         ImageView mark = new ImageView(this);
-        mark.setImageResource(R.drawable.ic_watched_filled);
+        mark.setImageResource(android.R.drawable.checkbox_on_background);
         mark.setColorFilter(HoloWidgets.color(this, R.attr.holoText));
         mark.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
         GradientDrawable circle = new GradientDrawable();

@@ -1795,7 +1795,7 @@ public final class MainActivity extends HoloActivity {
         return getSharedPreferences("official_settings", MODE_PRIVATE).getBoolean(key, def);
     }
 
-    /** 设置里开启「已观看」标记后，在封面左下角画 ic_watched_filled 图标；关闭则不画。 */
+    /** 设置里开启「已观看」标记后，在封面左下角画勾选图标；关闭则不画。 */
     private void addWatchedMark(ImageView img, MediaItem item) {
         if (!item.watched) {
             return;
@@ -1807,7 +1807,7 @@ public final class MainActivity extends HoloActivity {
             return;
         }
         ImageView mark = new ImageView(this);
-        mark.setImageResource(R.drawable.ic_watched_filled);
+        mark.setImageResource(android.R.drawable.checkbox_on_background);
         mark.setColorFilter(HoloWidgets.color(this, R.attr.holoText));
         mark.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
         android.graphics.drawable.GradientDrawable gd =

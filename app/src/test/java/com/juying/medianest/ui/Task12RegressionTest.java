@@ -24,10 +24,10 @@ public final class Task12RegressionTest {
         Document manifest = xml("app/src/main/AndroidManifest.xml");
         Element bootstrap = activity(manifest, "com.juying.medianest.ui.BootstrapActivity");
         assertNotNull("Bootstrap manifest entry", bootstrap);
-        assertEquals("@style/BootstrapTheme", bootstrap.getAttribute("android:theme"));
+        assertEquals("@style/Holo.Bootstrap", bootstrap.getAttribute("android:theme"));
 
         Document styles = xml("app/src/main/res/values/styles.xml");
-        Element theme = named(styles, "style", "BootstrapTheme");
+        Element theme = named(styles, "style", "Holo.Bootstrap");
         assertNotNull("Dedicated splash theme", theme);
         assertEquals("@style/AppTheme.HoloDark", theme.getAttribute("parent"));
         assertItem(theme, "android:windowFullscreen", "true");
@@ -40,7 +40,7 @@ public final class Task12RegressionTest {
 
         String source = source("app/src/main/java/com/juying/medianest/ui/BootstrapActivity.java");
         String themeOverride = method(source, "protected int contentStyle()");
-        assertTrue("Splash must ignore ThemePrefs", themeOverride.contains("return R.style.BootstrapTheme;"));
+        assertTrue("Splash must ignore ThemePrefs", themeOverride.contains("return R.style.Holo_Bootstrap;"));
         assertFalse(themeOverride.contains("ThemePrefs"));
         assertTrue(method(source, "protected boolean usesActionBar()").contains("return false;"));
     }

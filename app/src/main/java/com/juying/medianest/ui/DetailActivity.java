@@ -418,7 +418,7 @@ public final class DetailActivity extends HoloActivity {
         HoloWidgets.setBackground(playPill, R.attr.holoButtonBackground);
 
         playIcon = new ImageView(this);
-        playIcon.setImageResource(R.drawable.ic_play);
+        playIcon.setImageResource(android.R.drawable.ic_media_play);
         playIcon.setColorFilter(HoloWidgets.color(this, R.attr.holoTextSecondary));
         playPill.addView(playIcon, new LinearLayout.LayoutParams(px(36), px(36)));
 
@@ -443,7 +443,7 @@ public final class DetailActivity extends HoloActivity {
                 ViewGroup.LayoutParams.WRAP_CONTENT, px(BTN_HEIGHT)));
 
         if (!isLive() && !isSeason()) {
-            collectButton = circleButton(R.drawable.ic_favorite, true);
+            collectButton = circleButton(android.R.drawable.btn_star_big_off, true);
             collectButton.setId(R.id.detail_favorite);
             collectButton.setOnClickListener(new View.OnClickListener() {
                 public void onClick(View v) {
@@ -454,7 +454,7 @@ public final class DetailActivity extends HoloActivity {
         }
 
         if (!isLive()) {
-            watchButton = circleButton(R.drawable.ic_watched, false);
+            watchButton = circleButton(android.R.drawable.checkbox_off_background, false);
             watchButton.setId(R.id.detail_watched);
             watchButton.setOnClickListener(new View.OnClickListener() {
                 public void onClick(View v) {
@@ -506,7 +506,7 @@ public final class DetailActivity extends HoloActivity {
         }
         collectButton.setSelected(item.favorite);
         collectIcon.setImageResource(item.favorite
-                ? R.drawable.ic_favorite_filled : R.drawable.ic_favorite);
+                ? android.R.drawable.btn_star_big_on : android.R.drawable.btn_star_big_off);
         collectIcon.setColorFilter(HoloWidgets.color(this,
                 item.favorite ? R.attr.holoAccent : R.attr.holoText));
     }
@@ -518,7 +518,7 @@ public final class DetailActivity extends HoloActivity {
         }
         watchButton.setSelected(item.watched);
         watchIcon.setImageResource(item.watched
-                ? R.drawable.ic_watched_filled : R.drawable.ic_watched);
+                ? android.R.drawable.checkbox_on_background : android.R.drawable.checkbox_off_background);
         watchIcon.setColorFilter(HoloWidgets.color(this,
                 item.watched ? R.attr.holoAccent : R.attr.holoText));
     }
@@ -684,7 +684,7 @@ public final class DetailActivity extends HoloActivity {
                         px(16), 0));
             }
             ImageView icon = new ImageView(this);
-            icon.setImageResource(R.drawable.ic_library);
+            icon.setImageResource(android.R.drawable.ic_menu_gallery);
             icon.setColorFilter(HoloWidgets.color(this, R.attr.holoTextSecondary));
             badgeRow.addView(icon, lp(px(32), px(32),
                     badgeRow.getChildCount() == 0 ? 0 : px(12), 0));
@@ -1153,8 +1153,8 @@ public final class DetailActivity extends HoloActivity {
         wrap.setPadding(px(4), px(4), px(4), px(4));
         HoloWidgets.setBackground(wrap, R.attr.holoCardBackground);
 
-        final FrameLayout cardIcon = switcherIcon(R.drawable.ic_view_monitor, episodeViewMode == 1);
-        final FrameLayout listIcon = switcherIcon(R.drawable.ic_view_grid, episodeViewMode == 0);
+        final FrameLayout cardIcon = switcherIcon(android.R.drawable.ic_menu_view, episodeViewMode == 1);
+        final FrameLayout listIcon = switcherIcon(android.R.drawable.ic_menu_agenda, episodeViewMode == 0);
         cardIcon.setId(R.id.detail_view_cards);
         listIcon.setId(R.id.detail_view_list);
         cardIcon.setOnClickListener(new View.OnClickListener() {

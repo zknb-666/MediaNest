@@ -34,7 +34,7 @@ public final class BootstrapActivity extends HoloActivity {
 
     @Override
     protected int contentStyle() {
-        return R.style.BootstrapTheme;
+        return R.style.Holo_Bootstrap;
     }
 
     @Override

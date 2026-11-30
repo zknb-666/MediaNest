@@ -29,9 +29,8 @@ import android.view.SurfaceHolder;
 import android.view.SurfaceView;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.Window;
 import android.view.WindowManager;
-import android.view.animation.Animation;
-import android.view.animation.RotateAnimation;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
@@ -115,7 +114,6 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
     private TextView osdNotice;
     private TextView loading;
     private View loadingIndicator;
-    private android.widget.ImageView loadingSpinner;
     private View seekIndicator;
     private android.widget.ImageView seekIcon;
     private TextView seekText;
@@ -126,10 +124,11 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
     private final Runnable osdAutoHide = new Runnable() {
         public void run() { collapseOsd(); }
     };
-    private FrameLayout osdPanel;
-    /** 中心播放/暂停图标（官方 iv_play_state 180×180 @ [870,450]），暂停时显示。 */
-    private TextView centerPlay;
-    private Typeface iconFont;
+    private View osdPanel;
+    private View osdHeader;
+    /** 中心播放/暂停图标：暂停时显示，不参与焦点。 */
+    private ImageView centerPlay;
+    private ImageView playPauseButton;
     private TextView playerTime;
     /** 字幕容器：libass 渲染的位图覆盖层（双语/花式定位由 libass 原生完成）。 */
     private FrameLayout playerSubtitle;
@@ -138,8 +137,6 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
     /** 承载 libass 位图的视图；不聚焦、不拦截按键。 */
     private android.widget.ImageView subtitleImage;
     private ProgressBar playerProgress;
-    /** 官方进度条右端白色圆点（18×18），随播放进度移动。 */
-    private View progressKnob;
     /** 进度条焦点容器：聚焦后 ←→ 拖动定位（进度条本身太细，直接聚焦看不见）。 */
     private View progressBox;
     /** 多集片源的兄弟集，起播后异步加载一次；≤1 集时选集相关入口整体隐藏。 */
@@ -192,8 +189,6 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
     /** 焦点记忆的列与列内下标；右列重建后仍能恢复（官方标签↓回到中列/右列上次项）。 */
     private int lastSettingCol = 0;
     private int lastSettingIndex = -1;
-    /** 官方聚焦标签胶囊（200×80），独立视图，定位到当前焦点/展开的标签。 */
-    private View tabPill;
     private final List<View> tabListItems = new ArrayList<View>();
     /** 字幕标签内容区缓存的 NAS 轨道（首次展开时异步读取）。 */
     private final List<SubtitleTrack> subtitleTracks = new ArrayList<SubtitleTrack>();
@@ -212,16 +207,11 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
     private int pendingRowFocus = -1;
     /** 标签列表重建中：期间焦点被移除，禁止「焦点离开标签」检查误收起面板。 */
     private boolean tabsRebuilding = false;
-    /** 标签行展开时整体上移 400px（官方 y=956 → 556）。 */
-    private static final int TAB_ROW_TOP_COLLAPSED = 719;
-    private static final int TAB_ROW_TOP_EXPANDED = 319;
     /** 标签列表项的 id 号段（避开 XML 里已有的 id）。 */
     private static final int TAB_ITEM_ID_BASE = 0x50000;
     /** 标签行左右顺序（官方 tab_view：选集/画质/字幕/音频/倍速/设置）。 */
     private static final int[] TAB_IDS = {R.id.btn_episodes, R.id.btn_quality,
             R.id.btn_subtitle, R.id.tab_audio, R.id.tab_speed, R.id.btn_settings};
-    /** 标签槽原始左边界（与 XML marginLeft 一致），选中时左右各外扩 9px。 */
-    private static final int[] TAB_BASE_LEFT = {36, 280, 524, 768, 1012, 1256};
     /** 上次停留的标签：OSD 收起后按 ↓ 回到它（官方会直接展开该标签的列表）。 */
     private int lastTabId = 0;
     /** OSD 当前是否展开；收起时所有 OSD 控件 GONE，焦点只留在画面上。 */
@@ -432,9 +422,12 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
     private static final long ENGINE_START_GRACE_MS = 20000L;
 
     public void onCreate(Bundle savedInstanceState) {
+        setTheme(HoloTheme.PLAYER_STYLE);
+        requestWindowFeature(Window.FEATURE_NO_TITLE);
         super.onCreate(savedInstanceState);
-        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        setContentView(R.layout.activity_player);
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+                | WindowManager.LayoutParams.FLAG_FULLSCREEN);
+        setContentView(R.layout.activity_player_holo);
 
         surface = (SurfaceView) findViewById(R.id.player_surface);
         extendSurfaceForDecoderPadding();
@@ -442,7 +435,8 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
         osdMeta = (TextView) findViewById(R.id.osd_meta);
         osdNotice = (TextView) findViewById(R.id.osd_notice);
         loading = (TextView) findViewById(R.id.player_loading);
-        osdPanel = (FrameLayout) findViewById(R.id.osd_panel);
+        osdPanel = findViewById(R.id.osd_panel);
+        osdHeader = findViewById(R.id.osd_header);
         holder = surface.getHolder();
         holder.addCallback(this);
 
@@ -1116,9 +1110,6 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
     private void bindErrorButtonFocus(View button) {
         button.setOnFocusChangeListener(new View.OnFocusChangeListener() {
             public void onFocusChange(View v, boolean hasFocus) {
-                v.setBackgroundDrawable(roundRect(hasFocus ? 0x33FFFFFF : 0x00000000,
-                        8, 2, hasFocus ? 0xCCFFFFFF : 0x00000000));
-                ((TextView) v).setTextColor(hasFocus ? 0xFFFFFFFF : 0xCCFFFFFF);
                 v.setSelected(hasFocus);
             }
         });
@@ -1150,13 +1141,13 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
         LinearLayout panel = new LinearLayout(this);
         panel.setOrientation(LinearLayout.VERTICAL);
         panel.setGravity(android.view.Gravity.CENTER_HORIZONTAL);
-        panel.setBackgroundDrawable(roundRect(0xFF2F3035, 48, 2, 0x33FFFFFF));
+        HoloWidgets.setBackground(panel, R.attr.holoPanelBackground);
         panel.setPadding(38, 48, 38, 68);
 
-        // 官方是 180dp 的 ic_player_no_network 图标；无位图资源时用同尺寸描边圆 + 感叹号。
+        // 网络错误使用 Holo 面板与系统提示图标，不再绘制官方旧版大图。
         TextView mark = pxText("!", 72, 0xCCFFFFFF);
         mark.setGravity(android.view.Gravity.CENTER);
-        mark.setBackgroundDrawable(roundRect(0x00000000, 90, 3, 0x66FFFFFF));
+        HoloWidgets.setBackground(mark, R.attr.holoPanelBackground);
         panel.addView(mark, new LinearLayout.LayoutParams(180, 180));
 
         TextView title = pxText("网络异常\n请检查网络设置后重试", 34, 0xFFFFFFFF);
@@ -1195,7 +1186,7 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
         FrameLayout root = dialogRoot(d);
         LinearLayout panel = new LinearLayout(this);
         panel.setOrientation(LinearLayout.VERTICAL);
-        panel.setBackgroundDrawable(roundRect(0xFF2F3035, 48, 2, 0x33FFFFFF));
+        HoloWidgets.setBackground(panel, R.attr.holoPanelBackground);
         panel.setPadding(32, 32, 32, 32);
 
         TextView title = pxText("直连播放缺失内置字幕", 32, 0xCCFFFFFF);
@@ -1471,6 +1462,7 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
                     resumeAtMs = 0L;
                     hideLoading();
                     updateOsdMeta();
+                    syncPlayPauseButton();
                     // 转码方案说明只在起播阶段有意义；起播后它与 osdMeta 重复，清空
                     osdNotice.setText("");
                     if (fallback != null) {
@@ -1841,27 +1833,11 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
             loading.setVisibility(View.VISIBLE);
             loading.bringToFront();
         }
-        if (loadingSpinner != null) {
-            loadingSpinner.setVisibility(View.VISIBLE);
-            loadingSpinner.bringToFront();
-            if (loadingSpinner.getAnimation() == null) {
-                RotateAnimation spin = new RotateAnimation(0f, 360f,
-                        Animation.RELATIVE_TO_SELF, 0.5f,
-                        Animation.RELATIVE_TO_SELF, 0.5f);
-                spin.setDuration(900L);
-                spin.setRepeatCount(Animation.INFINITE);
-                loadingSpinner.startAnimation(spin);
-            }
-        }
     }
 
     private void hideLoading() {
         if (loadingIndicator != null) {
             loadingIndicator.setVisibility(View.GONE);
-        }
-        if (loadingSpinner != null) {
-            loadingSpinner.clearAnimation();
-            loadingSpinner.setVisibility(View.GONE);
         }
         if (loading != null) {
             loading.setVisibility(View.GONE);
@@ -1873,7 +1849,7 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
             return;
         }
         boolean forward = seconds > 0;
-        seekIcon.setImageResource(forward ? R.drawable.ic_seek_forward : R.drawable.ic_seek_rewind);
+        seekIcon.setImageResource(forward ? android.R.drawable.ic_media_ff : android.R.drawable.ic_media_rew);
         seekText.setText((forward ? "快进 " : "快退 ") + Math.abs(seconds) + " 秒");
         seekIndicator.setVisibility(View.VISIBLE);
         ui.removeCallbacks(seekIndicatorClear);
@@ -1948,10 +1924,9 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
 
     private void bindPlayerChrome() {
         playerTime = (TextView) findViewById(R.id.player_time);
-        loadingSpinner = (android.widget.ImageView) findViewById(R.id.player_loading_spinner);
         loadingIndicator = findViewById(R.id.player_loading_indicator);
         seekIndicator = findViewById(R.id.player_seek_indicator);
-        seekIcon = (android.widget.ImageView) findViewById(R.id.player_seek_icon);
+        seekIcon = (ImageView) findViewById(R.id.player_seek_icon);
         seekText = (TextView) findViewById(R.id.player_seek_text);
         playerSubtitle = (FrameLayout) findViewById(R.id.player_subtitle);
         // libass 位图承载层：初始 match_parent，出帧后收缩成「字幕脏区」大小，
@@ -1967,12 +1942,23 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
         subtitleImage.setClickable(false);
         playerSubtitle.addView(subtitleImage);
         playerProgress = (ProgressBar) findViewById(R.id.player_progress);
-        progressKnob = findViewById(R.id.player_progress_knob);
         progressBox = findViewById(R.id.player_progress_box);
         // OSD 收起后把焦点交回画面，按上/下键即可重新唤出控制栏
         surface.setFocusable(true);
         surface.setFocusableInTouchMode(true);
 
+        bindControl(R.id.player_play_pause, new View.OnClickListener() {
+            @Override
+            public void onClick(View v) { togglePlay(); }
+        });
+        bindControl(R.id.player_rewind, new View.OnClickListener() {
+            @Override
+            public void onClick(View v) { seekBy(-10, true, -10); }
+        });
+        bindControl(R.id.player_forward, new View.OnClickListener() {
+            @Override
+            public void onClick(View v) { seekBy(10, true, 10); }
+        });
         bindControl(R.id.btn_episodes, new View.OnClickListener() {
             public void onClick(View v) { showEpisodesMenu(); }
         });
@@ -2038,18 +2024,6 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
                 }
             }
         });
-        View.OnFocusChangeListener arrowFocus = new View.OnFocusChangeListener() {
-            public void onFocusChange(View v, boolean hasFocus) {
-                v.setBackgroundColor(hasFocus
-                        ? getResources().getColor(R.color.osd_row_focus) : 0x00000000);
-                ((TextView) v).setTextColor(hasFocus
-                        ? getResources().getColor(R.color.osd_on_light)
-                        : getResources().getColor(R.color.text));
-            }
-        };
-        osdEpPrev.setOnFocusChangeListener(arrowFocus);
-        osdEpNext.setOnFocusChangeListener(arrowFocus);
-        tabPill = findViewById(R.id.osd_tab_pill);
         // 标签行任一标签获得焦点 → 记住它并展开其内容；焦点离开标签行/列表 → 收起
         for (int i = 0; i < TAB_IDS.length; i++) {
             final View tab = findViewById(TAB_IDS[i]);
@@ -2068,35 +2042,26 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
                             }
                         }, 32);
                     }
-                    // 官方只有标签本身聚焦时才显示浅色胶囊；焦点进入列表后胶囊消失
-                    refreshTabPill();
                 }
             });
         }
-        // 中心播放/暂停图标（官方 iv_play_state）：暂停时显示，不参与焦点
-        iconFont = Typeface.createFromAsset(getAssets(), "official_icons.ttf");
-        centerPlay = (TextView) findViewById(R.id.player_center_play);
-        if (centerPlay != null) {
-            centerPlay.setTypeface(iconFont);
-            centerPlay.setText("\uEA85"); // play_circle
-        }
+        // 中心播放/暂停图标：暂停时显示，不参与焦点
+        centerPlay = (ImageView) findViewById(R.id.player_center_play);
+        playPauseButton = (ImageView) findViewById(R.id.player_play_pause);
+        syncPlayPauseButton();
 
-        // 唯一一份焦点顺序表；isFocusableControl 会按「仍存在 + 可见」实时过滤，
+        // 唯一一份焦点顺序表；relinkFocus 会按「仍存在 + 可见 + 可聚焦 + 可用」实时过滤，
         // 已移除或按场景隐藏的控件永远不会被焦点命中。
         osdFocusOrder.clear();
-        osdFocusOrder.add(progressBox);
-        // 标签行左右顺序必须跟随官方视觉顺序：选集/原画/字幕/音频/倍速/设置
-        int[] rowOrder = {R.id.btn_episodes, R.id.btn_quality, R.id.btn_subtitle,
-                R.id.tab_audio, R.id.tab_speed, R.id.btn_settings};
-        List<View> bound = new ArrayList<View>(controlButtons);
-        controlButtons.clear();
+        int[] rowOrder = {R.id.player_play_pause, R.id.player_rewind, R.id.player_forward,
+                R.id.player_progress_box, R.id.btn_episodes, R.id.btn_quality,
+                R.id.btn_subtitle, R.id.tab_audio, R.id.tab_speed, R.id.btn_settings};
         for (int i = 0; i < rowOrder.length; i++) {
             View v = findViewById(rowOrder[i]);
-            if (v != null && bound.contains(v) && !controlButtons.contains(v)) {
-                controlButtons.add(v);
+            if (v != null && !osdFocusOrder.contains(v)) {
+                osdFocusOrder.add(v);
             }
         }
-        osdFocusOrder.addAll(controlButtons);
         applyOsdMode();
         relinkFocus();
         // 官方 181 播放错误面板：全屏覆盖视频，图标 + 消息 + 重试/退出。
@@ -2157,8 +2122,6 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
                     rebuildTabList();
                 }
             });
-            installSubTileFocus(osdSubSelectTab);
-            installSubTileFocus(osdSubAdjustTab);
         }
         subAdjustOverlay = findViewById(R.id.sub_adjust_overlay);
         subAdjustPanel = (android.widget.LinearLayout) findViewById(R.id.sub_adjust_panel);
@@ -2168,8 +2131,7 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
         }
     }
 
-    /** 影视 OSD 对齐官方：标题/集信息/进度条/时间 + 标签行（选集/自动/字幕/音频/倍速/设置）；
-     *  直播 OSD 仅保留线路选择。顶栏官方无屏内入口，始终隐藏（返回走遥控 BACK）。 */
+    /** 影视 OSD 显示全部可用控件；直播仅保留播放/暂停与画质/线路。 */
     private void applyOsdMode() {
         String t = item == null || item.mediaType == null ? "" : item.mediaType.toLowerCase();
         liveMode = t.indexOf("live") >= 0 || t.indexOf("channel") >= 0;
@@ -2178,14 +2140,16 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
         playerTime.setVisibility(vod ? View.VISIBLE : View.GONE);
         playerProgress.setVisibility(vod ? View.VISIBLE : View.GONE);
         osdMeta.setVisibility(vod ? View.VISIBLE : View.GONE);
-        // 常驻标签：选集 / 原画 / 字幕 / 音频 / 倍速 / 设置；倍速按内核能力隐藏。
+        // 倍速按内核能力隐藏；内核不支持时同时收掉已展开面板与焦点记忆。
         boolean speedSupported = player != null && player.supportsSpeed();
-        findViewById(R.id.btn_quality).setVisibility(vod ? View.VISIBLE : View.GONE);
+        findViewById(R.id.player_rewind).setVisibility(vod ? View.VISIBLE : View.GONE);
+        findViewById(R.id.player_forward).setVisibility(vod ? View.VISIBLE : View.GONE);
+        findViewById(R.id.btn_episodes).setVisibility(vod ? View.VISIBLE : View.GONE);
+        findViewById(R.id.btn_quality).setVisibility(View.VISIBLE);
         findViewById(R.id.btn_subtitle).setVisibility(vod ? View.VISIBLE : View.GONE);
         findViewById(R.id.tab_audio).setVisibility(vod ? View.VISIBLE : View.GONE);
         findViewById(R.id.tab_speed).setVisibility(vod && speedSupported ? View.VISIBLE : View.GONE);
         findViewById(R.id.btn_settings).setVisibility(vod ? View.VISIBLE : View.GONE);
-        // 内核不支持倍速时，已展开的倍速面板和焦点记忆一起收掉。
         if (!speedSupported) {
             if (expandedTabId == R.id.tab_speed) {
                 collapseTabs();
@@ -2194,27 +2158,21 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
                 lastTabId = R.id.tab_audio;
             }
         }
-        // 选集按兄弟集决定（updateEpisodeButtons）；直播隐藏选集。
-        if (liveMode) {
-            findViewById(R.id.btn_episodes).setVisibility(View.GONE);
-        }
         relinkFocus();
-        // 标签可见性变化后重新排槽位，隐藏项不留空缺口
-        refreshTabPill();
     }
 
-    /** 兜底焦点链：只在当前可见控件之间循环，隐藏控件不设任何 nextFocus 目标。 */
+    /** 兜底焦点链：只在当前显示、可聚焦且可用的控件之间循环。 */
     private void relinkFocus() {
         List<View> visible = new ArrayList<View>();
         for (int i = 0; i < osdFocusOrder.size(); i++) {
             View v = osdFocusOrder.get(i);
-            if (v.getVisibility() == View.VISIBLE) {
+            if (v.isShown() && v.isFocusable() && v.isEnabled()) {
                 visible.add(v);
             }
         }
         for (int i = 0; i < osdFocusOrder.size(); i++) {
             View v = osdFocusOrder.get(i);
-            if (visible.isEmpty() || v.getVisibility() != View.VISIBLE) {
+            if (!visible.contains(v)) {
                 v.setNextFocusLeftId(View.NO_ID);
                 v.setNextFocusRightId(View.NO_ID);
                 v.setNextFocusUpId(View.NO_ID);
@@ -2243,15 +2201,12 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
             return;
         }
         if (expandedTabId == tabId) {
-            // 已展开时重建列表（如字幕页切换子菜单）也要保证元信息行隐藏
-            setOsdMetaVisible(false);
             return;
         }
         expandedTabId = tabId;
+        resetOsdAutoHide();
         // 字幕页左列（选择字幕/调整字幕）只在字幕标签出现，切到其他标签要收起
         applySubtitlePanelInsets();
-        setTabRowTop(TAB_ROW_TOP_EXPANDED);
-        setOsdMetaVisible(false);
         osdTabContent.setVisibility(View.VISIBLE);
         osdTabList.removeAllViews();
         osdEpGrid.removeAllViews();
@@ -2318,7 +2273,6 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
         if (tabId == R.id.btn_episodes) {
             linkEpisodeFocus();
         }
-        refreshTabPill();
     }
 
     /** 焦点离开标签行与列表就收起（从标签移到列表项时不会收起）。 */
@@ -2377,22 +2331,7 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
         if (osdTabContent != null) {
             osdTabContent.setVisibility(View.GONE);
         }
-        setTabRowTop(TAB_ROW_TOP_COLLAPSED);
-        setOsdMetaVisible(true);
         relinkFocus();
-        refreshTabPill();
-    }
-
-    /** 官方展开内容区时隐藏「编码信息 / 标题 / 进度条 / 时间」，收起时恢复。 */
-    private void setOsdMetaVisible(boolean visible) {
-        int vis = visible ? View.VISIBLE : View.GONE;
-        int[] ids = {R.id.osd_meta, R.id.osd_title, R.id.player_progress_box, R.id.player_time};
-        for (int i = 0; i < ids.length; i++) {
-            View v = findViewById(ids[i]);
-            if (v != null) {
-                v.setVisibility(vis);
-            }
-        }
     }
 
     /** OSD 标题上一行：优先显示分集信息，没有时显示当前候选流的分辨率与编码。 */
@@ -2449,103 +2388,7 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
                 + (bitrateKbps > 0 ? " / " + fmtBitrate(bitrateKbps) : "");
     }
 
-    /** 官方标签胶囊：标签获得焦点或该标签已展开时显示（焦点进入面板后胶囊仍留在选中标签）。
-     *  胶囊 198×70，相对 180×64 的标签槽左右各外扩 9px、上下各外扩 3px（204 实测）。 */
-    private void refreshTabPill() {
-        if (tabPill == null) {
-            return;
-        }
-        View active = null;
-        int slot = 0;
-        for (int i = 0; i < TAB_IDS.length; i++) {
-            View v = findViewById(TAB_IDS[i]);
-            if (v == null || v.getVisibility() != View.VISIBLE) {
-                continue;
-            }
-            // 胶囊只跟随真实焦点：焦点进入选集/列表后标签恢复常态，
-            // 否则标签胶囊与网格/列表行会同时高亮，出现两个焦点
-            boolean on = v.hasFocus();
-            // 官方选中标签自身 bounds 变宽到 198（左右各扩 9px），文字仍居中；
-            // 隐藏的标签不占槽位，后续标签依次前移，避免留下空缺口
-            if (v.getLayoutParams() instanceof FrameLayout.LayoutParams) {
-                FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) v.getLayoutParams();
-                int wantW = on ? 198 : 180;
-                int wantL = TAB_BASE_LEFT[Math.min(slot, TAB_BASE_LEFT.length - 1)]
-                        - (on ? 9 : 0);
-                if (lp.width != wantW || lp.leftMargin != wantL) {
-                    lp.width = wantW;
-                    lp.leftMargin = wantL;
-                    v.setLayoutParams(lp);
-                }
-            }
-            slot++;
-            if (v instanceof TextView) {
-                ((TextView) v).setTextColor(getResources().getColor(
-                        on ? R.color.osd_on_light : R.color.text));
-            }
-            if (on && active == null) {
-                active = v;
-            }
-        }
-        if (active == null) {
-            tabPill.setVisibility(View.GONE);
-            return;
-        }
-        tabPill.setVisibility(View.VISIBLE);
-        positionTabPill(active);
-        // 标签行整体上移/下移时布局要下一帧才生效，布局完成后再校准一次
-        final int activeId = active.getId();
-        tabPill.post(new Runnable() {
-            public void run() {
-                View v = findViewById(activeId);
-                if (v != null && tabPill.getVisibility() == View.VISIBLE) {
-                    positionTabPill(v);
-                }
-            }
-        });
-    }
-
-    private void positionTabPill(View tab) {
-        FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) tabPill.getLayoutParams();
-        // 标签是绝对定位，以 leftMargin/topMargin 为准，避免布局未刷新时 getLeft 还是旧值
-        FrameLayout.LayoutParams tlp = tab.getLayoutParams() instanceof FrameLayout.LayoutParams
-                ? (FrameLayout.LayoutParams) tab.getLayoutParams() : null;
-        boolean widened = tlp != null && tlp.width == 198;
-        int left = (tlp != null ? tlp.leftMargin : tab.getLeft()) - (widened ? 0 : 9);
-        int top = (tlp != null ? tlp.topMargin : tab.getTop()) - 3;
-        if (lp.leftMargin == left && lp.topMargin == top) {
-            return;
-        }
-        lp.leftMargin = left;
-        lp.topMargin = top;
-        tabPill.setLayoutParams(lp);
-    }
-
-    /** OSD 里的浅色胶囊/行背景。 */
-    private android.graphics.drawable.Drawable pill(int color, int radius) {
-        android.graphics.drawable.GradientDrawable d =
-                new android.graphics.drawable.GradientDrawable();
-        d.setColor(color);
-        d.setCornerRadius(radius);
-        return d;
-    }
-
-    /** 标签行整体上下移动：官方收起 y=956 / 展开 y=556，相对面板 top=237。 */
-    private void setTabRowTop(int top) {
-        int[] ids = {R.id.btn_episodes, R.id.btn_quality, R.id.btn_subtitle,
-                R.id.tab_audio, R.id.tab_speed, R.id.btn_settings};
-        for (int i = 0; i < ids.length; i++) {
-            View v = findViewById(ids[i]);
-            if (v == null) {
-                continue;
-            }
-            FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) v.getLayoutParams();
-            lp.topMargin = top;
-            v.setLayoutParams(lp);
-        }
-    }
-
-    /** 选集页：每行 15 集、每页最多两行，当前集白底强调。 */
+    /** 选集页：每行 15 集、每页最多两行，当前集用选中态标记。 */
     private void buildEpisodeGrid() {
         osdEpGrid.removeAllViews();
         tabListItems.clear();
@@ -2607,10 +2450,10 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
             cell.setClickable(true);
             cell.setId(TAB_ITEM_ID_BASE + i);
             final boolean selected = i == episodeAt;
-            // 当前集只用品牌蓝文字标记：白底专属于焦点，否则「标签胶囊 + 当前集白底」会被看成两个焦点
-            cell.setTextColor(getResources().getColor(
-                    selected ? R.color.player_brand : R.color.text));
-            cell.setBackground(pill(0x17FFFFFF, 6));
+            // 当前集用选中态标记；焦点描边由 Holo row selector 独立负责。
+            cell.setTextColor(getResources().getColorStateList(R.color.holo_text_selector));
+            cell.setSelected(selected);
+            HoloWidgets.setBackground(cell, R.attr.holoRowBackground);
             android.widget.LinearLayout.LayoutParams lp =
                     new android.widget.LinearLayout.LayoutParams(cellWidth, 64);
             lp.rightMargin = cellGap;
@@ -2618,16 +2461,6 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
             cell.setOnClickListener(new View.OnClickListener() {
                 public void onClick(View v) {
                     openEpisode(ep);
-                }
-            });
-            cell.setOnFocusChangeListener(new View.OnFocusChangeListener() {
-                public void onFocusChange(View v, boolean hasFocus) {
-                    v.setBackground(hasFocus
-                            ? pill(getResources().getColor(R.color.osd_row_focus), 6)
-                            : pill(0x17FFFFFF, 6));
-                    ((TextView) v).setTextColor(getResources().getColor(
-                            hasFocus ? R.color.osd_on_light
-                                    : (selected ? R.color.player_brand : R.color.text)));
                 }
             });
             tabListItems.add(cell);
@@ -2695,7 +2528,11 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
             label.setGravity(android.view.Gravity.CENTER_VERTICAL);
             row.addView(label, new android.widget.LinearLayout.LayoutParams(
                     android.widget.LinearLayout.LayoutParams.WRAP_CONTENT, 49));
-            row.setBackground(pill(0x17FFFFFF, 8));
+            icon.setTextColor(getResources().getColorStateList(R.color.holo_text_selector));
+            label.setTextColor(getResources().getColorStateList(R.color.holo_text_selector));
+            HoloWidgets.inheritParentState(icon, label);
+            row.setSelected(i == setGroup);
+            HoloWidgets.setBackground(row, R.attr.holoRowBackground);
             row.setOnFocusChangeListener(new View.OnFocusChangeListener() {
                 public void onFocusChange(View v, boolean hasFocus) {
                     // 官方左列随焦点切换右侧选项（无需按确认）
@@ -2769,32 +2606,10 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
         applyLeftRowStyles();
     }
 
-    /**
-     * 左列行样式（官方实测）：聚焦行整条 #EBEBEB 白底 + 深色图标文字；
-     * 非聚焦行暗色圆角底；当前参数组用品牌蓝文字标记，其余为 70% 白。
-     * 必须整列重刷，否则切换组时上一条会残留焦点色、出现两个高亮。
-     */
+    /** 选中态与焦点色由主题 selector 管理，焦点描边不改变行几何。 */
     private void applyLeftRowStyles() {
         for (int i = 0; i < setLeftItems.size(); i++) {
-            View row = setLeftItems.get(i);
-            if (!(row instanceof android.view.ViewGroup)) {
-                continue;
-            }
-            android.view.ViewGroup g = (android.view.ViewGroup) row;
-            if (g.getChildCount() < 2) {
-                continue;
-            }
-            boolean focused = row.hasFocus();
-            TextView icon = (TextView) g.getChildAt(0);
-            TextView label = (TextView) g.getChildAt(1);
-            row.setBackground(focused
-                    ? pill(getResources().getColor(R.color.osd_row_focus), 8)
-                    : pill(0x17FFFFFF, 8));
-            int color = focused
-                    ? getResources().getColor(R.color.osd_on_light)
-                    : (i == setGroup ? getResources().getColor(R.color.player_brand) : 0xB3FFFFFF);
-            icon.setTextColor(color);
-            label.setTextColor(color);
+            setLeftItems.get(i).setSelected(i == setGroup);
         }
     }
 
@@ -2802,7 +2617,7 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
         TextView tv = new TextView(this);
         tv.setText(text);
         tv.setTextSize(TypedValue.COMPLEX_UNIT_PX, 22);
-        tv.setTextColor(getResources().getColor(R.color.text));
+        tv.setTextColor(getResources().getColor(R.color.holo_text));
         tv.setGravity(android.view.Gravity.TOP | android.view.Gravity.LEFT);
         android.widget.LinearLayout.LayoutParams lp =
                 new android.widget.LinearLayout.LayoutParams(
@@ -2905,55 +2720,48 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
         final android.app.Dialog dialog = new android.app.Dialog(UiScale.dialogContext(this));
         dialog.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);
         final FrameLayout root = new FrameLayout(this);
-        root.setBackground(pill(0xF2141414, 12));
+        HoloWidgets.setBackground(root, R.attr.holoPanelBackground);
 
-        addDialogChild(root, dialogText(outro ? "片尾时长" : "片头时长", 22, R.color.text),
+        addDialogChild(root, dialogText(outro ? "片尾时长" : "片头时长", 22, R.color.holo_text),
                 44, 24, 600, 43);
         String scope = "生效范围: 《 " + (item == null ? "" : item.title) + " 》";
         if (item != null && item.subtitle != null && item.subtitle.length() > 0) {
             scope += "  " + item.subtitle;
         }
-        addDialogChild(root, dialogText(scope, 16, R.color.text_muted), 44, 67, 712, 33);
+        addDialogChild(root, dialogText(scope, 16, R.color.holo_text_secondary), 44, 67, 712, 33);
 
         View line = new View(this);
         line.setBackgroundColor(0x33FFFFFF);
         addDialogChild(root, line, 44, 124, 712, 1);
 
-        final TextView value = dialogText(durationText(trailerSeconds(outro)), 28, R.color.text);
+        final TextView value = dialogText(durationText(trailerSeconds(outro)), 28, R.color.holo_text);
         value.setGravity(android.view.Gravity.CENTER);
         addDialogChild(root, value, 40, 151, 720, 54);
 
         final int remain = outro ? remainingSeconds() : playedSeconds();
         // 官方该行：左侧 40px 起「当前播放剩余时间：X 分 Y 秒」，右侧 32px 收边「设为片尾」
         final FrameLayout remainRow = new FrameLayout(this);
-        remainRow.setBackground(pill(0x1FFFFFFF, 8));
+        HoloWidgets.setBackground(remainRow, R.attr.holoRowBackground);
         remainRow.setFocusable(true);
         remainRow.setClickable(true);
         remainRow.setFocusableInTouchMode(true);
         final TextView remainLeft = dialogText((outro ? "当前播放剩余时间：" : "当前播放时间：")
-                + durationText(remain), 20, R.color.text);
+                + durationText(remain), 20, R.color.holo_text);
         remainLeft.setGravity(android.view.Gravity.CENTER_VERTICAL);
         FrameLayout.LayoutParams rllp = new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.MATCH_PARENT);
         rllp.leftMargin = 40;
         remainRow.addView(remainLeft, rllp);
-        final TextView remainRight = dialogText(outro ? "设为片尾" : "设为片头", 20, R.color.text);
+        final TextView remainRight = dialogText(outro ? "设为片尾" : "设为片头", 20, R.color.holo_text);
         remainRight.setGravity(android.view.Gravity.CENTER_VERTICAL);
         FrameLayout.LayoutParams rrlp = new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.MATCH_PARENT);
         rrlp.rightMargin = 32;
         rrlp.gravity = android.view.Gravity.RIGHT;
         remainRow.addView(remainRight, rrlp);
-        remainRow.setOnFocusChangeListener(new View.OnFocusChangeListener() {
-            public void onFocusChange(View view, boolean hasFocus) {
-                view.setBackground(pill(hasFocus ? 0xFFFFFFFF : 0x1FFFFFFF, 8));
-                int color = getResources().getColor(
-                        hasFocus ? R.color.osd_on_light : R.color.text);
-                remainLeft.setTextColor(color);
-                remainRight.setTextColor(color);
-                expandDialogItem(view, hasFocus);
-            }
-        });
+        remainLeft.setTextColor(getResources().getColorStateList(R.color.holo_text_selector));
+        remainRight.setTextColor(getResources().getColorStateList(R.color.holo_text_selector));
+        HoloWidgets.inheritParentState(remainLeft, remainRight);
         addDialogChild(root, remainRow, 44, 231, 712, 98);
         remainRow.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
@@ -2963,10 +2771,11 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
         });
 
         final TextView custom = dialogText(
-                "自定义    ‹  " + durationText(trailerSeconds(outro)) + "  ›", 20, R.color.text);
+                "自定义    ‹  " + durationText(trailerSeconds(outro)) + "  ›", 20, R.color.holo_text);
         custom.setGravity(android.view.Gravity.CENTER_VERTICAL);
         custom.setPadding(44, 0, 24, 0);
-        prepareDialogItem(custom, 0x1FFFFFFF);
+        custom.setTextColor(getResources().getColorStateList(R.color.holo_text_selector));
+        HoloWidgets.setBackground(custom, R.attr.holoRowBackground);
         custom.setFocusableInTouchMode(true);
         addDialogChild(root, custom, 44, 353, 712, 102);
         custom.setOnKeyListener(new View.OnKeyListener() {
@@ -2992,7 +2801,6 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
         });
 
         final TextView reset = dialogButton("重置");
-        prepareDialogItem(reset, 0x1FFFFFFF);
         addDialogChild(root, reset, 144, 479, 250, 68);
         reset.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
@@ -3003,7 +2811,6 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
         });
 
         final TextView confirm = dialogButton("确定");
-        prepareDialogItem(confirm, 0x1FFFFFFF);
         addDialogChild(root, confirm, 406, 479, 250, 68);
         confirm.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
@@ -3044,43 +2851,7 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
     }
 
     private TextView dialogButton(String text) {
-        TextView v = dialogText(text, 20, R.color.text);
-        v.setGravity(android.view.Gravity.CENTER);
-        v.setFocusable(true);
-        v.setClickable(true);
-        return v;
-    }
-
-    /** 对话框行的聚焦态：白底 + 深色文字，左右各外扩 14px（官方 204 实测）。 */
-    private void prepareDialogItem(final TextView v, final int normalBg) {
-        v.setFocusable(true);
-        v.setClickable(true);
-        v.setFocusableInTouchMode(true);
-        v.setBackground(pill(normalBg, 8));
-        v.setOnFocusChangeListener(new View.OnFocusChangeListener() {
-            public void onFocusChange(View view, boolean hasFocus) {
-                view.setBackground(pill(hasFocus ? 0xFFFFFFFF : normalBg, 8));
-                ((TextView) view).setTextColor(getResources().getColor(
-                        hasFocus ? R.color.osd_on_light : R.color.text));
-                expandDialogItem(view, hasFocus);
-            }
-        });
-    }
-
-    private void expandDialogItem(View v, boolean expanded) {
-        ViewGroup.LayoutParams p = v.getLayoutParams();
-        if (!(p instanceof FrameLayout.LayoutParams)) {
-            return;
-        }
-        FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) p;
-        int[] base = (int[]) v.getTag();
-        if (base == null) {
-            base = new int[]{lp.leftMargin, lp.width};
-            v.setTag(base);
-        }
-        lp.leftMargin = base[0] - (expanded ? 14 : 0);
-        lp.width = base[1] + (expanded ? 28 : 0);
-        v.setLayoutParams(lp);
+        return holoButton(text, null);
     }
 
     private void addDialogChild(FrameLayout root, View child, int left, int top, int w, int h) {
@@ -3346,6 +3117,8 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
                          int size, boolean bold) {
         android.widget.LinearLayout row = new android.widget.LinearLayout(this);
         row.setOrientation(android.widget.LinearLayout.HORIZONTAL);
+        HoloWidgets.setBackground(row, R.attr.holoRowBackground);
+        row.setFocusable(false);
         TextView k = new TextView(this);
         k.setText(key + "：");
         k.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, 24);
@@ -3503,7 +3276,7 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
             hint.setText("图像模式需解码器和显示设备同时支持。卡顿或色彩异常时，建议切换为较低规格。"
                     + "播放不支持的格式时，将自动转码并色调映射（需开启 GPU 加速）。");
             hint.setTextSize(TypedValue.COMPLEX_UNIT_PX, 16);
-            hint.setTextColor(getResources().getColor(R.color.text_muted));
+            hint.setTextColor(getResources().getColor(R.color.holo_text_secondary));
             hint.setLineSpacing(0, 1.2f);
             advancedRight.addView(hint, new android.widget.LinearLayout.LayoutParams(
                     android.widget.LinearLayout.LayoutParams.MATCH_PARENT, 122));
@@ -4036,24 +3809,8 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
         if (osdSubSelectTab == null || osdSubAdjustTab == null) {
             return;
         }
-        osdSubSelectTab.setBackgroundColor(
-                subMenu == 0 ? 0x33FFFFFF : 0x17FFFFFF);
-        osdSubAdjustTab.setBackgroundColor(
-                subMenu == 1 ? 0x33FFFFFF : 0x17FFFFFF);
-    }
-
-    private void installSubTileFocus(final TextView tile) {
-        tile.setOnFocusChangeListener(new View.OnFocusChangeListener() {
-            public void onFocusChange(View v, boolean hasFocus) {
-                if (hasFocus) {
-                    v.setBackgroundColor(getResources().getColor(R.color.osd_row_focus));
-                    ((TextView) v).setTextColor(getResources().getColor(R.color.osd_on_light));
-                } else {
-                    updateSubTileState();
-                    ((TextView) v).setTextColor(getResources().getColor(R.color.text));
-                }
-            }
-        });
+        osdSubSelectTab.setSelected(subMenu == 0);
+        osdSubAdjustTab.setSelected(subMenu == 1);
     }
 
     /** 官方「调整字幕」子菜单：调整位置 / 调整大小 / 调整偏移 / 重置。 */
@@ -4105,6 +3862,7 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
         }
         subAdjustKind = kind;
         subAdjustShown = true;
+        resetOsdAutoHide();
         subAdjustValue = null;
         subAdjustPanel.removeAllViews();
         android.widget.FrameLayout.LayoutParams lp =
@@ -4144,8 +3902,10 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
                         android.widget.LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f);
         subAdjustPanel.addView(row, rowLp);
 
-        TextView left = new TextView(this);
-        left.setText(kind == ADJ_OFFSET ? "◀" : "▲");
+        TextView left = holoButton(kind == ADJ_OFFSET ? "◀" : "▲", null);
+        left.setFocusable(false);
+        left.setClickable(false);
+        left.setMinWidth(0);
         left.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, 36);
         left.setTextColor(0xFFFFFFFF);
         left.setIncludeFontPadding(false);
@@ -4161,8 +3921,10 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
         row.addView(subAdjustValue, new android.widget.LinearLayout.LayoutParams(0,
                 android.widget.LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
-        TextView right = new TextView(this);
-        right.setText(kind == ADJ_OFFSET ? "▶" : "▼");
+        TextView right = holoButton(kind == ADJ_OFFSET ? "▶" : "▼", null);
+        right.setFocusable(false);
+        right.setClickable(false);
+        right.setMinWidth(0);
         right.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, 36);
         right.setTextColor(0xFFFFFFFF);
         right.setIncludeFontPadding(false);
@@ -4170,7 +3932,7 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
         row.addView(right);
 
         TextView hint = new TextView(this);
-        hint.setText(kind == ADJ_OFFSET ? "按左右调整时间偏移" : "按上下调整字幕位置");
+        hint.setText(kind == ADJ_OFFSET ? "按左右调整时间偏移" : "按左右调整字幕位置");
         hint.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, 32);
         hint.setTextColor(0xCCFFFFFF);
         hint.setIncludeFontPadding(false);
@@ -4190,36 +3952,21 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
         subSizeTarget = null;
         for (int i = 0; i < scales.length; i++) {
             final float scale = scales[i];
-            final TextView row = new TextView(this);
-            row.setText(Math.round(scale * 100) + "%");
-            row.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, 28);
-            row.setTextColor(getResources().getColor(R.color.text));
+            final TextView row = holoButton(Math.round(scale * 100) + "%",
+                    new View.OnClickListener() {
+                        public void onClick(View v) {
+                            subScale = scale;
+                            saveSubtitleAdjust();
+                            refreshSubtitleGeometry();
+                            closeSubAdjust();
+                        }
+                    });
             if (Math.abs(subScale - scale) < 0.01f) {
                 row.setTypeface(Typeface.DEFAULT_BOLD);
                 subSizeTarget = row;
             }
             row.setIncludeFontPadding(false);
             row.setGravity(android.view.Gravity.CENTER);
-            row.setFocusable(true);
-            row.setFocusableInTouchMode(true);
-            row.setClickable(true);
-            row.setOnClickListener(new View.OnClickListener() {
-                public void onClick(View v) {
-                    subScale = scale;
-                    saveSubtitleAdjust();
-                    refreshSubtitleGeometry();
-                    closeSubAdjust();
-                }
-            });
-            row.setOnFocusChangeListener(new View.OnFocusChangeListener() {
-                public void onFocusChange(View v, boolean hasFocus) {
-                    v.setBackgroundColor(hasFocus
-                            ? getResources().getColor(R.color.osd_row_focus) : 0x00000000);
-                    row.setTextColor(hasFocus
-                            ? getResources().getColor(R.color.osd_on_light)
-                            : getResources().getColor(R.color.text));
-                }
-            });
             android.widget.LinearLayout.LayoutParams lp =
                     new android.widget.LinearLayout.LayoutParams(
                             android.widget.LinearLayout.LayoutParams.MATCH_PARENT, 80);
@@ -4240,23 +3987,11 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
     }
 
     private void stepSubAdjust(int direction) {
-        if (subAdjustKind == ADJ_OFFSET) {
-            subOffsetMs += direction * 100L;
-            if (subOffsetMs > 30000L) {
-                subOffsetMs = 30000L;
-            }
-            if (subOffsetMs < -30000L) {
-                subOffsetMs = -30000L;
-            }
-        } else {
-            subYOffset += direction * 24;
-            if (subYOffset > 400) {
-                subYOffset = 400;
-            }
-            if (subYOffset < -400) {
-                subYOffset = -400;
-            }
-        }
+        SubtitlePolicy.Values next = SubtitlePolicy.step(subAdjustKind, direction,
+                new SubtitlePolicy.Values(subOffsetMs, subScale, subYOffset));
+        subOffsetMs = next.offsetMs;
+        subScale = next.scale;
+        subYOffset = next.yOffset;
         saveSubtitleAdjust();
         if (subAdjustKind == ADJ_OFFSET) {
             requestSubtitleFrame();
@@ -4264,6 +3999,21 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
             refreshSubtitleGeometry();
         }
         updateSubAdjustValue();
+        if (subAdjustKind == ADJ_SIZE) {
+            focusSubSizeScale();
+        }
+    }
+
+    private void focusSubSizeScale() {
+        String label = Math.round(subScale * 100) + "%";
+        for (int i = 0; subAdjustPanel != null && i < subAdjustPanel.getChildCount(); i++) {
+            View child = subAdjustPanel.getChildAt(i);
+            // 实际档位由按钮文本决定，焦点跟随当前档位而不是修改文字或几何。
+            if (child instanceof TextView && label.contentEquals(((TextView) child).getText())) {
+                child.requestFocus();
+                break;
+            }
+        }
     }
 
     private void saveSubtitleAdjust() {
@@ -4369,54 +4119,12 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
         return d;
     }
 
-    private static android.graphics.drawable.GradientDrawable roundRect(int color, int radiusPx) {
-        android.graphics.drawable.GradientDrawable g =
-                new android.graphics.drawable.GradientDrawable();
-        g.setShape(android.graphics.drawable.GradientDrawable.RECTANGLE);
-        g.setColor(color);
-        g.setCornerRadius(radiusPx);
-        return g;
-    }
-
-    private static android.graphics.drawable.GradientDrawable roundRect(int color, int radiusPx,
-                                                                        int strokePx, int strokeColor) {
-        android.graphics.drawable.GradientDrawable g = roundRect(color, radiusPx);
-        g.setStroke(strokePx, strokeColor);
-        return g;
-    }
-
     private FrameLayout dialogRoot(android.app.Dialog d) {
         FrameLayout root = new FrameLayout(this);
         root.setLayoutParams(new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         d.setContentView(root);
         return root;
-    }
-
-    /** 官方 IconView 用的图标字体（assets/iconfont.ttf），与官方码点一一对应。 */
-    private Typeface officialIconTypeface;
-
-    private Typeface iconTypeface() {
-        if (officialIconTypeface == null) {
-            try {
-                officialIconTypeface = Typeface.createFromAsset(getAssets(), "iconfont.ttf");
-            } catch (Throwable t) {
-                officialIconTypeface = iconFont != null ? iconFont : Typeface.DEFAULT;
-            }
-        }
-        return officialIconTypeface;
-    }
-
-    /** 按官方 icon_ 字符串资源里的码点输出图标字形（字号同样按 px 传入）。 */
-    private TextView iconGlyph(String glyph, int sizePx, int color) {
-        TextView v = new TextView(this);
-        v.setText(glyph);
-        v.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, sizePx);
-        v.setTextColor(color);
-        v.setTypeface(iconTypeface());
-        v.setIncludeFontPadding(false);
-        v.setGravity(android.view.Gravity.CENTER);
-        return v;
     }
 
     /** 官方 dp/sp 数值在本机当作 px 用；统一入口避免再写出 SP 缩放。 */
@@ -4429,30 +4137,28 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
         return v;
     }
 
-    /** 官方 icon_arrow_right_s / icon_download / icon_check 码点。 */
-    private static final String ICON_ARROW_RIGHT = "\uE85F";
-    private static final String ICON_DOWNLOAD = "\uEAF4";
-    private static final String ICON_CHECK = "\uEAC5";
+    private TextView textGlyph(String glyph, int sizePx, int color) {
+        TextView v = pxText(glyph, sizePx, color);
+        v.setGravity(android.view.Gravity.CENTER);
+        return v;
+    }
 
-    /** 官方弹窗按钮：68dp 高、26sp、最大圆角；聚焦白底深色字。 */
+    private TextView holoButton(String label, View.OnClickListener click) {
+        TextView button = (TextView) android.view.LayoutInflater.from(this)
+                .inflate(R.layout.holo_button, null, false);
+        button.setText(label);
+        button.setGravity(android.view.Gravity.CENTER);
+        button.setIncludeFontPadding(false);
+        HoloWidgets.makeFocusable(button);
+        if (click != null) {
+            button.setOnClickListener(click);
+        }
+        return button;
+    }
+
+    /** 弹窗按钮统一使用 Holo Button，并在动作前关闭当前弹窗。 */
     private TextView dialogButton(String label, final Runnable action) {
-        final TextView b = new TextView(this);
-        b.setText(label);
-        b.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, 26);
-        b.setTextColor(0xCCFFFFFF);
-        b.setIncludeFontPadding(false);
-        b.setGravity(android.view.Gravity.CENTER);
-        b.setFocusable(true);
-        b.setFocusableInTouchMode(true);
-        b.setClickable(true);
-        b.setBackgroundDrawable(roundRect(0x00000000, 68));
-        b.setOnFocusChangeListener(new View.OnFocusChangeListener() {
-            public void onFocusChange(View v, boolean hasFocus) {
-                b.setBackgroundDrawable(roundRect(hasFocus ? 0xFFFFFFFF : 0x00000000, 68));
-                b.setTextColor(hasFocus ? 0xFF101114 : 0xCCFFFFFF);
-            }
-        });
-        b.setOnClickListener(new View.OnClickListener() {
+        return holoButton(label, new View.OnClickListener() {
             public void onClick(View v) {
                 dismissOsdDialog();
                 if (action != null) {
@@ -4460,7 +4166,6 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
                 }
             }
         });
-        return b;
     }
 
     /** 官方 dialog_add_subtitle_action：504 宽、标题 32、三个 66 高按钮。 */
@@ -4469,7 +4174,7 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
         FrameLayout root = dialogRoot(d);
         LinearLayout panel = new LinearLayout(this);
         panel.setOrientation(LinearLayout.VERTICAL);
-        panel.setBackgroundDrawable(roundRect(0xFF2F3035, 48, 1, 0x26FFFFFF));
+        HoloWidgets.setBackground(panel, R.attr.holoPanelBackground);
         panel.setPadding(32, 48, 32, 32);
         root.addView(panel, new FrameLayout.LayoutParams(504,
                 FrameLayout.LayoutParams.WRAP_CONTENT, android.view.Gravity.CENTER));
@@ -4502,23 +4207,10 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
         search.requestFocus();
     }
 
-    /** 官方 bg_add_subtitle_action_button：66 高、28sp，聚焦白底圆角 18。 */
+    /** 字幕操作按钮统一使用 Holo Button。 */
     private TextView addActionButton(LinearLayout parent, String label, int topMargin,
                                      final Runnable action) {
-        final TextView b = pxText(label, 28, 0xFFFFFFFF);
-        b.setGravity(android.view.Gravity.CENTER);
-        b.setFocusable(true);
-        b.setFocusableInTouchMode(true);
-        b.setClickable(true);
-        b.setBackgroundDrawable(roundRect(0xB2525459, 16));
-        b.setOnFocusChangeListener(new View.OnFocusChangeListener() {
-            public void onFocusChange(View v, boolean hasFocus) {
-                v.setBackgroundDrawable(roundRect(hasFocus ? 0xFFFFFFFF : 0xB2525459,
-                        hasFocus ? 18 : 16));
-                b.setTextColor(hasFocus ? 0xFF101114 : 0xFFFFFFFF);
-            }
-        });
-        b.setOnClickListener(new View.OnClickListener() {
+        final TextView b = holoButton(label, new View.OnClickListener() {
             public void onClick(View v) {
                 dismissOsdDialog();
                 if (action != null) {
@@ -4543,7 +4235,7 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
         final FrameLayout root = dialogRoot(d);
         final LinearLayout panel = new LinearLayout(this);
         panel.setOrientation(LinearLayout.VERTICAL);
-        panel.setBackgroundDrawable(roundRect(0xEB2B2D33, 48, 2, 0x26FFFFFF));
+        HoloWidgets.setBackground(panel, R.attr.holoPanelBackground);
         root.addView(panel, new FrameLayout.LayoutParams(1260, 940, android.view.Gravity.CENTER));
 
         // 头部：文件名 + 语言按钮（300×60，右侧 28 图标）
@@ -4573,10 +4265,10 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
         langBtn.setFocusable(true);
         langBtn.setFocusableInTouchMode(true);
         langBtn.setClickable(true);
-        langBtn.setBackgroundDrawable(roundRect(0xCC2F3035, 16, 2, 0x14FFFFFF));
+        HoloWidgets.setBackground(langBtn, R.attr.holoRowBackground);
         langBtn.addView(langLabel, new LinearLayout.LayoutParams(0,
                 LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-        final TextView arrow = iconGlyph(ICON_ARROW_RIGHT, 28, 0xCCFFFFFF);
+        final TextView arrow = textGlyph("›", 28, 0xCCFFFFFF);
         langBtn.addView(arrow, new LinearLayout.LayoutParams(28, 28));
         header.addView(langBtn, new LinearLayout.LayoutParams(300, 60));
 
@@ -4599,12 +4291,12 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
         panel.addView(scroll, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
 
-        // 官方 empty_subtitle：192 图标 + 24sp 说明，在列表区内居中
+        // Holo 空态：系统图标 + 24sp 说明，在列表区内居中
         final LinearLayout stateBox = new LinearLayout(this);
         stateBox.setOrientation(LinearLayout.VERTICAL);
         stateBox.setGravity(android.view.Gravity.CENTER);
         final android.widget.ImageView stateIcon = new android.widget.ImageView(this);
-        stateIcon.setImageResource(R.drawable.empty_sub);
+        stateIcon.setImageResource(android.R.drawable.ic_menu_info_details);
         stateIcon.setVisibility(View.GONE);
         stateBox.addView(stateIcon, new LinearLayout.LayoutParams(192, 192));
         final TextView stateText = pxText("正在搜索…", 24, 0xA6FFFFFF);
@@ -4621,14 +4313,9 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
                 showLanguagePopup(d, root, langBtn, langLabel, listBox, stateBox);
             }
         });
-        langBtn.setOnFocusChangeListener(new android.view.View.OnFocusChangeListener() {
-            public void onFocusChange(View v, boolean hasFocus) {
-                v.setBackgroundDrawable(roundRect(hasFocus ? 0xFFFFFFFF : 0xCC2F3035, 16, 2,
-                        0x14FFFFFF));
-                langLabel.setTextColor(hasFocus ? 0xFF101114 : 0xFFFFFFFF);
-                arrow.setTextColor(hasFocus ? 0xFF101114 : 0xCCFFFFFF);
-            }
-        });
+        langLabel.setTextColor(getResources().getColorStateList(R.color.holo_text_selector));
+        arrow.setTextColor(getResources().getColorStateList(R.color.holo_text_selector));
+        HoloWidgets.inheritParentState(langLabel, arrow);
 
         d.show();
         UiScale.wrapDialog(d);
@@ -4642,7 +4329,7 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
                                    final LinearLayout listBox, final LinearLayout stateBox) {
         final LinearLayout pop = new LinearLayout(this);
         pop.setOrientation(LinearLayout.VERTICAL);
-        pop.setBackgroundDrawable(roundRect(0xCC101114, 16, 1, 0x14FFFFFF));
+        HoloWidgets.setBackground(pop, R.attr.holoPanelBackground);
         pop.setPadding(16, 40, 16, 40);
 
         int[] a = new int[2];
@@ -4667,8 +4354,8 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
             row.setFocusable(true);
             row.setFocusableInTouchMode(true);
             row.setClickable(true);
-            row.setBackgroundDrawable(roundRect(0x00000000, 16));
-            TextView check = iconGlyph(ICON_CHECK, 32, 0xFFFFFFFF);
+            HoloWidgets.setBackground(row, R.attr.holoRowBackground);
+            TextView check = textGlyph("✓", 32, 0xFFFFFFFF);
             check.setVisibility(lan.equals(subtitleSearchLan) ? View.VISIBLE : View.INVISIBLE);
             row.addView(check, new LinearLayout.LayoutParams(32, 32));
             final TextView label = pxText(labels[i], 26, 0xFFFFFFFF);
@@ -4683,14 +4370,9 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
                 rlp.topMargin = 24;
             }
             pop.addView(row, rlp);
-            final TextView checkRef = check;
-            row.setOnFocusChangeListener(new View.OnFocusChangeListener() {
-                public void onFocusChange(View v, boolean hasFocus) {
-                    v.setBackgroundDrawable(roundRect(hasFocus ? 0xFFFFFFFF : 0x00000000, 16));
-                    label.setTextColor(hasFocus ? 0xFF101114 : 0xFFFFFFFF);
-                    checkRef.setTextColor(hasFocus ? 0xFF101114 : 0xFFFFFFFF);
-                }
-            });
+            label.setTextColor(getResources().getColorStateList(R.color.holo_text_selector));
+            check.setTextColor(getResources().getColorStateList(R.color.holo_text_selector));
+            HoloWidgets.inheritParentState(check, label);
             row.setOnClickListener(new View.OnClickListener() {
                 public void onClick(View v) {
                     root.removeView(pop);
@@ -4771,7 +4453,7 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
         }, "fntv-sub-search").start();
     }
 
-    /** 官方 empty_subtitle 空态：图标 + 24sp 说明；搜索中只显示文案。 */
+    /** Holo 空态：图标 + 24sp 说明；搜索中只显示文案。 */
     private void setSearchState(LinearLayout stateBox, boolean withIcon, String text) {
         stateBox.setVisibility(View.VISIBLE);
         stateBox.getChildAt(0).setVisibility(withIcon ? View.VISIBLE : View.GONE);
@@ -4796,7 +4478,7 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
         row.setFocusable(true);
         row.setFocusableInTouchMode(true);
         row.setClickable(true);
-        row.setBackgroundDrawable(roundRect(0x08FFFFFF, 16));
+        HoloWidgets.setBackground(row, R.attr.holoRowBackground);
 
         LinearLayout column = new LinearLayout(this);
         column.setOrientation(LinearLayout.VERTICAL);
@@ -4820,7 +4502,7 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
         column.addView(detail, dlp);
 
         FrameLayout tail = new FrameLayout(this);
-        final TextView icon = iconGlyph(ICON_DOWNLOAD, 36, 0xCCFFFFFF);
+        final TextView icon = textGlyph("↓", 36, 0xCCFFFFFF);
         tail.addView(icon, new FrameLayout.LayoutParams(36, 36,
                 android.view.Gravity.CENTER));
         final ProgressBar spinner = new ProgressBar(this);
@@ -4831,14 +4513,10 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
         tlp.leftMargin = 16;
         row.addView(tail, tlp);
 
-        row.setOnFocusChangeListener(new View.OnFocusChangeListener() {
-            public void onFocusChange(View v, boolean hasFocus) {
-                v.setBackgroundDrawable(roundRect(hasFocus ? 0xFFFFFFFF : 0x08FFFFFF, 16));
-                name.setTextColor(hasFocus ? 0xFF101114 : 0xFFFFFFFF);
-                detail.setTextColor(hasFocus ? 0x99101114 : 0xCCFFFFFF);
-                icon.setTextColor(hasFocus ? 0xFF101114 : 0xCCFFFFFF);
-            }
-        });
+        name.setTextColor(getResources().getColorStateList(R.color.holo_text_selector));
+        detail.setTextColor(getResources().getColorStateList(R.color.holo_text_selector));
+        icon.setTextColor(getResources().getColorStateList(R.color.holo_text_selector));
+        HoloWidgets.inheritParentState(column, tail, name, detail, icon);
         row.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
                 downloadSearchedSubtitle(s, icon, spinner);
@@ -4888,7 +4566,7 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
         FrameLayout root = dialogRoot(d);
         final LinearLayout panel = new LinearLayout(this);
         panel.setOrientation(LinearLayout.VERTICAL);
-        panel.setBackgroundDrawable(roundRect(0xCC2F3035, 28, 1, 0x26FFFFFF));
+        HoloWidgets.setBackground(panel, R.attr.holoPanelBackground);
         panel.setPadding(0, 40, 0, 40);
         root.addView(panel, new FrameLayout.LayoutParams(1225, 924, android.view.Gravity.CENTER));
 
@@ -4907,24 +4585,12 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
         header.addView(pathLabel, new LinearLayout.LayoutParams(0,
                 LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
-        final TextView close = pxText("关闭", 28, 0xCCFFFFFF);
-        close.setGravity(android.view.Gravity.CENTER);
-        close.setPadding(48, 0, 48, 0);
-        close.setFocusable(true);
-        close.setFocusableInTouchMode(true);
-        close.setClickable(true);
-        close.setBackgroundDrawable(roundRect(0xFF2F3035, 64));
-        close.setOnFocusChangeListener(new View.OnFocusChangeListener() {
-            public void onFocusChange(View v, boolean hasFocus) {
-                close.setBackgroundDrawable(roundRect(hasFocus ? 0xFFFFFFFF : 0xFF2F3035, 64));
-                close.setTextColor(hasFocus ? 0xFF101114 : 0xCCFFFFFF);
-            }
-        });
-        close.setOnClickListener(new View.OnClickListener() {
+        final TextView close = holoButton("关闭", new View.OnClickListener() {
             public void onClick(View v) {
                 dismissOsdDialog();
             }
         });
+        close.setPadding(48, 0, 48, 0);
         LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT, 64);
         clp.leftMargin = 20;
@@ -5124,18 +4790,15 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
         row.setFocusable(true);
         row.setFocusableInTouchMode(true);
         row.setClickable(true);
-        row.setBackgroundDrawable(roundRect(0x00000000, 16));
+        HoloWidgets.setBackground(row, R.attr.holoRowBackground);
 
         final TextView dirIcon;
         if (dir) {
-            dirIcon = iconGlyph(ICON_ARROW_RIGHT, 40, 0xCCFFFFFF);
+            dirIcon = textGlyph("›", 40, 0xCCFFFFFF);
             row.addView(dirIcon, new LinearLayout.LayoutParams(60, 60));
         } else {
-            dirIcon = null;
-            android.widget.ImageView iv = new android.widget.ImageView(this);
-            iv.setImageResource(R.drawable.ic_subtitle);
-            iv.setScaleType(android.widget.ImageView.ScaleType.FIT_CENTER);
-            row.addView(iv, new LinearLayout.LayoutParams(60, 60));
+            dirIcon = textGlyph("CC", 32, 0xCCFFFFFF);
+            row.addView(dirIcon, new LinearLayout.LayoutParams(60, 60));
         }
 
         final TextView name = pxText(label, 28, 0xFFFFFFFF);
@@ -5147,15 +4810,11 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
         nlp.leftMargin = 18;
         row.addView(name, nlp);
 
-        row.setOnFocusChangeListener(new View.OnFocusChangeListener() {
-            public void onFocusChange(View v, boolean hasFocus) {
-                row.setBackgroundDrawable(roundRect(hasFocus ? 0xFFFFFFFF : 0x00000000, 16));
-                name.setTextColor(hasFocus ? 0xFF101114 : 0xFFFFFFFF);
-                if (dirIcon != null) {
-                    dirIcon.setTextColor(hasFocus ? 0xFF101114 : 0xCCFFFFFF);
-                }
-            }
-        });
+        name.setTextColor(getResources().getColorStateList(R.color.holo_text_selector));
+        if (dirIcon != null) {
+            dirIcon.setTextColor(getResources().getColorStateList(R.color.holo_text_selector));
+        }
+        HoloWidgets.inheritParentState(dirIcon, name);
         row.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
                 action.run();
@@ -5278,7 +4937,7 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
         FrameLayout root = dialogRoot(d);
         LinearLayout panel = new LinearLayout(this);
         panel.setOrientation(LinearLayout.VERTICAL);
-        panel.setBackgroundDrawable(roundRect(0xCC2F3035, 16, 1, 0x26FFFFFF));
+        HoloWidgets.setBackground(panel, R.attr.holoPanelBackground);
         panel.setPadding(32, 32, 32, 32);
         root.addView(panel, new FrameLayout.LayoutParams(534,
                 FrameLayout.LayoutParams.WRAP_CONTENT, android.view.Gravity.CENTER));
@@ -5314,23 +4973,7 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
         dlp.bottomMargin = 24;
         panel.addView(divider, dlp);
 
-        final TextView del = new TextView(this);
-        del.setText("删除");
-        del.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, 26);
-        del.setTextColor(0xCCFFFFFF);
-        del.setIncludeFontPadding(false);
-        del.setGravity(android.view.Gravity.CENTER);
-        del.setFocusable(true);
-        del.setFocusableInTouchMode(true);
-        del.setClickable(true);
-        del.setBackgroundDrawable(roundRect(0x00000000, 68));
-        del.setOnFocusChangeListener(new View.OnFocusChangeListener() {
-            public void onFocusChange(View v, boolean hasFocus) {
-                del.setBackgroundDrawable(roundRect(hasFocus ? 0xFFBF0023 : 0x00000000, 68));
-                del.setTextColor(hasFocus ? 0xFFFFFFFF : 0xCCFFFFFF);
-            }
-        });
-        del.setOnClickListener(new View.OnClickListener() {
+        final TextView del = holoButton("删除", new View.OnClickListener() {
             public void onClick(View v) {
                 deleteSubtitleTrack(track);
             }
@@ -5453,7 +5096,6 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
         try {
             expandedTabId = 0;
             applySubtitlePanelInsets();
-            setOsdMetaVisible(false);
             osdTabList.removeAllViews();
             tabListItems.clear();
             expandTab(tab);
@@ -5499,10 +5141,7 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
         }
     }
 
-    /** 一行 = [✓][文字]，行高 80、行距 88，与官方 routine_list_tile 一致。
-     *  204 实测：两页首行均 y=676，行自带约 9% 白色半透明底（over 视频亮度实测 +18）；
-     *  列表行（音频/字幕/画质/倍速）勾选 [421,y][453,y+32]、文字墨迹 x=453（紧贴勾选）；
-     *  设置选项行勾选 [556,y+24][588,y+56]、文字边界 x=588 但墨迹从 x=617 起（TextView 内 29px 内边距）。 */
+    /** 统一 Holo 菜单行：选中勾选与焦点描边互不改变几何。 */
     private View createTabRow(final String label, boolean selected, boolean enabled,
                               boolean speedRow, View.OnClickListener click) {
         return createTabRow(label, null, selected, enabled, speedRow, false, click);
@@ -5516,78 +5155,31 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
     private View createTabRow(final String label, final String detail, boolean selected,
                               boolean enabled, boolean speedRow, boolean optionGap,
                               View.OnClickListener click) {
-        android.widget.LinearLayout row = new android.widget.LinearLayout(this);
-        android.widget.LinearLayout.LayoutParams lp = new android.widget.LinearLayout.LayoutParams(
-                android.widget.LinearLayout.LayoutParams.MATCH_PARENT, 80);
-        lp.bottomMargin = 8;
-        row.setLayoutParams(lp);
-        row.setOrientation(android.widget.LinearLayout.HORIZONTAL);
-        row.setGravity(android.view.Gravity.CENTER_VERTICAL);
-        row.setPadding(36, 0, 36, 0);
-        row.setBackgroundColor(0x17FFFFFF);
+        View row = android.view.LayoutInflater.from(this)
+                .inflate(R.layout.player_menu_row, null, false);
+        row.setLayoutParams(new android.widget.LinearLayout.LayoutParams(
+                android.widget.LinearLayout.LayoutParams.MATCH_PARENT, 96));
         row.setId(TAB_ITEM_ID_BASE + tabListItems.size());
-        row.setFocusable(true);
-        row.setFocusableInTouchMode(true);
-        row.setClickable(true);
+        row.setEnabled(enabled);
         row.setOnClickListener(click);
 
-        // 官方勾选是 32×32 ImageView 内的完整图形，不用字体字形（26sp "✓" 会被 32px 视图裁掉）
-        final CheckView check = new CheckView(this);
+        android.widget.CheckedTextView check =
+                (android.widget.CheckedTextView) row.findViewById(R.id.player_row_check);
         check.setChecked(selected);
-        check.setCheckColor(getResources().getColor(R.color.text));
-        // 官方勾选墨迹相对 32×32 槽位上移约 5px，与文字视觉中线对齐
-        check.setTranslationY(-5f);
-        row.addView(check, new android.widget.LinearLayout.LayoutParams(32, 32));
-
-        final TextView text = new TextView(this);
+        TextView text = (TextView) row.findViewById(R.id.player_row_label);
         text.setText(label);
-        text.setTextSize(TypedValue.COMPLEX_UNIT_PX, 22);
-        text.setIncludeFontPadding(false);
-        text.setPadding(optionGap ? 29 : 0, 0, 0, 0);
-        text.setTextColor(getResources().getColor(
-                enabled ? R.color.text : R.color.text_muted));
-        // 官方文字框高 49、在 80 行内垂直居中，字形默认顶部对齐（墨迹落在 y+19..y+49）
-        android.widget.LinearLayout.LayoutParams tlp =
-                new android.widget.LinearLayout.LayoutParams(0, 49, 1f);
-        row.addView(text, tlp);
-
-        final TextView detailView;
+        text.setEnabled(enabled);
+        TextView detailView = (TextView) row.findViewById(R.id.player_row_detail);
+        detailView.setEnabled(enabled);
         if (detail != null) {
-            detailView = new TextView(this);
             detailView.setText(detail);
-            detailView.setTextSize(TypedValue.COMPLEX_UNIT_PX, 22);
-            detailView.setSingleLine(true);
-            detailView.setTextColor(getResources().getColor(R.color.text_muted));
-            detailView.setPadding(0, 0, 0, 0);
-            row.addView(detailView, new android.widget.LinearLayout.LayoutParams(
-                    android.widget.LinearLayout.LayoutParams.WRAP_CONTENT,
-                    android.widget.LinearLayout.LayoutParams.WRAP_CONTENT));
+            detailView.setVisibility(View.VISIBLE);
         } else {
-            detailView = null;
+            detailView.setVisibility(View.GONE);
         }
 
         row.setOnFocusChangeListener(new View.OnFocusChangeListener() {
             public void onFocusChange(View v, boolean hasFocus) {
-                // 官方聚焦行是整条白底 + 深色文字与勾选，左侧收紧 22px
-                v.setBackgroundColor(hasFocus
-                        ? getResources().getColor(R.color.osd_row_focus) : 0x17FFFFFF);
-                v.setPadding(hasFocus ? 14 : 36, 0, 36, 0);
-                int size = hasFocus ? 34 : 32;
-                android.widget.LinearLayout.LayoutParams clp =
-                        (android.widget.LinearLayout.LayoutParams) check.getLayoutParams();
-                if (clp.width != size) {
-                    clp.width = size;
-                    clp.height = size;
-                    check.setLayoutParams(clp);
-                }
-                check.setCheckColor(getResources().getColor(
-                        hasFocus ? R.color.osd_on_light : R.color.text));
-                text.setTextColor(getResources().getColor(
-                        hasFocus ? R.color.osd_on_light : R.color.text));
-                if (detailView != null) {
-                    detailView.setTextColor(getResources().getColor(
-                            hasFocus ? R.color.osd_on_light : R.color.text_muted));
-                }
                 // 高级页：副项获得焦点即切换右列（官方 204 行为）
                 if (hasFocus && setMidItems.contains(v)) {
                     int at = setMidItems.indexOf(v);
@@ -5620,45 +5212,6 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
         return row;
     }
 
-    /** 官方勾选图形：32×32 内的完整折线对勾（204 墨迹约 23×16），随焦点/选中换色。 */
-    private static final class CheckView extends View {
-        private final android.graphics.Paint paint = new android.graphics.Paint(
-                android.graphics.Paint.ANTI_ALIAS_FLAG);
-        private boolean checked;
-
-        CheckView(android.content.Context context) {
-            super(context);
-            paint.setStyle(android.graphics.Paint.Style.STROKE);
-            paint.setStrokeCap(android.graphics.Paint.Cap.ROUND);
-            paint.setStrokeJoin(android.graphics.Paint.Join.ROUND);
-            paint.setColor(0xFFFFFFFF);
-        }
-
-        void setChecked(boolean value) {
-            checked = value;
-            invalidate();
-        }
-
-        void setCheckColor(int color) {
-            paint.setColor(color);
-            invalidate();
-        }
-
-        protected void onDraw(android.graphics.Canvas canvas) {
-            if (!checked) {
-                return;
-            }
-            float w = getWidth();
-            float h = getHeight();
-            paint.setStrokeWidth(Math.max(2f, w * 0.095f));
-            android.graphics.Path path = new android.graphics.Path();
-            path.moveTo(w * 0.34f, h * 0.50f);
-            path.lineTo(w * 0.54f, h * 0.68f);
-            path.lineTo(w * 0.97f, h * 0.26f);
-            canvas.drawPath(path, paint);
-        }
-    }
-
     private void prepareControl(View v, View.OnClickListener click) {
         v.setFocusable(true);
         v.setFocusableInTouchMode(true);
@@ -5682,6 +5235,20 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
         controlButtons.add(v);
     }
 
+    /** Keep the transport icon aligned with startup, resume and engine-driven changes. */
+    private void syncPlayPauseButton() {
+        if (playPauseButton == null || player == null) {
+            return;
+        }
+        boolean playing = false;
+        try {
+            playing = prepared && player.isPlaying();
+        } catch (Throwable ignored) {
+        }
+        playPauseButton.setImageResource(playing
+                ? android.R.drawable.ic_media_pause : android.R.drawable.ic_media_play);
+    }
+
     private void togglePlay() {
         L.i("Osd", "togglePlay requested prepared=" + (player != null && prepared));
         if (player == null || !prepared) {
@@ -5692,11 +5259,16 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
             userPaused = true;
             bufferUiStalledSinceMs = 0L;
             hideLoading();
-            if (centerPlay != null) centerPlay.setVisibility(View.VISIBLE);
+            if (centerPlay != null) {
+                centerPlay.setImageResource(android.R.drawable.ic_media_play);
+                centerPlay.setVisibility(View.VISIBLE);
+            }
+            syncPlayPauseButton();
         } else {
             player.play();
             userPaused = false;
             if (centerPlay != null) centerPlay.setVisibility(View.GONE);
+            syncPlayPauseButton();
             lastProgressMs = -1L;
             stalledTicks = 0;
             scheduleProgressCheck();
@@ -5762,6 +5334,32 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
     // OSD 状态机：上/下键或 seek 唤出，焦点落在进度条；5 秒无操作或返回键收起。
     // ------------------------------------------------------------------
 
+    private OsdKeys.Panel currentPanel() {
+        if (isErrorPanelShowing()) return OsdKeys.Panel.ERROR;
+        if (playInfoShown) return OsdKeys.Panel.PLAY_INFO;
+        if (subAdjustShown) return OsdKeys.Panel.SUBTITLE_ADJUST;
+        if (expandedTabId == R.id.btn_episodes) return OsdKeys.Panel.EPISODES;
+        if (expandedTabId == R.id.btn_quality) return OsdKeys.Panel.QUALITY;
+        if (expandedTabId == R.id.btn_subtitle) return OsdKeys.Panel.SUBTITLE;
+        if (expandedTabId == R.id.tab_audio) return OsdKeys.Panel.AUDIO;
+        if (expandedTabId == R.id.tab_speed) return OsdKeys.Panel.SPEED;
+        if (expandedTabId == R.id.btn_settings) return OsdKeys.Panel.SETTINGS;
+        return OsdKeys.Panel.NONE;
+    }
+
+    private void closeTopPanel() {
+        if (isErrorPanelShowing()) {
+            exitPlayer();
+        } else if (playInfoShown) {
+            playerPrefs.edit().putBoolean("info_overlay", false).commit();
+            hidePlayInfo();
+        } else if (subAdjustShown) {
+            closeSubAdjust();
+        } else if (expandedTabId != 0) {
+            collapseTabs();
+        }
+    }
+
     /** 展开 OSD，焦点落到进度条（官方模型），并把倍速标签刷新为当前值。 */
     private void showOsd() {
         if (Looper.myLooper() != Looper.getMainLooper()) {
@@ -5772,8 +5370,9 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
         }
         osdVisible = true;
         osdPanel.setVisibility(View.VISIBLE);
+        osdHeader.setVisibility(View.VISIBLE);
+        applyOsdMode();
         updateSpeedTabLabel(player == null ? 1f : player.getSpeed());
-        // 官方播放器无屏内顶栏（返回走遥控 BACK）
         View focused = validFocusedControl();
         if (focused == null) {
             focusDefaultControl();
@@ -5787,7 +5386,7 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
 
     private void resetOsdAutoHide() {
         ui.removeCallbacks(osdAutoHide);
-        if (osdVisible && !menuOpen && !subAdjustShown && !playInfoShown) {
+        if (osdVisible && !menuOpen && currentPanel() == OsdKeys.Panel.NONE) {
             ui.postDelayed(osdAutoHide, OsdKeys.TIMEOUT_MS);
         }
     }
@@ -5810,6 +5409,7 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
         osdVisible = false;
         collapseTabs();
         osdPanel.setVisibility(View.GONE);
+        osdHeader.setVisibility(View.GONE);
         // 焦点交给始终可见的画面，避免留在已隐藏的控件上
         surface.requestFocus();
         boolean playing = false;
@@ -5858,11 +5458,12 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
         return isFocusableControl(f) ? f : null;
     }
 
-    /** 官方 OSD 每次唤出都把焦点放在进度条上。 */
+    /** OSD 唤出后优先聚焦播放/暂停，直播隐藏进度条时也有有效落点。 */
     private void focusDefaultControl() {
-        if (progressBox != null && progressBox.getVisibility() == View.VISIBLE) {
-            progressBox.requestFocus();
-            lastOsdFocus = progressBox;
+        View playPause = findViewById(R.id.player_play_pause);
+        if (playPause != null && isFocusableControl(playPause)) {
+            playPause.requestFocus();
+            lastOsdFocus = playPause;
         }
     }
 
@@ -5887,206 +5488,32 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
         finish();
     }
 
-    /**
-     * 遥控器模型完全对齐官方（204 实测）：
-     * <ul>
-     *   <li>OSD 收起：确认 = 播放/暂停（不唤出 OSD）；左右 = 直接 ±10 秒（不唤出 OSD）；上下 = 唤出 OSD；</li>
-     *   <li>OSD 展开：确认 = 播放/暂停（进度条焦点）或触发当前控件；左右 = 进度条定位 / 标签行内移动；</li>
-     *   <li>下：进度条 → 上次停留的标签（自动展开其列表）→ 列表首行 → 下一行；</li>
-     *   <li>上：列表 → 所在标签 → 进度条（同时收起面板）；进度条上按上键官方无响应；</li>
-     *   <li>返回：收起 OSD（面板一起收）；OSD 已收起时退出播放器；</li>
-     *   <li>OSD 显示后 5 秒无操作自动收起；任何按键或触摸操作都会重新计时。</li>
-     * </ul>
-     */
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
         int code = event.getKeyCode();
         boolean down = event.getAction() == KeyEvent.ACTION_DOWN;
         boolean repeat = event.getRepeatCount() > 0;
+        OsdKeys.Panel panel = currentPanel();
 
-        if (isErrorPanelShowing()) {
+        if (code == KeyEvent.KEYCODE_BACK) {
             if (down && !repeat) {
-                if (TvKeys.isBack(code)) {
-                    exitPlayer();
-                } else if (OsdKeys.isOk(code)) {
-                    View focused = getCurrentFocus();
-                    if (focused == btnErrorRetry) {
-                        retryError();
-                    } else if (focused == btnErrorExit) {
-                        exitPlayer();
-                    } else {
-                        focusErrorPanel();
-                    }
-                } else if (code == OsdKeys.KEY_DPAD_LEFT
-                        || code == OsdKeys.KEY_DPAD_RIGHT
-                        || code == OsdKeys.KEY_DPAD_UP
-                        || code == OsdKeys.KEY_DPAD_DOWN) {
-                    View focused = getCurrentFocus();
-                    View target = focused == btnErrorRetry ? btnErrorExit : btnErrorRetry;
-                    if (target != null) target.requestFocus();
-                }
+                executeOsdAction(OsdKeys.back(osdVisible, panel), code);
             }
             return true;
         }
-
-        // INFO 打开播放信息；MENU 只唤醒 OSD，不抢占播放信息入口。
-        if (code == 165 /* KEYCODE_INFO */) {
-            if (down && !repeat) {
-                if (playInfoShown) {
-                    playerPrefs.edit().putBoolean("info_overlay", false).commit();
-                    hidePlayInfo();
-                } else {
-                    showPlayInfo();
-                }
+        if (!down) {
+            if ((code == OsdKeys.KEY_DPAD_LEFT || code == OsdKeys.KEY_DPAD_RIGHT)
+                    && seekHeld) {
+                ui.removeCallbacks(seekHoldStop);
+                ui.postDelayed(seekHoldStop, 200L);
+                return true;
             }
-            return true;
-        }
-        if (code == KeyEvent.KEYCODE_MENU) {
-            if (down && !repeat) {
-                if (playInfoShown) hidePlayInfo();
-                showOsd();
-            }
-            return true;
+            return super.dispatchKeyEvent(event);
         }
 
-        // 播放信息浮层打开时只保留「关闭」：OK/BACK 关闭，方向键不穿透到 OSD。
-        if (playInfoShown) {
-            if (TvKeys.isBack(code) || OsdKeys.isOk(code)) {
-                if (down && !repeat) {
-                    playerPrefs.edit().putBoolean("info_overlay", false).commit();
-                    hidePlayInfo();
-                }
-                return true;
-            }
-            if (OsdKeys.isPlayPause(code)) {
-                if (down && !repeat) {
-                    togglePlay();
-                }
-                return true;
-            }
-            if (code == OsdKeys.KEY_DPAD_UP || code == OsdKeys.KEY_DPAD_DOWN
-                    || code == OsdKeys.KEY_DPAD_LEFT || code == OsdKeys.KEY_DPAD_RIGHT) {
-                return true;
-            }
-        }
-
-        // 字幕调整弹窗：偏移/位置用方向键 ±，BACK/OK 关闭；大小列表仍由焦点行导航。
-        if (subAdjustShown) {
-            if (TvKeys.isBack(code)) {
-                if (down && !repeat) {
-                    closeSubAdjust();
-                }
-                return true;
-            }
-            if (subAdjustKind == ADJ_SIZE) {
-                return super.dispatchKeyEvent(event);
-            }
-            if (code == OsdKeys.KEY_DPAD_LEFT || code == OsdKeys.KEY_DPAD_RIGHT
-                    || code == OsdKeys.KEY_DPAD_UP || code == OsdKeys.KEY_DPAD_DOWN) {
-                if (down && !repeat) {
-                    stepSubAdjust((code == OsdKeys.KEY_DPAD_LEFT
-                            || code == OsdKeys.KEY_DPAD_UP) ? -1 : 1);
-                }
-                return true;
-            }
-            if (OsdKeys.isOk(code)) {
-                if (down && !repeat) {
-                    closeSubAdjust();
-                }
-                return true;
-            }
-            return true;
-        }
-
-        // 焦点异常掉到根视图时兜底回标签栏：否则方向键会被当成 seek、OK 会被当成播放/暂停。
-        if (osdVisible && down && !menuOpen) {
-            resetOsdAutoHide();
-            View cf = getCurrentFocus();
-            boolean lost = cf == null || cf.getParent() == null || !cf.isShown()
-                    || cf == getWindow().getDecorView() || cf.getId() == android.R.id.content;
-            if (lost) {
-                View target = findViewById(lastTabId);
-                if (target == null || !target.isShown()) {
-                    target = findViewById(R.id.btn_subtitle);
-                }
-                if (target != null) {
-                    target.requestFocus();
-                }
-            }
-        }
-
-        if (TvKeys.isBack(code)) {
-            if (down && !repeat && !menuOpen) {
-                if (osdVisible) {
-                    collapseOsd();
-                } else {
-                    exitPlayer();
-                }
-            }
-            return true;
-        }
-        if (TvKeys.isMenu(code)) {
-            if (down && !repeat) {
-                showOsd();
-                showOptions();
-            }
-            return true;
-        }
-
-        if (OsdKeys.isSeekLeft(code) || OsdKeys.isSeekRight(code)) {
-            if (!down) {
-                if (seekHeld) {
-                    ui.removeCallbacks(seekHoldStop);
-                    ui.postDelayed(seekHoldStop, 200L);
-                }
-                return true;
-            }
-            View f = getCurrentFocus();
-            if (osdVisible && isTabView(f)) {
-                moveTabFocus(OsdKeys.isSeekRight(code) ? 1 : -1);
-                return true;
-            }
-            if (osdVisible && isEpisodeArrow(f)) {
-                if (OsdKeys.isSeekRight(code) && f == osdEpPrev && !tabListItems.isEmpty()) {
-                    tabListItems.get(0).requestFocus();
-                } else if (OsdKeys.isSeekLeft(code) && f == osdEpNext
-                        && !tabListItems.isEmpty()) {
-                    tabListItems.get(tabListItems.size() - 1).requestFocus();
-                }
-                return true;
-            }
-            if (osdVisible && tabListItems.contains(f)) {
-                // 选集按 15 列排列，左右键只在本行格间移动；其余列表行官方保持焦点不动
-                if (expandedTabId == R.id.btn_episodes) {
-                    moveGridFocus(OsdKeys.isSeekRight(code) ? 1 : -1);
-                } else if (!setLeftItems.isEmpty()) {
-                    moveSettingsPaneFocus(OsdKeys.isSeekRight(code));
-                } else if (expandedTabId == R.id.btn_subtitle && OsdKeys.isSeekLeft(code)) {
-                    // 字幕页：左键回到左列（选择字幕 / 调整字幕），与官方一致
-                    TextView tile = subMenu == 1 ? osdSubAdjustTab : osdSubSelectTab;
-                    if (tile != null) {
-                        tile.requestFocus();
-                    }
-                }
-                return true;
-            }
-            if (osdVisible && (f == osdSubSelectTab || f == osdSubAdjustTab)) {
-                // 左列：→ 进入右侧列表首行；← 回到标签行「字幕」
-                if (OsdKeys.isSeekRight(code)) {
-                    if (!tabListItems.isEmpty()) {
-                        focusRow(0);
-                    } else {
-                        focusDownInOsd();
-                    }
-                } else {
-                    View subTab = findViewById(R.id.btn_subtitle);
-                    if (subTab != null) {
-                        subTab.requestFocus();
-                    }
-                }
-                return true;
-            }
-            int direction = OsdKeys.isSeekRight(code) ? 1 : -1;
+        OsdKeys.Action action = OsdKeys.action(osdVisible, panel, code);
+        if (action == OsdKeys.Action.SEEK_BACK || action == OsdKeys.Action.SEEK_FORWARD) {
+            int direction = action == OsdKeys.Action.SEEK_FORWARD ? 1 : -1;
             long now = SystemClock.elapsedRealtime();
             if (!seekHeld || seekDirection != direction || now - lastSeekDownAt > 800L) {
                 seekHoldSeconds = 10;
@@ -6097,56 +5524,196 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
             seekDirection = direction;
             lastSeekDownAt = now;
             ui.removeCallbacks(seekHoldStop);
-            seekBy(direction * 10, true, direction * seekHoldSeconds);
+            seekBy(direction * 10, false, direction * seekHoldSeconds);
+            resetOsdAutoHide();
             return true;
         }
+        if (repeat && action != OsdKeys.Action.ADJUST_SUBTITLE) {
+            return true;
+        }
+        return executeOsdAction(action, code) || super.dispatchKeyEvent(event);
+    }
 
-        if (code == OsdKeys.KEY_DPAD_DOWN || code == OsdKeys.KEY_DPAD_UP) {
-            if (!down || repeat) {
-                return true;
+    private boolean executeOsdAction(OsdKeys.Action action, int keyCode) {
+        if (action == OsdKeys.Action.NONE) {
+            return currentPanel() != OsdKeys.Panel.NONE;
+        }
+        if (action == OsdKeys.Action.EXIT) {
+            exitPlayer();
+        } else if (action == OsdKeys.Action.SHOW_OSD) {
+            showOsd();
+        } else if (action == OsdKeys.Action.HIDE_OSD) {
+            collapseOsd();
+        } else if (action == OsdKeys.Action.TOGGLE_PLAY) {
+            togglePlay();
+            resetOsdAutoHide();
+        } else if (action == OsdKeys.Action.ACTIVATE) {
+            View focused = getCurrentFocus();
+            if (currentPanel() == OsdKeys.Panel.ERROR) {
+                // 错误面板显示时 OSD 已收起，但 OK 仍必须触发当前错误按钮。
+                if (focused == btnErrorRetry || focused == btnErrorExit) {
+                    focused.performClick();
+                } else {
+                    focusErrorPanel();
+                }
+            } else if (!osdVisible || focused == null || focused == progressBox || focused == surface) {
+                togglePlay();
+            } else if (focused.isShown() && focused.isEnabled()) {
+                focused.performClick();
             }
-            if (!osdVisible) {
-                showOsd();
-                return true;
+            resetOsdAutoHide();
+        } else if (action == OsdKeys.Action.CLOSE_PANEL) {
+            closeTopPanel();
+            resetOsdAutoHide();
+        } else if (action == OsdKeys.Action.SHOW_INFO) {
+            if (playInfoShown) {
+                closeTopPanel();
+            } else {
+                showPlayInfo();
             }
-            if (code == OsdKeys.KEY_DPAD_DOWN) {
-                focusDownInOsd();
+        } else if (action == OsdKeys.Action.SHOW_MENU) {
+            showOsd();
+            showOptions();
+        } else if (action == OsdKeys.Action.FOCUS_UP) {
+            if (currentPanel() == OsdKeys.Panel.ERROR) {
+                moveErrorFocus(-1);
+            } else if (currentPanel() == OsdKeys.Panel.SUBTITLE_ADJUST) {
+                moveSubAdjustFocus(-1);
             } else {
                 focusUpInOsd();
             }
-            return true;
+            resetOsdAutoHide();
+        } else if (action == OsdKeys.Action.FOCUS_DOWN) {
+            if (currentPanel() == OsdKeys.Panel.ERROR) {
+                moveErrorFocus(1);
+            } else if (currentPanel() == OsdKeys.Panel.SUBTITLE_ADJUST) {
+                moveSubAdjustFocus(1);
+            } else {
+                focusDownInOsd();
+            }
+            resetOsdAutoHide();
+        } else if (action == OsdKeys.Action.FOCUS_LEFT) {
+            if (currentPanel() == OsdKeys.Panel.SUBTITLE_ADJUST) {
+                stepSubAdjust(-1);
+            } else {
+                moveHorizontalFocus(-1);
+            }
+            resetOsdAutoHide();
+        } else if (action == OsdKeys.Action.FOCUS_RIGHT) {
+            if (currentPanel() == OsdKeys.Panel.SUBTITLE_ADJUST) {
+                stepSubAdjust(1);
+            } else {
+                moveHorizontalFocus(1);
+            }
+            resetOsdAutoHide();
+        } else if (action == OsdKeys.Action.ADJUST_SUBTITLE) {
+            int direction = keyCode == OsdKeys.KEY_DPAD_LEFT || keyCode == OsdKeys.KEY_DPAD_UP ? -1 : 1;
+            stepSubAdjust(direction);
         }
+        return true;
+    }
 
-        if (OsdKeys.isOk(code)) {
-            if (down && !repeat) {
-                View f = getCurrentFocus();
-                if (!osdVisible || f == null || f == progressBox) {
-                    togglePlay();
-                } else if (f == osdSubSelectTab || f == osdSubAdjustTab) {
-                    f.performClick();
-                } else if (isTabView(f)) {
-                    lastTabId = f.getId();
-                    expandTab(f.getId());
-                    if (!tabListItems.isEmpty()) {
-                        focusRow(0);
-                    } else {
-                        f.performClick();
-                    }
-                } else if (isEpisodeArrow(f)) {
-                    f.performClick();
-                } else if (tabListItems.contains(f)) {
-                    f.performClick();
+    private void moveErrorFocus(int direction) {
+        View target = getCurrentFocus() == btnErrorRetry ? btnErrorExit : btnErrorRetry;
+        if (target != null && target.isShown() && target.isEnabled()) {
+            target.requestFocus();
+        }
+    }
+
+    private void moveSubAdjustFocus(int direction) {
+        if (subAdjustPanel == null) {
+            return;
+        }
+        View focused = getCurrentFocus();
+        int current = -1;
+        int count = 0;
+        for (int i = 0; i < subAdjustPanel.getChildCount(); i++) {
+            View child = subAdjustPanel.getChildAt(i);
+            if (child.isShown() && child.isFocusable() && child.isEnabled()) {
+                if (child == focused) {
+                    current = count;
+                }
+                count++;
+            }
+        }
+        int target = current < 0 ? (direction > 0 ? 0 : count - 1)
+                : Math.max(0, Math.min(count - 1, current + direction));
+        if (target < 0) {
+            return;
+        }
+        for (int i = 0; i < subAdjustPanel.getChildCount(); i++) {
+            View child = subAdjustPanel.getChildAt(i);
+            if (child.isShown() && child.isFocusable() && child.isEnabled() && target-- == 0) {
+                child.requestFocus();
+                return;
+            }
+        }
+    }
+
+    private void moveHorizontalFocus(int direction) {
+        OsdKeys.Panel panel = currentPanel();
+        if (panel == OsdKeys.Panel.ERROR) {
+            moveErrorFocus(direction);
+            return;
+        }
+        if (panel == OsdKeys.Panel.PLAY_INFO || panel == OsdKeys.Panel.SUBTITLE_ADJUST) {
+            return;
+        }
+        View focused = getCurrentFocus();
+        if (isTabView(focused)) {
+            moveTabFocus(direction);
+            return;
+        }
+        if (isEpisodeArrow(focused)) {
+            if (direction > 0 && focused == osdEpPrev && !tabListItems.isEmpty()) {
+                tabListItems.get(0).requestFocus();
+            } else if (direction < 0 && focused == osdEpNext && !tabListItems.isEmpty()) {
+                tabListItems.get(tabListItems.size() - 1).requestFocus();
+            }
+            return;
+        }
+        if (tabListItems.contains(focused)) {
+            if (expandedTabId == R.id.btn_episodes) {
+                moveGridFocus(direction);
+            } else if (!setLeftItems.isEmpty()) {
+                moveSettingsPaneFocus(direction > 0);
+            } else if (expandedTabId == R.id.btn_subtitle && direction < 0) {
+                TextView tile = subMenu == 1 ? osdSubAdjustTab : osdSubSelectTab;
+                if (tile != null) {
+                    tile.requestFocus();
                 }
             }
-            return true;
+            return;
         }
-        if (OsdKeys.isPlayPause(code)) {
-            if (down && !repeat) {
-                togglePlay();
+        if (focused == osdSubSelectTab || focused == osdSubAdjustTab) {
+            if (direction > 0 && !tabListItems.isEmpty()) {
+                focusRow(0);
+            } else if (direction < 0) {
+                findViewById(R.id.btn_subtitle).requestFocus();
             }
-            return true;
+            return;
         }
-        return super.dispatchKeyEvent(event);
+        moveVisibleOsdFocus(direction);
+    }
+
+    private void moveVisibleOsdFocus(int direction) {
+        List<View> visible = new ArrayList<View>();
+        for (View view : osdFocusOrder) {
+            if (view != null && view.isShown() && view.isFocusable() && view.isEnabled()) {
+                visible.add(view);
+            }
+        }
+        if (visible.isEmpty()) {
+            return;
+        }
+        View current = getCurrentFocus();
+        int at = visible.indexOf(current);
+        if (at < 0) {
+            visible.get(direction > 0 ? 0 : visible.size() - 1).requestFocus();
+            return;
+        }
+        int next = Math.max(0, Math.min(visible.size() - 1, at + direction));
+        visible.get(next).requestFocus();
     }
 
     private void focusRow(int index) {
@@ -6686,10 +6253,10 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
                         outroTriggered = false;
                     }
                     applyTrailerSkip(pos, dur);
+                    syncPlayPauseButton();
                     if (dur > 0) {
                         int permille = (int) (1000L * pos / dur);
                         playerProgress.setProgress(permille);
-                        syncProgressKnob(permille);
                     }
                     currentPositionText = clock(pos) + " / " + clock(dur);
                     playerTime.setText(currentPositionText);
@@ -6785,20 +6352,6 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
     private static String clock(long ms) {
         int s = Math.max(0, (int) (ms / 1000L));
         return String.format(java.util.Locale.US, "%02d:%02d", s / 60, s % 60);
-    }
-
-    /** 官方进度条圆点：18px 白圆，圆心跟随已播比例（轨道 x=80..1840）。 */
-    private void syncProgressKnob(int permille) {
-        if (progressKnob == null) {
-            return;
-        }
-        int p = Math.max(0, Math.min(1000, permille));
-        int left = 80 + Math.round(1760f * p / 1000f) - 9;
-        FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) progressKnob.getLayoutParams();
-        if (lp.leftMargin != left) {
-            lp.leftMargin = left;
-            progressKnob.setLayoutParams(lp);
-        }
     }
 
     private void reportProgressAsync(final int seconds, final boolean ended) {
@@ -7766,6 +7319,7 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
         LinearLayout panel = new LinearLayout(this);
         panel.setOrientation(LinearLayout.VERTICAL);
         panel.setGravity(android.view.Gravity.CENTER_HORIZONTAL);
+        HoloWidgets.setBackground(panel, R.attr.holoPanelBackground);
         FrameLayout.LayoutParams panelLp = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
                 android.view.Gravity.CENTER);
@@ -7777,7 +7331,7 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
 
         // 490×280 圆角封面（官方 play_end_image_bg：16px 圆角、占位色 #ff23242b）
         FrameLayout imageBox = new FrameLayout(this);
-        imageBox.setBackgroundDrawable(roundRect(0xFF23242B, 16));
+        HoloWidgets.setBackground(imageBox, R.attr.holoPanelBackground);
         ImageView cover = new ImageView(this);
         cover.setScaleType(ImageView.ScaleType.CENTER_CROP);
         cover.setImageResource(R.drawable.big_video_placeholder);
@@ -7896,31 +7450,15 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
         return p;
     }
 
-    /** 官方 dialog_play_end 按钮：40sp、80 高、左右 44 内边距、圆角 62、聚焦白底深色字。 */
+    /** 播放结束按钮统一使用 Holo Button。 */
     private TextView playEndButton(String label, final Runnable action) {
-        final TextView b = new TextView(this);
-        b.setText(label);
-        b.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, 40);
-        b.setTextColor(0xFFFFFFFF);
-        b.setIncludeFontPadding(false);
-        b.setGravity(android.view.Gravity.CENTER);
-        b.setPadding(44, 0, 44, 0);
-        b.setFocusable(true);
-        b.setFocusableInTouchMode(true);
-        b.setClickable(true);
-        b.setBackgroundDrawable(roundRect(0xB2525459, 62));
-        b.setOnFocusChangeListener(new View.OnFocusChangeListener() {
-            public void onFocusChange(View v, boolean hasFocus) {
-                b.setBackgroundDrawable(roundRect(hasFocus ? 0xFFFFFFFF : 0xB2525459, 62));
-                b.setTextColor(hasFocus ? 0xFF101114 : 0xFFFFFFFF);
-            }
-        });
-        b.setOnClickListener(new View.OnClickListener() {
+        TextView button = holoButton(label, new View.OnClickListener() {
             public void onClick(View v) {
                 action.run();
             }
         });
-        return b;
+        button.setPadding(44, 0, 44, 0);
+        return button;
     }
 
     private LinearLayout.LayoutParams playEndButtonLp() {
@@ -8659,6 +8197,7 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
             }
             scheduleProgressCheck();
         }
+        syncPlayPauseButton();
     }
 
     protected void onStop() {

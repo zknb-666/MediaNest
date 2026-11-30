@@ -9,7 +9,6 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.graphics.Color;
-import android.graphics.Typeface;
 import android.graphics.drawable.ColorDrawable;
 import android.os.Bundle;
 import android.os.Handler;
@@ -64,7 +63,6 @@ public final class OfficialSearchActivity extends HoloActivity {
     private ServerConfig cfg;
     private MediaUseCases api;
     private ImageLoader imageLoader;
-    private Typeface icons;
     private SharedPreferences prefs;
 
     private TextView input;
@@ -102,7 +100,6 @@ public final class OfficialSearchActivity extends HoloActivity {
         cfg = bundle.server;
         api = App.from(this).useCases(cfg);
         imageLoader = new ImageLoader(this);
-        icons = Typeface.createFromAsset(getAssets(), "official_icons.ttf");
         prefs = getSharedPreferences("official_search", Context.MODE_PRIVATE);
         loadHistory();
 
@@ -179,7 +176,7 @@ public final class OfficialSearchActivity extends HoloActivity {
 
         FrameLayout inputBox = new FrameLayout(this);
         HoloWidgets.setBackground(inputBox, R.attr.holoInputBackground);
-        TextView icon = glyph("\uEB23", 46, HoloWidgets.color(this, R.attr.holoTextSecondary));
+        TextView icon = glyph("⌕", 46, HoloWidgets.color(this, R.attr.holoTextSecondary));
         FrameLayout.LayoutParams iconLp = new FrameLayout.LayoutParams(s(48), s(48));
         iconLp.leftMargin = s(42);
         iconLp.topMargin = s(20);
@@ -201,7 +198,7 @@ public final class OfficialSearchActivity extends HoloActivity {
         inputBoxLp.topMargin = s(96);
         panel.addView(inputBox, inputBoxLp);
 
-        clearButton = buildActionButton("\uEB58", "清空", new View.OnClickListener() {
+        clearButton = buildActionButton("×", "清空", new View.OnClickListener() {
             public void onClick(View v) {
                 query.setLength(0);
                 refreshInput();
@@ -214,7 +211,7 @@ public final class OfficialSearchActivity extends HoloActivity {
         clearLp.topMargin = s(224);
         panel.addView(clearButton, clearLp);
 
-        View backspace = buildActionButton("\uEAE1", "退格", new View.OnClickListener() {
+        View backspace = buildActionButton("⌫", "退格", new View.OnClickListener() {
             public void onClick(View v) {
                 if (query.length() > 0) {
                     query.setLength(query.length() - 1);
@@ -399,7 +396,6 @@ public final class OfficialSearchActivity extends HoloActivity {
     private TextView glyph(String value, int size, int color) {
         TextView view = new TextView(this);
         view.setText(value);
-        view.setTypeface(icons);
         view.setTextSize(TypedValue.COMPLEX_UNIT_PX, sf(size));
         view.setTextColor(color);
         view.setGravity(Gravity.CENTER);
