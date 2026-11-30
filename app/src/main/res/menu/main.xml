@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<menu xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto">
+    <item
+        android:id="@+id/action_search"
+        android:icon="@android:drawable/ic_menu_search"
+        android:title="@string/search"
+        android:showAsAction="ifRoom" />
+    <item
+        android:id="@+id/action_account"
+        android:icon="@android:drawable/ic_menu_myplaces"
+        android:title="@string/title_account"
+        android:showAsAction="ifRoom" />
+    <item
+        android:id="@+id/action_more"
+        android:icon="@android:drawable/ic_menu_more"
+        android:title="@string/title_more"
+        android:showAsAction="never" />
+    <item
+        android:id="@+id/action_settings"
+        android:icon="@android:drawable/ic_menu_preferences"
+        android:title="@string/title_settings"
+        android:showAsAction="ifRoom" />
+</menu>

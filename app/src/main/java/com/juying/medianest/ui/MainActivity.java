@@ -5,6 +5,7 @@ import com.juying.medianest.app.R;
 import com.juying.medianest.app.App;
 import com.juying.medianest.core.util.L;
 
+import android.app.ActionBar;
 import android.app.AlertDialog;
 import android.content.DialogInterface;
 import android.content.Intent;
@@ -17,7 +18,6 @@ import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.Button;
-import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
@@ -46,17 +46,15 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * 首页：对齐飞牛影视网页端布局与交互。
+ * 首页：原生 ActionBar 顶部 Tabs + 媒体库卡片、继续观看横卡、影片海报网格。
  *
- * 结构：左侧固定导航（首页/收藏/媒体库/分类）+ 顶部栏（标题 + 搜索/用户/设置）
- *      + 内容区（媒体库卡片、继续观看横卡、影片海报网格）。
  * 遥控器：方向键在系统 LinearLayout 焦点链上移动，OK 由 setOnClickListener + onKeyDown 兜底，
- *        返回键弹确认框，菜单键进设置。焦点态由 poster_card_selector / nav_item_selector 高亮描边。
+ *        返回键弹确认框，菜单键打开 ActionBar 菜单。焦点态由 Holo 选择器高亮。
  *
- * minSdk=1：只用 API 1 就有的 LinearLayout / HorizontalScrollView / ImageView，
- *          图片加载走自研 ImageLoader（线程池 + LRU），无 RecyclerView/Glide 依赖。
+ * minSdk=16：内容绘制在共享设计画布上，图片加载走自研 ImageLoader（线程池 + LRU），
+ *          无 RecyclerView/Glide 依赖。
  */
-public final class MainActivity extends ScaledActivity {
+public final class MainActivity extends HoloActivity {
 
     private static final String[] CAT_KEYS = {"all", "movie", "tv", "live", "other"};
     private static final int[] CAT_LABELS = {
@@ -69,25 +67,18 @@ public final class MainActivity extends ScaledActivity {
     private MediaUseCases api;
     private ImageLoader imageLoader;
 
-    private TextView topTitle;
-    private TextView topServer;
-    private LinearLayout navList;
     private LinearLayout contentList;
     private ScrollView contentScroll;
-    private OfficialHomeRenderer officialRenderer;
 
-    private final List<View> navItems = new ArrayList<View>();
     private String currentCategory = "home"; // home/favorite/lib:<guid>/all/movie/tv/live/other
-    private int currentNavIndex = 0;
     private List<MediaItem> allItems = new ArrayList<MediaItem>();
     /** 网页端「媒体库」分组是动态的：mdb/list 每次返回当下所有库，新增/删除即时同步。 */
     private List<Library> libraries = new ArrayList<Library>();
-    /** 库 guid 列表签名，只有真的变化时才重建导航，避免刷新时丢焦点。 */
-    private String librarySignature = "";
     /** 服务端 mediadb/sum 的真实计数（total=352 / live=334 / 各库 guid）。 */
     private Map<String, Integer> serverCounts = new LinkedHashMap<String, Integer>();
     private boolean loading = false;
     private boolean redirected = false;
+    private boolean selectingTabProgrammatically;
     private long lastOpenAt = 0L;
 
     // ---- 筛选 / 排序 / 布局：按页面类型区分，布局偏好按分类持久化 ----
@@ -99,8 +90,6 @@ public final class MainActivity extends ScaledActivity {
     /** 筛选以独立弹窗呈现：方向键只在弹窗内循环，BACK / 「关闭」退出。 */
     private AlertDialog filterDialog = null;
     private View filterDialogRoot = null;
-    private boolean searchMode = false;
-    private String searchQuery = "";
     /** 动态创建的筛选控件没有 XML id，用独立号段分配 id 以建立显式方向键焦点链。 */
     private int focusIdCounter = 0x10000;
     private final List<View> filterBarViews = new ArrayList<View>();
@@ -119,25 +108,20 @@ public final class MainActivity extends ScaledActivity {
         super.onCreate(savedInstanceState);
         restoredCategory = savedInstanceState == null ? null
                 : savedInstanceState.getString(STATE_CATEGORY);
-        setContentView(R.layout.activity_main_official);
+        setContentView(R.layout.activity_main_holo);
+        installActionBarInset();
         store = App.from(this).config();
-        topTitle = (TextView) findViewById(R.id.top_title);
-        topServer = (TextView) findViewById(R.id.top_server);
-        navList = (LinearLayout) findViewById(R.id.nav_list);
         contentList = (LinearLayout) findViewById(R.id.content_list);
         contentScroll = (ScrollView) findViewById(R.id.content_scroll);
         imageLoader = new ImageLoader(this);
-        officialRenderer = new OfficialHomeRenderer(this, contentList, contentScroll, imageLoader);
-
-        buildNavigation();
-        bindTopButtons();
+        setupActionBar();
+        if (restoredCategory != null) {
+            selectTab(restoredCategory);
+        }
     }
 
     protected void onResume() {
         super.onResume();
-        if (officialRenderer != null) {
-            officialRenderer.onResume();
-        }
         bundle = store.load();
         if (bundle.needsDetection()) {
             Intent i = new Intent(this, BootstrapActivity.class);
@@ -148,9 +132,9 @@ public final class MainActivity extends ScaledActivity {
         }
         cfg = bundle.server;
         Capability cap = bundle.capability;
-        topServer.setText(cfg.serverName.length() > 0 ? cfg.serverName : cfg.displayLabel());
-        if (officialRenderer != null) {
-            officialRenderer.setAccountName(cfg.username);
+        ActionBar bar = getActionBar();
+        if (bar != null) {
+            bar.setSubtitle(cfg.serverName.length() > 0 ? cfg.serverName : cfg.displayLabel());
         }
         if (!redirected && !cfg.hasCredentials()) {
             redirected = true;
@@ -181,15 +165,16 @@ public final class MainActivity extends ScaledActivity {
     }
 
     protected void onPause() {
-        if (officialRenderer != null) {
-            officialRenderer.onPause();
-        }
         super.onPause();
     }
 
     protected void onSaveInstanceState(Bundle outState) {
         super.onSaveInstanceState(outState);
         outState.putString(STATE_CATEGORY, currentCategory);
+        ActionBar bar = getActionBar();
+        if (bar != null && bar.getSelectedTab() != null) {
+            outState.putString(STATE_CATEGORY, String.valueOf(bar.getSelectedTab().getTag()));
+        }
     }
 
     /** 屏幕尺寸/密度变化后按新可用宽度重算自动列数（用户指定的固定列数不受影响）。 */
@@ -201,87 +186,70 @@ public final class MainActivity extends ScaledActivity {
         }
     }
 
-    // ---------------- 左侧导航 ----------------
+    // ---------------- ActionBar Tabs ----------------
 
-    private void buildNavigation() {
-        // 官方主题无左侧导航栏（顶栏/内容区导航由 OfficialHomeRenderer 绘制），
-        // 仅清空容器，避免旧主题残留。
-        navList.removeAllViews();
-        navItems.clear();
-    }
-
-    private int indexOfNav(String key) {
-        String tag = "nav:" + key;
-        for (int i = 0; i < navItems.size(); i++) {
-            if (tag.equals(navItems.get(i).getTag())) {
-                return i;
-            }
-        }
-        return 0;
-    }
-
-    private String signatureOf(List<Library> libs) {
-        StringBuilder sb = new StringBuilder();
-        for (int i = 0; i < libs.size(); i++) {
-            sb.append(libs.get(i).guid).append('|');
-        }
-        return sb.toString();
-    }
-
-    /**
-     * 网页端实测：未选中图标线条约 #A9A9A9、文字更亮，选中/悬停统一品牌蓝。
-     * TV 上焦点等同悬停。图标是网页端提取的白色透明 PNG，染色只改变颜色不改形状。
-     */
-    private void colorNavItem(View v, boolean active) {
-        if (v == null) {
+    private void setupActionBar() {
+        ActionBar bar = getActionBar();
+        if (bar == null) {
             return;
         }
-        int iconColor = active ? getResources().getColor(R.color.web_blue)
-                : getResources().getColor(R.color.web_text_secondary);
-        int labelColor = active ? getResources().getColor(R.color.web_blue)
-                : getResources().getColor(R.color.web_text);
-        ImageView icon = (ImageView) v.findViewById(R.id.nav_icon);
-        TextView label = (TextView) v.findViewById(R.id.nav_label);
-        if (icon != null) {
-            icon.setColorFilter(iconColor);
-        }
-        if (label != null) {
-            label.setTextColor(labelColor);
-        }
-    }
+        bar.setNavigationMode(ActionBar.NAVIGATION_MODE_TABS);
+        bar.setDisplayShowTitleEnabled(true);
+        bar.setDisplayHomeAsUpEnabled(false);
+        String[] tags = {"home", "movie", "tv", "live", "favorite"};
+        int[] labels = {R.string.tab_home, R.string.tab_movie, R.string.tab_tv,
+                R.string.tab_live, R.string.tab_favorite};
+        selectingTabProgrammatically = true;
+        try {
+            for (int i = 0; i < tags.length; i++) {
+                final String tag = tags[i];
+                ActionBar.Tab tab = bar.newTab().setText(labels[i]).setTag(tag);
+                tab.setTabListener(new ActionBar.TabListener() {
+                    @Override
+                    public void onTabSelected(ActionBar.Tab tab, android.app.FragmentTransaction ft) {
+                        if (!selectingTabProgrammatically) {
+                            selectCategory(tag);
+                        }
+                    }
 
-    private void updateNavSelection() {
-        for (int i = 0; i < navItems.size(); i++) {
-            View v = navItems.get(i);
-            String key = (String) v.getTag();
-            boolean selected = ("nav:" + currentCategory).equals(key);
-            v.setSelected(selected);
-            colorNavItem(v, selected || v.hasFocus());
-        }
-    }
+                    @Override
+                    public void onTabUnselected(ActionBar.Tab tab, android.app.FragmentTransaction ft) {
+                    }
 
-    private void setNavCount(String key, int count) {
-        // nav_count 是 nav_item 内部的子 View，不是 navList 的直接子节点；
-        // 之前按 navList.getChildAt() 遍历永远匹配不到，计数一直是空的。
-        String tag = "nav:" + key;
-        for (int i = 0; i < navItems.size(); i++) {
-            View v = navItems.get(i);
-            if (!tag.equals(v.getTag())) {
-                continue;
+                    @Override
+                    public void onTabReselected(ActionBar.Tab tab, android.app.FragmentTransaction ft) {
+                        if (!selectingTabProgrammatically) {
+                            selectCategory(tag);
+                        }
+                    }
+                });
+                bar.addTab(tab, i == 0);
             }
-            TextView c = (TextView) v.findViewById(R.id.nav_count);
-            if (c != null) {
-                c.setText(count > 0 ? String.valueOf(count) : "");
+        } finally {
+            selectingTabProgrammatically = false;
+        }
+    }
+
+    private void selectTab(String key) {
+        ActionBar bar = getActionBar();
+        if (bar == null || bar.getNavigationMode() != ActionBar.NAVIGATION_MODE_TABS) {
+            return;
+        }
+        for (int i = 0; i < bar.getTabCount(); i++) {
+            if (key.equals(bar.getTabAt(i).getTag())) {
+                selectingTabProgrammatically = true;
+                try {
+                    bar.selectTab(bar.getTabAt(i));
+                } finally {
+                    selectingTabProgrammatically = false;
+                }
+                return;
             }
         }
     }
 
     void selectCategory(String key) {
-        searchMode = false;
         closeFilterDialogQuietly();
-        if (officialRenderer != null) {
-            officialRenderer.prepareList();
-        }
         if (!key.equals(currentCategory)) {
             // 切页重置筛选与排序；布局偏好按分类独立保留（readView 从 SharedPreferences 读取）
             filterSelection.clear();
@@ -289,10 +257,12 @@ public final class MainActivity extends ScaledActivity {
             sortAscending = false;
         }
         currentCategory = key;
-        currentNavIndex = indexOfNav(key);
-        updateNavSelection();
         contentList.removeAllViews();
-        topTitle.setText(titleOf(key));
+        ActionBar bar = getActionBar();
+        if (bar != null) {
+            bar.setTitle(titleOf(key));
+        }
+        selectTab(key);
         if ("favorite".equals(key)) {
             renderFavorite();
         } else {
@@ -319,40 +289,32 @@ public final class MainActivity extends ScaledActivity {
         return getString(R.string.cat_all);
     }
 
-    // ---------------- 顶部按钮 ----------------
+    @Override
+    public boolean onCreateOptionsMenu(android.view.Menu menu) {
+        getMenuInflater().inflate(R.menu.main, menu);
+        return true;
+    }
 
-    private void bindTopButtons() {
-        findViewById(R.id.btn_search).setOnClickListener(new View.OnClickListener() {
-            public void onClick(View v) {
-                if (officialRenderer != null) {
-                    startActivity(new Intent(MainActivity.this, OfficialSearchActivity.class));
-                } else {
-                    showSearchDialog();
-                }
-            }
-        });
-        findViewById(R.id.btn_user).setOnClickListener(new View.OnClickListener() {
-            public void onClick(View v) {
-                startActivity(new Intent(MainActivity.this, OfficialAccountActivity.class));
-            }
-        });
-        findViewById(R.id.btn_settings).setOnClickListener(new View.OnClickListener() {
-            public void onClick(View v) {
-                if (officialRenderer != null) {
-                    startActivity(new Intent(MainActivity.this, OfficialMoreActivity.class));
-                } else {
-                    startActivity(new Intent(MainActivity.this, OfficialScanDeviceActivity.class));
-                }
-            }
-        });
-        View refresh = findViewById(R.id.btn_refresh);
-        if (refresh != null) {
-            refresh.setOnClickListener(new View.OnClickListener() {
-                public void onClick(View v) {
-                    loadData(currentCategory);
-                }
-            });
+    @Override
+    public boolean onOptionsItemSelected(android.view.MenuItem item) {
+        int id = item.getItemId();
+        if (id == R.id.action_search) {
+            startActivity(new Intent(this, OfficialSearchActivity.class));
+            return true;
         }
+        if (id == R.id.action_account) {
+            startActivity(new Intent(this, OfficialAccountActivity.class));
+            return true;
+        }
+        if (id == R.id.action_more) {
+            startActivity(new Intent(this, OfficialMoreActivity.class));
+            return true;
+        }
+        if (id == R.id.action_settings) {
+            startActivity(new Intent(this, OfficialSettingsActivity.class));
+            return true;
+        }
+        return super.onOptionsItemSelected(item);
     }
 
     // ---------------- 视图规则 / 屏幕自适应 ----------------
@@ -401,12 +363,11 @@ public final class MainActivity extends ScaledActivity {
         e.commit();
     }
 
-    /** 内容区可用宽度（dp）：画布密度固定为 2，测量值优先，首帧按 1920 设计宽度减去 200dp 导航。 */
+    /** 内容区可用宽度（dp）：画布密度固定为 2，测量值优先，首帧按 1920 设计宽度减去 160px 留白。 */
     private int contentWidthDp() {
         int w = contentList.getWidth();
         if (w <= 0) {
-            w = UiScale.DESIGN_WIDTH - (officialRenderer != null
-                    ? officialRenderer.s(160) : UiScale.fromDp(200));
+            w = UiScale.DESIGN_WIDTH - 160;
         }
         w -= contentList.getPaddingLeft() + contentList.getPaddingRight();
         return Math.max(0, Math.round(w / 2f));
@@ -575,9 +536,7 @@ public final class MainActivity extends ScaledActivity {
         // 内容区会整体重建，先记下当前焦点控件的 tag，重建后把焦点还回去
         View focused = getCurrentFocus();
         final Object anchor = focused == null ? null : focused.getTag();
-        if (searchMode) {
-            renderSearchResults();
-        } else if ("favorite".equals(currentCategory)) {
+        if ("favorite".equals(currentCategory)) {
             renderFavorite();
         } else {
             renderContent(currentCategory, allItems, new ArrayList<MediaItem>());
@@ -661,26 +620,7 @@ public final class MainActivity extends ScaledActivity {
                             allItems = items;
                             serverCounts = counts;
                             loading = false;
-                            String sig = signatureOf(libs);
-                            boolean navChanged = !sig.equals(librarySignature);
-                            if (navChanged) {
-                                libraries = libs;
-                                librarySignature = sig;
-                                buildNavigation();
-                                currentNavIndex = indexOfNav(currentCategory);
-                                updateNavSelection();
-                            }
-                            setNavCount("all", countOf(counts, "total", items.size()));
-                            setNavCount("movie", countOf(counts, "movie", countType(items, "Movie")));
-                            setNavCount("tv", countOf(counts, "tv", countType(items, "TV")));
-                            setNavCount("live", countOf(counts, "live", countType(items, "LiveChannel")));
-                            setNavCount("other", countOf(counts, "video", countType(items, "Video")));
-                            for (int i = 0; i < libraries.size(); i++) {
-                                Library lib = libraries.get(i);
-                                int n = countOf(counts, lib.guid,
-                                        filterByLibrary(items, lib.guid).size());
-                                setNavCount("lib:" + lib.guid, n);
-                            }
+                            libraries = libs;
                             if ("favorite".equals(key)) {
                                 renderFavorite();
                             } else {
@@ -778,13 +718,6 @@ public final class MainActivity extends ScaledActivity {
 
     private void renderContent(String key, List<MediaItem> items, List<MediaItem> cont) {
         gridRows.clear();
-        if (officialRenderer != null && "home".equals(key)) {
-            officialRenderer.renderHome(cfg, api, items, libraries, serverCounts, cont);
-            return;
-        }
-        if (officialRenderer != null) {
-            officialRenderer.prepareList();
-        }
         contentList.removeAllViews();
         filterBarViews.clear();
         List<MediaItem> shown = filterByCategory(key, items);
@@ -974,9 +907,7 @@ public final class MainActivity extends ScaledActivity {
         if (filterDialog != null) {
             return;
         }
-        List<MediaItem> unfiltered = searchMode
-                ? new ArrayList<MediaItem>(allItems)
-                : filterByCategory(currentCategory, allItems);
+        List<MediaItem> unfiltered = filterByCategory(currentCategory, allItems);
         filterRowFirstViews.clear();
 
         LinearLayout panel = new LinearLayout(this);
@@ -1356,8 +1287,7 @@ public final class MainActivity extends ScaledActivity {
         int available = contentList.getWidth()
                 - contentList.getPaddingLeft() - contentList.getPaddingRight();
         if (available <= 0) {
-            available = UiScale.DESIGN_WIDTH - (officialRenderer != null
-                    ? officialRenderer.s(160) : UiScale.fromDp(200))
+            available = UiScale.DESIGN_WIDTH - 160
                     - contentList.getPaddingLeft() - contentList.getPaddingRight();
         }
         int cardW = ViewRules.cardWidthPx(available, columns, gap);
@@ -1747,9 +1677,6 @@ public final class MainActivity extends ScaledActivity {
     private String favoriteTab = "全部";
 
     private void renderFavorite() {
-        if (officialRenderer != null) {
-            officialRenderer.prepareList();
-        }
         contentList.removeAllViews();
         filterBarViews.clear();
         addSection(R.string.nav_favorite, false, null);
@@ -1815,10 +1742,6 @@ public final class MainActivity extends ScaledActivity {
     // ---------------- 加载 / 错误状态 ----------------
 
     private void showLoading(String msg) {
-        if (officialRenderer != null) {
-            officialRenderer.showSkeleton();
-            return;
-        }
         contentList.removeAllViews();
         TextView t = new TextView(this);
         t.setText(msg);
@@ -1829,9 +1752,6 @@ public final class MainActivity extends ScaledActivity {
     }
 
     private void showError(String msg) {
-        if (officialRenderer != null) {
-            officialRenderer.prepareList();
-        }
         contentList.removeAllViews();
         TextView t = new TextView(this);
         t.setText(msg);
@@ -1839,67 +1759,6 @@ public final class MainActivity extends ScaledActivity {
         t.setTextColor(getResources().getColor(R.color.danger));
         t.setPadding(0, UiScale.fromDp(100), 0, 0);
         contentList.addView(t);
-    }
-
-    // ---------------- 搜索 ----------------
-
-    private void showSearchDialog() {
-        LinearLayout box = new LinearLayout(this);
-        box.setOrientation(LinearLayout.VERTICAL);
-        box.setPadding(UiScale.fromDp(32), UiScale.fromDp(24),
-                UiScale.fromDp(32), UiScale.fromDp(12));
-        final EditText input = new EditText(this);
-        input.setHint(R.string.search_hint);
-        input.setTextSize(TypedValue.COMPLEX_UNIT_PX, UiScale.fromSp(20));
-        input.setSingleLine(true);
-        box.addView(input);
-        AlertDialog dialog = new AlertDialog.Builder(UiScale.dialogContext(this))
-                .setTitle(R.string.search_hint)
-                .setView(box)
-                .setPositiveButton("搜索", new DialogInterface.OnClickListener() {
-                    public void onClick(DialogInterface d, int which) {
-                        String q = input.getText().toString().trim();
-                        showSearchResults(q);
-                    }
-                })
-                .setNegativeButton("取消", null)
-                .show();
-        UiScale.wrapDialog(dialog);
-    }
-
-    private void showSearchResults(String query) {
-        searchQuery = query;
-        searchMode = true;
-        closeFilterDialogQuietly();
-        filterSelection.clear();
-        sortField = null;
-        sortAscending = false;
-        renderSearchResults();
-    }
-
-    private void renderSearchResults() {
-        List<MediaItem> result = new ArrayList<MediaItem>();
-        if (searchQuery.length() > 0) {
-            for (int i = 0; i < allItems.size(); i++) {
-                if (allItems.get(i).title.toLowerCase().contains(searchQuery.toLowerCase())) {
-                    result.add(allItems.get(i));
-                }
-            }
-        }
-        currentCategory = "home";
-        updateNavSelection();
-        topTitle.setText(R.string.search_hint);
-        if (officialRenderer != null) {
-            officialRenderer.prepareList();
-        }
-        contentList.removeAllViews();
-        filterBarViews.clear();
-        ViewRules.Spec spec = ViewRules.specOf(ViewRules.Kind.SEARCH);
-        result = FilterEngine.apply(result, filterSelection, currentYear());
-        FilterEngine.sort(result, effectiveSortField(spec), sortAscending);
-        addSection("搜索结果", false, null);
-        addFilterBar(result.size(), spec);
-        addPosterGrid(result);
     }
 
     // ---------------- 跳转 ----------------
@@ -1941,7 +1800,7 @@ public final class MainActivity extends ScaledActivity {
 
     public boolean onKeyDown(int keyCode, KeyEvent event) {
         if (TvKeys.isMenu(keyCode)) {
-            startActivity(new Intent(this, OfficialScanDeviceActivity.class));
+            openOptionsMenu();
             return true;
         }
         if (TvKeys.isBack(keyCode)) {
@@ -1951,7 +1810,7 @@ public final class MainActivity extends ScaledActivity {
                 dismissFilterDialog();
                 return true;
             }
-            if (searchMode || !"home".equals(currentCategory)) {
+            if (!"home".equals(currentCategory)) {
                 selectCategory("home");
                 return true;
             }

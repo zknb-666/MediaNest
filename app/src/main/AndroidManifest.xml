@@ -31,7 +31,7 @@
         android:banner="@mipmap/ic_launcher"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher"
-        android:theme="@style/AppTheme"
+        android:theme="@style/AppTheme.HoloDark"
         android:usesCleartextTraffic="true"
         android:allowBackup="false">
 
@@ -46,7 +46,7 @@
             </intent-filter>
         </activity>
 
-        <activity android:name="com.juying.medianest.ui.MainActivity" android:label="@string/title_library" />
+        <activity android:name="com.juying.medianest.ui.MainActivity" android:label="@string/app_name" />
         <activity android:name="com.juying.medianest.ui.OfficialSearchActivity" android:label="@string/search"
             android:configChanges="keyboard|keyboardHidden|navigation" />
         <activity android:name="com.juying.medianest.ui.OfficialMoreActivity" android:label="更多"
@@ -68,6 +68,7 @@
         <activity
             android:name="com.juying.medianest.ui.PlayerActivity"
             android:label="@string/title_player"
+            android:theme="@style/PlayerTheme"
             android:screenOrientation="landscape"
             android:configChanges="orientation|screenSize|keyboardHidden" />
     </application>

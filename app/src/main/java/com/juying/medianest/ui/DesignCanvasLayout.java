@@ -21,6 +21,7 @@ public class DesignCanvasLayout extends FrameLayout {
     public static final int DESIGN_HEIGHT = 1080;
 
     private UiScale uiScale = new UiScale(DESIGN_WIDTH, DESIGN_HEIGHT);
+    private int topInset;
     private final Matrix touchTransform = new Matrix();
     private final Rect designRect = new Rect();
     private final Rect childRect = new Rect();
@@ -31,6 +32,18 @@ public class DesignCanvasLayout extends FrameLayout {
 
     public DesignCanvasLayout(Context context, AttributeSet attrs) {
         super(context, attrs);
+    }
+
+    public void setTopInset(int inset) {
+        int safe = Math.max(0, inset);
+        if (topInset != safe) {
+            topInset = safe;
+            if (getWidth() > 0 && getHeight() > 0) {
+                uiScale = new UiScale(getWidth(), getHeight(), topInset);
+            }
+            requestLayout();
+            invalidate();
+        }
     }
 
     public UiScale uiScale() {
@@ -94,7 +107,7 @@ public class DesignCanvasLayout extends FrameLayout {
     @Override
     protected void onSizeChanged(int width, int height, int oldWidth, int oldHeight) {
         super.onSizeChanged(width, height, oldWidth, oldHeight);
-        uiScale = new UiScale(width, height);
+        uiScale = new UiScale(width, height, topInset);
     }
 
     @Override

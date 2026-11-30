@@ -6,15 +6,15 @@
 
 **Architecture:** UI 继续通过 `MediaUseCases -> MediaApi -> FnNasApi/JellyfinApi` 获取数据；页面 Activity 只负责编排、状态恢复与遥控器交互。新增纯 JVM 主题、画布、网格与 OSD 策略类，Android 层通过 `HoloActivity`、`HoloWidgets`、原生 ActionBar 与共享 Holo 资源呈现；`PlayerActivity` 仅重写输入映射和呈现层，播放状态机及 `player/`、`domain/`、`data/`、`core/`、`jni/` 保持字节级不变。
 
-**Tech Stack:** Java 8、Android SDK 36、原生 `android.app.Activity`/`ActionBar`/`Tab`/`AlertDialog`、XML StateListDrawable、现有 ImageLoader、ExoPlayer 2.19.1、MediaPlayer、Conscrypt 2.5.3、libass、JUnit 4.13.2；不使用 AndroidX、Material、AppCompat 或 Leanback 库。
+**Tech Stack:** Java 8、Android SDK 36、原生 `android.app.Activity`/`ActionBar`/`Tab`/`AlertDialog`、XML StateListDrawable、现有 ImageLoader、ExoPlayer 2.19.1、MediaPlayer、Conscrypt 2.5.3、libass、JUnit 4.13.2；不新增 AndroidX UI、Material、AppCompat 或 Leanback 依赖，保留 ExoPlayer 既有 AndroidX 传递依赖。
 
 **Spec:** `docs/superpowers/specs/2026-11-29-holo-ui-redesign-design.md`
 
 ## Global Constraints
 
 - 兼容基线必须逐字保持：`minSdk 16`、`targetSdk 27`、`compileSdk 36`；不得降到 API 14。
-- 不得引入 AndroidX、Material Design、AppCompat、CardView、Leanback、RecyclerView 或任何新版播放器依赖。
-- `gradle.properties` 必须设置 `android.useAndroidX=false`、`android.enableJetifier=false`；现有 Guava 强制版本 `31.1-android` 与 NDK `16.1.4479499` 不得改变。
+- 不得新增 AndroidX UI、Material Design、AppCompat、CardView、Leanback、RecyclerView 或任何新版播放器依赖；ExoPlayer 2.19.1 已有 AndroidX 传递依赖保持现状。
+- `gradle.properties` 必须保持 `android.useAndroidX=true`、`android.enableJetifier=false`；现有 Guava 强制版本 `31.1-android` 与 NDK `16.1.4479499` 不得改变。
 - 全部内容页使用原生 ActionBar；首页使用 `NAVIGATION_MODE_TABS`，二级页显示标题与向上导航；ActionBar 使用 overlay，不自绘仿 ActionBar。
 - 设计坐标系固定为 `1920x1080`；内容画布必须先扣除 ActionBar 实际高度，再以可用宽高的最小比例等比缩放，缩放原点移到 inset 下方。
 - 默认主题为 Holo Dark；第二套主题为浅色内容 + 深色 ActionBar；主题只保存稳定枚举键，设置保存后通过清空任务栈的受控重启生效。
@@ -129,7 +129,7 @@ public final class SdkBaselineTest {
         assertFalse(appBuild.contains("androidx.appcompat"));
         assertFalse(appBuild.contains("androidx.recyclerview"));
         assertTrue(properties.contains("android.enableJetifier=false"));
-        assertTrue(properties.contains("android.useAndroidX=false"));
+        assertTrue(properties.contains("android.useAndroidX=true"));
     }
 
     private static String read(Path path) throws Exception {
@@ -138,22 +138,24 @@ public final class SdkBaselineTest {
 }
 ```
 
-- [ ] **Step 3: 运行测试并确认当前 AndroidX 开关导致失败**
+- [ ] **Step 3: 运行守卫并确认现有基线可构建**
 
 ```bash
 ./gradlew :app:testDebugUnitTest --tests com.juying.medianest.ui.SdkBaselineTest
 ```
 
-Expected: FAIL，断言指出 `android.useAndroidX` 尚未关闭。
+Expected: PASS；该测试是现有构建基线的特征守卫，不是新功能 RED/GREEN 测试。
 
-- [ ] **Step 4: 关闭 AndroidX 与 Jetifier**
+- [ ] **Step 4: 保持 AndroidX 与 Jetifier 现状**
 
-将 `gradle.properties` 中对应两行改为：
+确认 `gradle.properties` 保持：
 
 ```properties
-android.useAndroidX=false
+android.useAndroidX=true
 android.enableJetifier=false
 ```
+
+不得关闭 AndroidX：ExoPlayer 2.19.1 的既有传递依赖需要它。只禁止新增 AndroidX UI/Material 依赖。
 
 - [ ] **Step 5: 重跑测试与资源处理**
 
@@ -4413,13 +4415,13 @@ AAPT2="$(ls "$ANDROID_HOME"/build-tools/*/aapt2 | sort -V | tail -1)"
 
 Expected: `sdkVersion:'16'`、`targetSdkVersion:'27'`；`compileSdk` 由 `app/build.gradle` 的 `compileSdk 36` 证明。
 
-- [ ] **Step 4: 检查依赖图没有 AndroidX/Material**
+- [ ] **Step 4: 检查依赖图没有新增 AndroidX UI/Material**
 
 ```bash
 ./gradlew :app:dependencies --configuration debugRuntimeClasspath
 ```
 
-Expected: 输出不含 `androidx.*` 或 `com.google.android.material:*`。
+Expected: 允许 ExoPlayer 2.19.1 已有的 `androidx.core`、`androidx.annotation` 等传递依赖；不得出现 `androidx.appcompat`、`androidx.recyclerview`、`androidx.leanback` 或 `com.google.android.material:*`。
 
 - [ ] **Step 5: 检查非视觉层零修改**
 

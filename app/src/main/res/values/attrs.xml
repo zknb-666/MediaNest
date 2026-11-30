@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <declare-styleable name="HoloTheme">
+        <attr name="holoBackground" format="color" />
+        <attr name="holoSurface" format="color" />
+        <attr name="holoSurfaceRaised" format="color" />
+        <attr name="holoDivider" format="color" />
+        <attr name="holoText" format="color" />
+        <attr name="holoTextSecondary" format="color" />
+        <attr name="holoAccent" format="color" />
+        <attr name="holoSelected" format="color" />
+        <attr name="holoFocused" format="color" />
+        <attr name="holoDisabled" format="color" />
+        <attr name="holoButtonBackground" format="reference" />
+        <attr name="holoImageButtonBackground" format="reference" />
+        <attr name="holoCardBackground" format="reference" />
+        <attr name="holoInputBackground" format="reference" />
+        <attr name="holoRowBackground" format="reference" />
+        <attr name="holoPanelBackground" format="reference" />
+    </declare-styleable>
+</resources>

@@ -80,52 +80,50 @@ public final class UiScale {
         return Math.round(sp * 2f);
     }
 
-    private final float scale;
-    private final int offsetX;
-    private final int offsetY;
+    private CanvasMetrics metrics;
 
     public UiScale(int screenWidth, int screenHeight) {
-        float widthScale = screenWidth / (float) DESIGN_WIDTH;
-        float heightScale = screenHeight / (float) DESIGN_HEIGHT;
-        scale = Math.max(0.0001f, Math.min(widthScale, heightScale));
-        offsetX = Math.round((screenWidth - DESIGN_WIDTH * scale) / 2f);
-        offsetY = Math.round((screenHeight - DESIGN_HEIGHT * scale) / 2f);
+        this(screenWidth, screenHeight, 0);
+    }
+
+    public UiScale(int screenWidth, int screenHeight, int topInset) {
+        metrics = new CanvasMetrics(screenWidth, screenHeight, topInset);
     }
 
     public float scale() {
-        return scale;
+        return metrics.scale();
     }
 
     public int offsetX() {
-        return offsetX;
+        return metrics.offsetX();
     }
 
     public int offsetY() {
-        return offsetY;
+        return metrics.offsetY();
     }
 
     public int designWidth() {
-        return DESIGN_WIDTH;
+        return CanvasMetrics.DESIGN_WIDTH;
     }
 
     public int designHeight() {
-        return DESIGN_HEIGHT;
+        return CanvasMetrics.DESIGN_HEIGHT;
     }
 
     public float toDesignX(float screenX) {
-        return (screenX - offsetX) / scale;
+        return metrics.toDesignX(screenX);
     }
 
     public float toDesignY(float screenY) {
-        return (screenY - offsetY) / scale;
+        return metrics.toDesignY(screenY);
     }
 
     public int toScreenX(float designX) {
-        return Math.round(offsetX + designX * scale);
+        return metrics.toScreenX(designX);
     }
 
     public int toScreenY(float designY) {
-        return Math.round(offsetY + designY * scale);
+        return metrics.toScreenY(designY);
     }
 
     /** Wrap a child in a design-coordinate canvas while retaining its layout parameters. */

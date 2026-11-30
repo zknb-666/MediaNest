@@ -10,23 +10,23 @@
 
     <style name="TvBigText">
         <item name="android:textSize">48px</item>
-        <item name="android:textColor">@color/text</item>
+        <item name="android:textColor">?attr/holoText</item>
     </style>
 
     <style name="TvSmallText">
         <item name="android:textSize">32px</item>
-        <item name="android:textColor">@color/text_muted</item>
+        <item name="android:textColor">?attr/holoTextSecondary</item>
     </style>
 
-    <!-- 播放器底部控制栏按钮：遥控器可聚焦，聚焦时由 focus_frame 高亮 -->
+    <!-- 播放器底部控制栏按钮：遥控器可聚焦，聚焦时由主题化 Holo 选择器高亮 -->
     <style name="PlayerControl">
         <item name="android:layout_width">wrap_content</item>
         <item name="android:layout_height">@dimen/player_control_h</item>
         <item name="android:minWidth">@dimen/player_btn_min</item>
         <item name="android:gravity">center</item>
         <item name="android:textSize">@dimen/player_btn_text</item>
-        <item name="android:textColor">@color/web_text</item>
-        <item name="android:background">@drawable/player_control_focus</item>
+        <item name="android:textColor">?attr/holoText</item>
+        <item name="android:background">?attr/holoButtonBackground</item>
         <item name="android:focusable">true</item>
         <item name="android:focusableInTouchMode">true</item>
         <item name="android:clickable">true</item>
@@ -37,11 +37,151 @@
 
     <style name="TvButton">
         <item name="android:textSize">40px</item>
-        <item name="android:textColor">@color/text</item>
-        <item name="android:background">@drawable/focus_frame</item>
+        <item name="android:textColor">?attr/holoText</item>
+        <item name="android:background">?attr/holoButtonBackground</item>
         <item name="android:focusable">true</item>
         <item name="android:minHeight">112px</item>
         <item name="android:paddingLeft">40px</item>
         <item name="android:paddingRight">40px</item>
+    </style>
+
+    <style name="AppTheme.HoloDark" parent="@android:style/Theme.Holo">
+        <item name="android:windowActionBar">true</item>
+        <item name="android:windowActionBarOverlay">true</item>
+        <item name="android:windowNoTitle">false</item>
+        <item name="android:windowBackground">@color/holo_background</item>
+        <item name="android:colorBackground">@color/holo_background</item>
+        <item name="android:textColorPrimary">@color/holo_text</item>
+        <item name="android:textColorSecondary">@color/holo_text_secondary</item>
+        <item name="holoBackground">@color/holo_background</item>
+        <item name="holoSurface">@color/holo_surface</item>
+        <item name="holoSurfaceRaised">@color/holo_surface_raised</item>
+        <item name="holoDivider">@color/holo_divider</item>
+        <item name="holoText">@color/holo_text</item>
+        <item name="holoTextSecondary">@color/holo_text_secondary</item>
+        <item name="holoAccent">@color/holo_accent</item>
+        <item name="holoSelected">@color/holo_selected</item>
+        <item name="holoFocused">@color/holo_focused</item>
+        <item name="holoDisabled">@color/holo_disabled</item>
+        <item name="holoButtonBackground">@drawable/holo_button_selector</item>
+        <item name="holoImageButtonBackground">@drawable/holo_image_button_selector</item>
+        <item name="holoCardBackground">@drawable/holo_card_selector</item>
+        <item name="holoInputBackground">@drawable/holo_input_selector</item>
+        <item name="holoRowBackground">@drawable/holo_row_selector</item>
+        <item name="holoPanelBackground">@drawable/holo_panel_background</item>
+        <item name="android:actionBarStyle">@style/Holo.ActionBar</item>
+        <item name="android:actionBarTabStyle">@style/Holo.ActionBarTab</item>
+        <item name="android:actionBarTabTextStyle">@style/Holo.ActionBarTabText</item>
+    </style>
+
+    <style name="AppTheme.HoloLight" parent="@android:style/Theme.Holo.Light.DarkActionBar">
+        <item name="android:windowActionBar">true</item>
+        <item name="android:windowActionBarOverlay">true</item>
+        <item name="android:windowNoTitle">false</item>
+        <item name="android:windowBackground">@color/holo_light_background</item>
+        <item name="android:colorBackground">@color/holo_light_background</item>
+        <item name="android:textColorPrimary">@color/holo_light_text</item>
+        <item name="android:textColorSecondary">@color/holo_light_text_secondary</item>
+        <item name="holoBackground">@color/holo_light_background</item>
+        <item name="holoSurface">@color/holo_light_surface</item>
+        <item name="holoSurfaceRaised">@color/holo_light_background</item>
+        <item name="holoDivider">@color/holo_light_divider</item>
+        <item name="holoText">@color/holo_light_text</item>
+        <item name="holoTextSecondary">@color/holo_light_text_secondary</item>
+        <item name="holoAccent">@color/holo_accent</item>
+        <item name="holoSelected">@color/holo_light_selected</item>
+        <item name="holoFocused">@color/holo_focused</item>
+        <item name="holoDisabled">@color/holo_light_text_secondary</item>
+        <item name="holoButtonBackground">@drawable/holo_button_selector_light</item>
+        <item name="holoImageButtonBackground">@drawable/holo_image_button_selector_light</item>
+        <item name="holoCardBackground">@drawable/holo_card_selector_light</item>
+        <item name="holoInputBackground">@drawable/holo_input_selector_light</item>
+        <item name="holoRowBackground">@drawable/holo_row_selector_light</item>
+        <item name="holoPanelBackground">@drawable/holo_panel_background_light</item>
+        <item name="android:actionBarStyle">@style/Holo.ActionBar</item>
+        <item name="android:actionBarTabStyle">@style/Holo.ActionBarTab</item>
+        <item name="android:actionBarTabTextStyle">@style/Holo.ActionBarTabText</item>
+    </style>
+
+    <style name="PlayerTheme" parent="@android:style/Theme.Holo.NoActionBar">
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:windowActionBar">false</item>
+        <item name="android:windowFullscreen">true</item>
+        <item name="android:windowBackground">@color/holo_player_background</item>
+        <item name="android:colorBackground">@color/holo_player_background</item>
+        <item name="android:textColorPrimary">@color/holo_text</item>
+        <item name="android:textColorSecondary">@color/holo_text_secondary</item>
+        <item name="holoBackground">@color/holo_background</item>
+        <item name="holoSurface">@color/holo_surface</item>
+        <item name="holoSurfaceRaised">@color/holo_surface_raised</item>
+        <item name="holoDivider">@color/holo_divider</item>
+        <item name="holoText">@color/holo_text</item>
+        <item name="holoTextSecondary">@color/holo_text_secondary</item>
+        <item name="holoAccent">@color/holo_accent</item>
+        <item name="holoSelected">@color/holo_selected</item>
+        <item name="holoFocused">@color/holo_focused</item>
+        <item name="holoDisabled">@color/holo_disabled</item>
+        <item name="holoButtonBackground">@drawable/holo_button_selector</item>
+        <item name="holoImageButtonBackground">@drawable/holo_image_button_selector</item>
+        <item name="holoCardBackground">@drawable/holo_card_selector</item>
+        <item name="holoInputBackground">@drawable/holo_input_selector</item>
+        <item name="holoRowBackground">@drawable/holo_row_selector</item>
+        <item name="holoPanelBackground">@drawable/holo_panel_background</item>
+    </style>
+
+    <style name="Holo.Button" parent="@android:style/Widget.Holo.Button">
+        <item name="android:background">?attr/holoButtonBackground</item>
+        <item name="android:textColor">?attr/holoText</item>
+        <item name="android:textSize">40px</item>
+        <item name="android:focusable">true</item>
+        <item name="android:focusableInTouchMode">true</item>
+        <item name="android:clickable">true</item>
+    </style>
+
+    <style name="Holo.ImageButton" parent="@android:style/Widget.Holo.ImageButton">
+        <item name="android:background">?attr/holoImageButtonBackground</item>
+        <item name="android:focusable">true</item>
+        <item name="android:focusableInTouchMode">true</item>
+        <item name="android:clickable">true</item>
+    </style>
+
+    <style name="Holo.Input" parent="@android:style/Widget.Holo.EditText">
+        <item name="android:background">?attr/holoInputBackground</item>
+        <item name="android:textColor">?attr/holoText</item>
+        <item name="android:textColorHint">?attr/holoTextSecondary</item>
+        <item name="android:textSize">40px</item>
+        <item name="android:paddingLeft">24px</item>
+        <item name="android:paddingRight">24px</item>
+    </style>
+
+    <style name="Holo.Body" parent="">
+        <item name="android:textColor">?attr/holoText</item>
+        <item name="android:textSize">36px</item>
+    </style>
+
+    <style name="Holo.Secondary" parent="">
+        <item name="android:textColor">?attr/holoTextSecondary</item>
+        <item name="android:textSize">30px</item>
+    </style>
+
+    <style name="Holo.SectionTitle" parent="">
+        <item name="android:textColor">?attr/holoText</item>
+        <item name="android:textSize">48px</item>
+        <item name="android:textStyle">bold</item>
+    </style>
+
+    <style name="Holo.ActionBar" parent="@android:style/Widget.Holo.ActionBar">
+        <item name="android:background">@color/holo_actionbar</item>
+        <item name="android:titleTextColor">@color/holo_text</item>
+        <item name="android:subtitleTextColor">@color/holo_text_secondary</item>
+    </style>
+
+    <style name="Holo.ActionBarTab" parent="@android:style/Widget.Holo.ActionBar.TabView">
+        <item name="android:background">@drawable/holo_actionbar_tab_selector</item>
+    </style>
+
+    <style name="Holo.ActionBarTabText" parent="@android:style/Widget.Holo.ActionBar.TabText">
+        <item name="android:textColor">@color/holo_text</item>
+        <item name="android:textSize">36px</item>
     </style>
 </resources>

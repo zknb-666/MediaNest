@@ -20,7 +20,7 @@
 ## 2. 非目标
 
 - 不将最低系统版本降至 Android 4.0.4 / API 14。
-- 不引入 Material Design、AndroidX、AppCompat、CardView 或新版播放器依赖。
+- 不新增 Material Design、AndroidX UI、AppCompat、CardView 或新版播放器依赖；ExoPlayer 2.19.1 已有的 AndroidX 传递依赖保持现状。
 - 不重写 `MediaApi`、Provider 协议、选流策略、双内核、鉴权代理、字幕渲染或 JNI。
 - 不改变服务端账号、媒体库、收藏、已看、播放进度等业务语义。
 - 不把 OkHttp 当作 HTTP 代理服务器，也不让媒体字节绕回应用层做无必要的转发。
