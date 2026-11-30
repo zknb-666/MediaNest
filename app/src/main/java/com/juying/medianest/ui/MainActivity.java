@@ -153,6 +153,10 @@ public final class MainActivity extends PlatformActivity {
             OfficialSettingsActivity.settingsChanged = false;
             // 设置里切换「已观看」标记后返回，需要重建卡片才会重新读取开关
             selectCategory(currentCategory);
+        } else if (PlayerActivity.playbackChanged) {
+            PlayerActivity.playbackChanged = false;
+            // 播放会持续改写服务端进度，返回时重拉当前页拿最新「继续观看」数据
+            selectCategory(currentCategory);
         }
     }
 

@@ -232,6 +232,17 @@ public final class MainActivityRegressionTest {
     }
 
     @Test
+    public void verticalPosterInsetsContentToRevealHoloFocusFrame() throws Exception {
+        Document card = xml(projectRoot().resolve("app/src/main/res/layout/item_media_grid.xml"));
+        Element root = card.getDocumentElement();
+        assertEquals("LinearLayout", root.getTagName());
+        assertEquals("card_root", idOf(root));
+        assertEquals("6dp", root.getAttribute("android:padding"));
+        assertEquals("?android:attr/selectableItemBackground",
+                root.getAttribute("android:background"));
+    }
+
+    @Test
     public void tvPosterGridUsesFiveLargeColumnsAndDropsPersonUi() throws Exception {
         assertEquals(240, ViewRules.cardWidthDp(ViewRules.VIEW_VERTICAL));
         assertEquals(400, ViewRules.cardWidthDp(ViewRules.VIEW_HORIZONTAL));
@@ -406,6 +417,19 @@ public final class MainActivityRegressionTest {
             }
         }
         throw new AssertionError("section_title not found");
+    }
+
+    @Test
+    public void returningFromPlayerRefreshesHomeProgress() throws Exception {
+        Path root = projectRoot();
+        String player = source(root.resolve(
+                "app/src/main/java/com/juying/medianest/ui/PlayerActivity.java"));
+        assertTrue(player.contains("public static volatile boolean playbackChanged"));
+        assertTrue(player.contains("playbackChanged = true;"));
+        String main = source(root.resolve(
+                "app/src/main/java/com/juying/medianest/ui/MainActivity.java"));
+        assertTrue(main.contains("PlayerActivity.playbackChanged"));
+        assertTrue(main.contains("PlayerActivity.playbackChanged = false;"));
     }
 
     private static String method(String source, String signature) {

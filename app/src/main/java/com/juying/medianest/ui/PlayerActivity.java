@@ -54,6 +54,7 @@ import com.juying.medianest.player.HlsClock;
 import com.juying.medianest.player.HlsVtt;
 import com.juying.medianest.player.LiveProxy;
 import com.juying.medianest.core.policy.SessionPolicy;
+import com.juying.medianest.core.policy.SeekSettlePolicy;
 import com.juying.medianest.core.model.SubtitleSearchItem;
 import com.juying.medianest.core.model.SubtitleTrack;
 import com.juying.medianest.core.model.FailureReason;
@@ -73,6 +74,7 @@ import com.juying.medianest.core.model.ServerConfig;
 import com.juying.medianest.core.model.StreamCandidate;
 import com.juying.medianest.core.model.StreamSource;
 import com.juying.medianest.core.policy.SubtitlePolicy;
+import com.juying.medianest.core.policy.SubtitleTimelinePolicy;
 import com.juying.medianest.player.EngineFactory;
 import com.juying.medianest.player.EngineSelector;
 import com.juying.medianest.player.Exo2Engine;
@@ -415,6 +417,8 @@ public final class PlayerActivity extends PlatformActivity implements SurfaceHol
     /** 上一帧播放位置，用于捕捉「播放中突然往回跳」这类会话/授权引发的回退。 */
     private long lastTickPosMs = -1L;
     private boolean exitReported = false;
+    /** 播放页改写过后端进度：返回首页时需要重拉「继续观看」数据。 */
+    public static volatile boolean playbackChanged = false;
     /** 外部直播 HLS 已交给系统播放器时，内部 MediaPlayer 的超时不应再弹失败框。 */
     private boolean externalLaunched = false;
     /** 官方播放信息浮层（view_play_info）：开启后覆盖画面上，只保留「关闭」可聚焦。 */
@@ -451,6 +455,8 @@ public final class PlayerActivity extends PlatformActivity implements SurfaceHol
     private final HlsClock hlsClock = new HlsClock();
     /** 当前 HLS 播放列表地址，供分片 PTS 采样使用；空表示不是 HLS。 */
     private String currentPlaylistUrl = "";
+    /** 已发送 PlaybackStart 的播放列表地址；URL 变化（续期/切集）时补发一次。 */
+    private String reportedStartUrl = "";
     /** 字幕事件开始时间表，仅用于同步诊断日志（cue=... delta=...）。 */
     private long[] subCueStarts = null;
     private int lastLoggedCue = -2;
@@ -705,6 +711,13 @@ public final class PlayerActivity extends PlatformActivity implements SurfaceHol
                         return;
                     }
                     final MediaUseCases api = App.from(PlayerActivity.this).useCases(cfg);
+                    // 入口页传入的 item 是打开页面时的旧快照；服务端进度可能已前进，
+                    // 先刷新再计算起播位置，避免从旧位置甚至 0 重新播放。
+                    final boolean firstPlan = plan == null;
+                    if (firstPlan) {
+                        PlaybackCoordinator.refreshStartSnapshot(api, cfg, item, resumeAtMs,
+                                liveMode);
+                    }
                     final List<QualityLevel> levels = new ArrayList<QualityLevel>();
                     final List<RouteOption> routes = new ArrayList<RouteOption>();
                     try {
@@ -903,7 +916,9 @@ public final class PlayerActivity extends PlatformActivity implements SurfaceHol
     }
 
     private void endPlanSessions(PlaybackPlan source, String keepUrl) {
-        if (source == null || sessionKeeper == null) {
+        // Jellyfin 的 quit 会发 Stopped；对未实际播放的候选误发会抹掉该条目的进度。
+        if (source == null || sessionKeeper == null
+                || "JELLYFIN".equalsIgnoreCase(cfg.apiMode)) {
             return;
         }
         String keep = sessionKey(keepUrl);
@@ -1494,9 +1509,7 @@ public final class PlayerActivity extends PlatformActivity implements SurfaceHol
                 public void onEngineSeekComplete() {
                     if (player == engine) {
                         long pos = toAbsolutePositionMs(player.getPositionMs());
-                        boolean matched = !seekPending
-                                || Math.abs(pos - pendingSeekPositionMs) <= 1500L;
-                        if (matched) {
+                        if (SeekSettlePolicy.pendingSeekLanded(seekPending, pos, pendingSeekPositionMs)) {
                             seekPending = false;
                             seekWatchdogGraceUntilMs = SystemClock.elapsedRealtime()
                                     + SEEK_COMPLETE_GRACE_MS;
@@ -3734,6 +3747,12 @@ public final class PlayerActivity extends PlatformActivity implements SurfaceHol
                     }
                     applyTrailerSkip(pos, dur);
                     currentPositionText = clock(pos) + " / " + clock(dur);
+                    // 官方客户端起播先发 PlaybackStart，服务端才会持续采纳后续 Progress。
+                    if (player.isPlaying() && currentPlaylistUrl != null
+                            && !currentPlaylistUrl.equals(reportedStartUrl)) {
+                        reportedStartUrl = currentPlaylistUrl;
+                        reportPlaybackStartAsync();
+                    }
                     if (System.currentTimeMillis() - lastReportAt >= 10000L) {
                         lastReportAt = System.currentTimeMillis();
                         reportProgressAsync((int) (pos / 1000L), false);
@@ -3829,6 +3848,7 @@ public final class PlayerActivity extends PlatformActivity implements SurfaceHol
     }
 
     private void reportProgressAsync(final int seconds, final boolean ended) {
+        playbackChanged = true;
         new Thread(new Runnable() {
             public void run() {
                 if (api != null && item != null) {
@@ -3836,6 +3856,17 @@ public final class PlayerActivity extends PlatformActivity implements SurfaceHol
                 }
             }
         }, "fntv-play-record").start();
+    }
+
+    private void reportPlaybackStartAsync() {
+        final String link = currentPlaylistUrl;
+        new Thread(new Runnable() {
+            public void run() {
+                if (api != null && item != null) {
+                    api.reportPlaybackStart(cfg, item, link);
+                }
+            }
+        }, "fntv-play-start").start();
     }
 
     /** 退出 / 播放完成时上报：网页端播放结束回传 ts=0。 */
@@ -3998,12 +4029,16 @@ public final class PlayerActivity extends PlatformActivity implements SurfaceHol
         if (hlsVtt != null) {
             hlsVtt.onSeek();
         }
-        if (libass != null) {
-            libass.clear();
+        // 整篇外挂文本字幕：文档本身与位置无关，保留后 ticker 直接在新位置重绘；
+        // 清掉文档会让 Jellyfin/fnOS 外挂字幕在首次 seek 后永久消失。
+        if (!SubtitleTimelinePolicy.keepDocumentOnReset(subtitlesEnabled, hlsVtt != null)) {
+            if (libass != null) {
+                libass.clear();
+            }
+            subCueStarts = null;
+            hlsDoc = "";
         }
         clearSubtitleFrame();
-        subCueStarts = null;
-        hlsDoc = "";
         lastLoggedCue = -2;
         lastSubtitlePosMs = -1;
         subtitleBlankSinceMs = -1L;
@@ -4947,8 +4982,7 @@ public final class PlayerActivity extends PlatformActivity implements SurfaceHol
                 engineBuffering = false;
                 bufferingSinceMs = 0L;
             }
-            if (seekPending && pos >= 0L && pendingSeekPositionMs >= 0L
-                    && Math.abs(pos - pendingSeekPositionMs) <= 1500L) {
+            if (SeekSettlePolicy.pendingSeekLanded(seekPending, pos, pendingSeekPositionMs)) {
                 seekPending = false;
             }
             if (seekPending && now - seekStartedAtMs >= SEEK_PENDING_TIMEOUT_MS) {

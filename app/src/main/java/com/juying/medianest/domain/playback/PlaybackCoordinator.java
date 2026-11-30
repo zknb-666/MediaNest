@@ -39,6 +39,26 @@ public final class PlaybackCoordinator {
     private PlaybackCoordinator() {
     }
 
+    /**
+     * 起播前刷新快照：入口页传入的 item 是打开页面时的副本，服务端进度可能已前进，
+     * 不刷新会从旧位置甚至 0 起播。仅在无显式续播位置的非直播场景调用；
+     * 刷新失败沿用本地快照继续，不阻塞起播。
+     */
+    public static void refreshStartSnapshot(MediaApi api, ServerConfig cfg, MediaItem item,
+                                            long resumeAtMs, boolean liveMode) {
+        if (api == null || cfg == null || item == null || liveMode || resumeAtMs > 0L) {
+            return;
+        }
+        if (item.guid == null || item.guid.length() == 0) {
+            return;
+        }
+        try {
+            api.loadDetail(cfg, item);
+        } catch (Throwable t) {
+            L.w("PlaybackCoordinator", "起播前刷新详情失败（沿用本地快照）：" + t);
+        }
+    }
+
     public static Result build(MediaApi api, ServerConfig cfg, MediaItem item, Capability cap,
                                List<QualityLevel> levels, int degradeLevel,
                                BitrateController controller) throws FnException {

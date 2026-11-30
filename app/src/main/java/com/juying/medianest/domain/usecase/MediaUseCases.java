@@ -258,6 +258,11 @@ public final class MediaUseCases implements MediaApi {
     }
 
     @Override
+    public void reportPlaybackStart(ServerConfig cfg, MediaItem item, String playLink) {
+        delegate.reportPlaybackStart(cfg, item, playLink);
+    }
+
+    @Override
     public String resolveTranscodeUrl(ServerConfig cfg, MediaItem item, StreamCandidate tx)
             throws FnException {
         return delegate.resolveTranscodeUrl(cfg, item, tx);
@@ -293,5 +298,16 @@ public final class MediaUseCases implements MediaApi {
     @Override
     public void quitPlaySession(ServerConfig cfg, String playLink) throws FnException {
         delegate.quitPlaySession(cfg, playLink);
+    }
+
+    @Override
+    public void quitPlaySession(ServerConfig cfg, String playLink, int positionSec)
+            throws FnException {
+        delegate.quitPlaySession(cfg, playLink, positionSec);
+    }
+
+    public void quitPlaySession(ServerConfig cfg, MediaItem item, String playLink, int positionSec)
+            throws FnException {
+        delegate.quitPlaySession(cfg, item, playLink, positionSec);
     }
 }

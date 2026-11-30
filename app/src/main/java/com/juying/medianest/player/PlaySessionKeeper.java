@@ -223,11 +223,17 @@ public final class PlaySessionKeeper implements AuthProxy.SessionKeeper, AuthPro
             return;
         }
         try {
-            api.quitPlaySession(cfg, link);
+            api.quitPlaySession(cfg, item, link, quitPositionSec());
         } catch (Throwable t) {
             // 回收失败不影响本地播放，旧会话最迟由服务端超时回收
             L.w("PlaySessionKeeper", "结束播放会话失败（忽略）：" + t);
         }
+    }
+
+    /** 退出回收时的秒级位置；未知返回 -1，避免 Jellyfin 用 0 覆盖已保存进度。 */
+    private int quitPositionSec() {
+        long ms = currentPositionMs;
+        return ms >= 0L ? (int) (ms / 1000L) : -1;
     }
 
     /** 退出播放页用的异步版本：不阻塞主线程，失败只记日志。 */
@@ -245,10 +251,11 @@ public final class PlaySessionKeeper implements AuthProxy.SessionKeeper, AuthPro
         if (playLink == null || playLink.length() == 0 || !claimSessionEnd(playLink)) {
             return;
         }
+        final int positionSec = quitPositionSec();
         Thread t = new Thread(new Runnable() {
             public void run() {
                 try {
-                    api.quitPlaySession(cfg, playLink);
+                    api.quitPlaySession(cfg, item, playLink, positionSec);
                 } catch (Throwable ex) {
                     L.w("PlaySessionKeeper", "结束播放会话失败（忽略）：" + ex);
                 }

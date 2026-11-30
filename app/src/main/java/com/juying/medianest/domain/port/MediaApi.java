@@ -214,6 +214,13 @@ public interface MediaApi {
         reportProgress(cfg, item, seconds, ended, session == null ? null : session.url);
     }
 
+    /**
+     * 起播时建立服务端播放状态（Jellyfin PlaybackStart）。
+     * 不先发 Start 时，服务端可能不采纳后续 Progress；不支持该能力的媒体源忽略。
+     */
+    default void reportPlaybackStart(ServerConfig cfg, MediaItem item, String playLink) {
+    }
+
     /** 把 StreamSelector 生成的转码占位符换成真实 NAS 解码流地址。 */
     String resolveTranscodeUrl(ServerConfig cfg, MediaItem item, StreamCandidate tx) throws FnException;
 
@@ -255,4 +262,22 @@ public interface MediaApi {
      * 继续占住同片转码槽，导致新会话建得出却不产片（黑屏有声）。
      */
     void quitPlaySession(ServerConfig cfg, String playLink) throws FnException;
+
+    /**
+     * 结束播放会话并上报退出位置，positionSec &lt; 0 表示位置未知。
+     * 默认忽略位置；Jellyfin 用它让 Stopped 携带真实进度而不是 0。
+     */
+    default void quitPlaySession(ServerConfig cfg, String playLink, int positionSec)
+            throws FnException {
+        quitPlaySession(cfg, playLink);
+    }
+
+    /**
+     * 结束播放会话并持久化退出位置。带 item 的实现可在会话收尾后显式写入用户数据，
+     * 防止服务端清理会话时丢失进度；默认忽略 item。
+     */
+    default void quitPlaySession(ServerConfig cfg, MediaItem item, String playLink,
+                                 int positionSec) throws FnException {
+        quitPlaySession(cfg, playLink, positionSec);
+    }
 }

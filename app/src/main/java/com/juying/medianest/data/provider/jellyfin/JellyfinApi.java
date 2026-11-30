@@ -670,25 +670,49 @@ public final class JellyfinApi implements MediaApi {
         return new ArrayList<RouteOption>();
     }
 
+    public void reportPlaybackStart(ServerConfig cfg, MediaItem item, String playLink) {
+        try {
+            Map<String, Object> body = new LinkedHashMap<String, Object>();
+            body.put("ItemId", item.guid);
+            body.put("MediaSourceId", item.mediaGuid);
+            String sessionId = playSessionId(playLink);
+            if (sessionId.length() > 0) body.put("PlaySessionId", sessionId);
+            int position = item.playbackPositionSec > 0
+                    ? item.playbackPositionSec : item.resumeSeconds;
+            body.put("PositionTicks", Long.valueOf(Math.max(0, position) * 10000000L));
+            body.put("CanSeek", Boolean.TRUE);
+            body.put("IsPaused", Boolean.FALSE);
+            requestAuthenticated(cfg, "POST", "/Sessions/Playing", null, body);
+        } catch (FnException ex) {
+            L.w("JellyfinApi", "播放开始上报失败：" + ex.detail);
+        }
+    }
+
     public void reportProgress(ServerConfig cfg, MediaItem item, int seconds, boolean ended) {
         reportProgress(cfg, item, seconds, ended, (String) null);
     }
 
     public void reportProgress(ServerConfig cfg, MediaItem item, int seconds, boolean ended,
                                String playLink) {
-        try {
-            if (ended) {
+        L.i("JellyfinApi", "Progress ended=" + ended + " pos=" + seconds + "s psid="
+                + (playSessionId(playLink).length() > 0));
+        if (ended) {
+            try {
                 Map<String, Object> body = new LinkedHashMap<String, Object>();
                 body.put("Played", Boolean.TRUE);
                 body.put("PlaybackPositionTicks", Long.valueOf(0L));
                 requestAuthenticated(cfg, "POST", "/UserItems/" + enc(item.guid) + "/UserData",
                         null, body);
-                stopPlaySession(cfg, item, playLink);
-                return;
+                stopPlaySession(cfg, item, playLink, 0);
+            } catch (FnException ex) {
+                L.w("JellyfinApi", "播放进度上报失败：" + ex.detail);
             }
+            return;
+        }
+        try {
             Map<String, Object> body = new LinkedHashMap<String, Object>();
             String sessionId = playSessionId(playLink);
-            if (sessionId.length() > 0) body.put("SessionId", sessionId);
+            if (sessionId.length() > 0) body.put("PlaySessionId", sessionId);
             body.put("ItemId", item.guid);
             body.put("MediaSourceId", item.mediaGuid);
             body.put("PositionTicks", Long.valueOf(Math.max(0, seconds) * 10000000L));
@@ -696,6 +720,29 @@ public final class JellyfinApi implements MediaApi {
             requestAuthenticated(cfg, "POST", "/Sessions/Playing/Progress", null, body);
         } catch (FnException ex) {
             L.w("JellyfinApi", "播放进度上报失败：" + ex.detail);
+        }
+        // 该服务器的会话式进度不保证落库：实测同一账号下部分条目播放中 NowPlaying
+        // 正常前进但 UserData 始终为 0；显式写 UserData 才可靠。心跳顺带持久化，
+        // 异常退出最多丢失一个心跳周期。
+        writeUserDataPosition(cfg, item, seconds);
+    }
+
+    /**
+     * 直接写用户数据位置。真机实测 /Sessions/Playing/Progress 与 Stopped 能否落库
+     * 取决于服务端会话状态，而 /UserItems/{guid}/UserData 始终生效。
+     */
+    private void writeUserDataPosition(ServerConfig cfg, MediaItem item, int seconds) {
+        if (item == null || item.guid == null || item.guid.length() == 0) {
+            return;
+        }
+        try {
+            Map<String, Object> body = new LinkedHashMap<String, Object>();
+            body.put("PlaybackPositionTicks", Long.valueOf(Math.max(0, seconds) * 10000000L));
+            requestAuthenticated(cfg, "POST", "/UserItems/" + enc(item.guid) + "/UserData",
+                    null, body);
+            L.i("JellyfinApi", "UserData 位置已写 " + seconds + "s");
+        } catch (FnException ex) {
+            L.w("JellyfinApi", "播放位置持久化失败：" + ex.detail);
         }
     }
 
@@ -771,7 +818,7 @@ public final class JellyfinApi implements MediaApi {
             String sessionId = playSessionId(playLink);
             if (sessionId.length() == 0) return;
             Map<String, Object> body = new LinkedHashMap<String, Object>();
-            body.put("SessionId", sessionId);
+            body.put("PlaySessionId", sessionId);
             body.put("MediaSourceId", itemMediaSourceId(cfg, playLink));
             body.put("IsPaused", Boolean.FALSE);
             requestAuthenticated(cfg, "POST", "/Sessions/Playing/Progress", null, body);
@@ -781,22 +828,43 @@ public final class JellyfinApi implements MediaApi {
     }
 
     public void quitPlaySession(ServerConfig cfg, String playLink) {
+        quitPlaySession(cfg, playLink, -1);
+    }
+
+    public void quitPlaySession(ServerConfig cfg, String playLink, int positionSec) {
         try {
-            stopPlaySession(cfg, null, playLink);
+            stopPlaySession(cfg, null, playLink, positionSec);
         } catch (FnException ex) {
             L.w("JellyfinApi", "结束播放会话失败：" + ex.detail);
         }
     }
 
-    private void stopPlaySession(ServerConfig cfg, MediaItem item, String playLink)
-            throws FnException {
+    public void quitPlaySession(ServerConfig cfg, MediaItem item, String playLink,
+                                int positionSec) {
+        L.i("JellyfinApi", "Stopped 上报 pos=" + positionSec + "s item=" + (item != null));
+        try {
+            stopPlaySession(cfg, item, playLink, positionSec);
+        } catch (FnException ex) {
+            L.w("JellyfinApi", "结束播放会话失败：" + ex.detail);
+        }
+        if (positionSec >= 0) {
+            // Stopped 之后补写一次真实位置：服务端清理会话时可能把进度归零
+            writeUserDataPosition(cfg, item, positionSec);
+        }
+    }
+
+    private void stopPlaySession(ServerConfig cfg, MediaItem item, String playLink,
+                                 int positionSec) throws FnException {
         String sessionId = playSessionId(playLink);
         if (sessionId.length() == 0) return;
         Map<String, Object> body = new LinkedHashMap<String, Object>();
-        body.put("SessionId", sessionId);
+        body.put("PlaySessionId", sessionId);
         String sourceId = item == null ? itemMediaSourceId(cfg, playLink) : item.mediaGuid;
         if (sourceId.length() > 0) body.put("MediaSourceId", sourceId);
-        body.put("PositionTicks", Long.valueOf(0L));
+        if (item != null) body.put("ItemId", item.guid);
+        if (positionSec >= 0) {
+            body.put("PositionTicks", Long.valueOf(positionSec * 10000000L));
+        }
         requestAuthenticated(cfg, "POST", "/Sessions/Playing/Stopped", null, body);
     }
 
