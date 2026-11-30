@@ -2,6 +2,7 @@ package com.juying.medianest.ui;
 
 import android.app.AlertDialog;
 import android.content.Context;
+import android.content.DialogInterface;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -24,7 +25,12 @@ public final class Ui {
     }
 
     public static TextView qualityBadge(Context ctx, String label) {
-        return HoloWidgets.badge(ctx, label);
+        TextView view = new TextView(ctx);
+        view.setText(label);
+        view.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 12);
+        view.setPadding(0, 0, 0, 0);
+        view.setFocusable(false);
+        return view;
     }
 
     public static void info(Context ctx, String title, String message) {
@@ -37,59 +43,61 @@ public final class Ui {
      * 对话框仍挂在 WindowManager 上，会抛 WindowLeaked（真机实测 API 17 复现）。
      */
     public static AlertDialog info(Context ctx, final String title, String message, final Action onOk) {
-        AlertDialog dialog = HoloWidgets.dialog(ctx, android.R.string.untitled, message,
-                R.string.dialog_known, onOk == null ? null : new Runnable() {
-                    @Override
-                    public void run() {
-                        onOk.run();
+        return new AlertDialog.Builder(ctx)
+                .setTitle(title)
+                .setMessage(message)
+                .setPositiveButton(R.string.dialog_known, new DialogInterface.OnClickListener() {
+                    public void onClick(DialogInterface dialog, int which) {
+                        if (onOk != null) onOk.run();
                     }
-                }, 0, null);
-        dialog.setTitle(title);
-        return dialog;
+                })
+                .show();
     }
 
     /** 统一异常入口：连接失败 / 格式不支持 / 播放失败都走这里。 */
     public static AlertDialog error(Context ctx, final FnException ex, final Action retry) {
         FailureReason reason = ex == null ? FailureReason.UNKNOWN : ex.reason;
         String message = ex == null ? FailureReason.UNKNOWN.friendly("") : ex.userMessage();
-        AlertDialog dialog = HoloWidgets.dialog(ctx, android.R.string.untitled, message,
-                R.string.dialog_retry, retry == null ? null : new Runnable() {
-                    @Override
-                    public void run() {
-                        retry.run();
+        return new AlertDialog.Builder(ctx)
+                .setTitle(reason.title())
+                .setMessage(message)
+                .setPositiveButton(R.string.dialog_retry, new DialogInterface.OnClickListener() {
+                    public void onClick(DialogInterface dialog, int which) {
+                        if (retry != null) retry.run();
                     }
-                }, R.string.dialog_settings, new Runnable() {
-                    @Override
-                    public void run() {
+                })
+                .setNegativeButton(R.string.dialog_settings, new DialogInterface.OnClickListener() {
+                    public void onClick(DialogInterface dialog, int which) {
                         ctx.startActivity(new android.content.Intent(ctx, OfficialScanDeviceActivity.class));
                     }
-                });
-        dialog.setTitle(reason.title());
-        return dialog;
+                })
+                .show();
     }
 
     public static AlertDialog fatal(Context ctx, final FailureReason reason, String detail,
                                     final Action retry) {
-        AlertDialog dialog = HoloWidgets.dialog(ctx, android.R.string.untitled,
-                reason.friendly(detail), R.string.dialog_retry,
-                retry == null ? null : new Runnable() {
-                    @Override
-                    public void run() {
-                        retry.run();
+        return new AlertDialog.Builder(ctx)
+                .setTitle(reason.title())
+                .setMessage(reason.friendly(detail))
+                .setPositiveButton(R.string.dialog_retry, new DialogInterface.OnClickListener() {
+                    public void onClick(DialogInterface dialog, int which) {
+                        if (retry != null) retry.run();
                     }
-                }, R.string.dialog_back, null);
-        dialog.setTitle(reason.title());
-        return dialog;
+                })
+                .setNegativeButton(R.string.dialog_back, null)
+                .show();
     }
 
     public static void confirm(Context ctx, final String title, String message, final Action yes) {
-        AlertDialog dialog = HoloWidgets.dialog(ctx, android.R.string.untitled, message,
-                R.string.dialog_confirm, yes == null ? null : new Runnable() {
-                    @Override
-                    public void run() {
-                        yes.run();
+        new AlertDialog.Builder(ctx)
+                .setTitle(title)
+                .setMessage(message)
+                .setPositiveButton(R.string.dialog_confirm, new DialogInterface.OnClickListener() {
+                    public void onClick(DialogInterface dialog, int which) {
+                        if (yes != null) yes.run();
                     }
-                }, R.string.dialog_cancel, null);
-        dialog.setTitle(title);
+                })
+                .setNegativeButton(R.string.dialog_cancel, null)
+                .show();
     }
 }

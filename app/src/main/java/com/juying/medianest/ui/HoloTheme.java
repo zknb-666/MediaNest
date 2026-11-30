@@ -17,6 +17,11 @@ public final class HoloTheme {
                 ? R.style.AppTheme_HoloLight : R.style.AppTheme_HoloDark;
     }
 
+    public static int platformStyle(ThemeChoice choice) {
+        return choice == ThemeChoice.LIGHT
+                ? R.style.AppTheme_NativeLight : R.style.AppTheme_NativeDark;
+    }
+
     public static void restart(Context context) {
         Intent launch = context.getPackageManager().getLaunchIntentForPackage(context.getPackageName());
         if (launch == null) {

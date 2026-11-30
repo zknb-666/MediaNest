@@ -323,10 +323,12 @@ public final class HoloWidgetsResourceTest {
     }
 
     @Test
-    public void uiDelegatesBadgesAndEveryModalDialogToHoloWidgets() throws Exception {
+    public void uiUsesPlainBadgesAndPlatformModalDialogs() throws Exception {
         String source = source("app/src/main/java/com/juying/medianest/ui/Ui.java");
-        assertFalse(source.contains("new AlertDialog.Builder"));
-        assertTrue(source.contains("return HoloWidgets.badge(ctx, label);"));
+        assertFalse(source.contains("HoloWidgets"));
+        assertFalse(source.contains("UiScale"));
+        assertTrue(source.contains("new TextView(ctx)"));
+        assertTrue(source.contains("android.util.TypedValue.COMPLEX_UNIT_SP, 12"));
         for (String method : new String[] {"info", "error", "fatal", "confirm"}) {
             int start = source.indexOf("AlertDialog " + method + "(");
             if (start < 0) {
@@ -337,8 +339,8 @@ public final class HoloWidgetsResourceTest {
             int nextMethod = source.indexOf("\n    public static", body);
             String implementation = source.substring(body,
                     nextMethod < 0 ? source.length() : nextMethod);
-            assertTrue(method + " must use the dialog factory", implementation.contains(
-                    "HoloWidgets.dialog("));
+            assertTrue(method + " must use the platform builder", implementation.contains(
+                    "new AlertDialog.Builder(ctx)"));
         }
         assertTrue(source.contains("OfficialScanDeviceActivity.class"));
         String factory = source("app/src/main/java/com/juying/medianest/ui/HoloWidgets.java");
