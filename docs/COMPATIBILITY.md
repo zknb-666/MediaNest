@@ -15,7 +15,7 @@
 - 避免使用高于 minSdk 的 Java API，必要时通过反射调用。
 - 系统 MediaPlayer 的倍速能力仅从 API 23 起声明。
 - MediaCodec 枚举只从 API 16 起读取。
-- 网络层使用 `HttpURLConnection`，不引入高于 minSdk 的第三方网络栈。
+- 基线 Provider HTTP 使用 `HttpURLConnection`；保留的 OkHttp 3.12.13/Okio 1.15.0 以 API 16 为兼容边界，不引入 AndroidX 或 Material，也不代表其候选生产路径已被采纳。
 - Conscrypt 通过 `org.conscrypt:conscrypt-android:2.5.3` Maven AAR 引入，为旧系统提供现代 TLS 支持；2.5.3 是支持 API 16 的最新稳定版。
 - 旧设备无法解码的片源优先请求服务器转码。
 
@@ -30,6 +30,15 @@
 - 为兼容家庭 NAS，应用允许 HTTP 明文流量，建议只在可信局域网使用。
 - 账号、密码与令牌保存在应用私有配置中。
 - 正式分发前应重新评估 targetSdk、签名、备份策略和敏感配置存储。
+
+## Provider 真机边界
+
+- Jellyfin 与 fnOS 控制面候选传输均在 API 17 电视上完成同机、同账号、同局域网的 A/B；两者均未达到延迟采纳门槛，生产控制面保持基线。Jellyfin 图片继续 deferred，fnOS 图片与小型探测迁移按 ruling 跳过。
+- OkHttp 基础设施在 Conscrypt 安装后懒初始化，锁定 TLS 1.2；其 JVM 测试不能替代旧设备原生 TLS 验证。当前生产控制面未依赖该候选栈。
+- ExoPlayer 的 HLS `DefaultHttpDataSource` 接收候选的 `RequiredHttpHeaders` 初始头，确保分段请求继续携带鉴权头。
+- MediaPlayer 仅在 `setDataSource` 时接收初始头，厂商实现对后续重定向/分段请求的头透传不一定完整；不能假定其与 ExoPlayer 行为一致，必要时走 `AuthProxy`。
+- Jellyfin 保持直连优先与一次同源 `AuthProxy` 回退；fnOS 原片/HLS 保持 `AuthProxy`，API 21 以下直播保持 `LiveProxy`。
+- 真机证据覆盖已有账号的浏览、详情、部分 Jellyfin 起播/seek/字幕/AuthProxy 与退出清理；完整双 Provider 功能矩阵及 Holo UI 依赖项由 UI-18 最终验证，本轮不重复宣称通过。AOCI 维护推迟到 UI-19 最终稳定状态。
 
 ## 播放兼容策略
 

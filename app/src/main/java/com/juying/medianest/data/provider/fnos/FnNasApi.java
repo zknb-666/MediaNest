@@ -66,6 +66,16 @@ public final class FnNasApi implements MediaApi {
     private static final int LIVE_PAGE_SIZE = 200;
     private static final int LIVE_MAX_PAGES = 20;
 
+    private final FnHttpTransport transport;
+
+    public FnNasApi() {
+        this(HttpStackTransport.INSTANCE);
+    }
+
+    public FnNasApi(FnHttpTransport transport) {
+        this.transport = transport == null ? HttpStackTransport.INSTANCE : transport;
+    }
+
     public ConfigCodec.ServerInfo verify(ServerConfig cfg) throws FnException {
         if (cfg.baseUrl.length() == 0) {
             throw new FnException(FailureReason.CONNECTION_FAILED, "服务器地址为空");
@@ -1222,7 +1232,7 @@ public final class FnNasApi implements MediaApi {
                 CseSigner.buildQuery(params));
         Response r;
         try {
-            r = HttpStack.request("GET", url, headers, null,
+            r = transport.request("GET", url, headers, null,
                     cfg.connectTimeoutMs, cfg.readTimeoutMs);
         } catch (FnException ex) {
             return ""; // 该格式不支持（404/501）时交给调用方退回另一种格式
@@ -1856,8 +1866,8 @@ public final class FnNasApi implements MediaApi {
             headers.put("Authorization", cfg.token);
         }
 
-        Response r = HttpStack.request(method, url, headers,
-                "GET".equals(method) ? null : bodyJson,
+        Response r = transport.request(method, url, headers,
+                "GET".equals(method) ? null : bodyJson.getBytes(java.nio.charset.Charset.forName("UTF-8")),
                 cfg.connectTimeoutMs, cfg.readTimeoutMs);
         if (!r.ok()) {
             throw FnException.fromHttp(r.status, path);
@@ -1866,13 +1876,12 @@ public final class FnNasApi implements MediaApi {
         try {
             root = Json.parseObject(r.body);
         } catch (RuntimeException ex) {
-            throw new FnException(FailureReason.SERVER_ERROR,
-                    "响应不是 JSON：" + snippet(r.body), r.status, 0);
+            throw new FnException(FailureReason.SERVER_ERROR, "响应不是 JSON", r.status, 0);
         }
         if (!root.containsKey("code")) {
             // nginx 的 {"message":"Not Implemented, please update."} 会走这里
             throw new FnException(FailureReason.SERVER_ERROR,
-                    Json.str(root, "message", snippet(r.body)), r.status, 0);
+                    Json.str(root, "message", "未知服务端错误"), r.status, 0);
         }
         int code = Json.integer(root, "code", 0);
         if (code != 0) {

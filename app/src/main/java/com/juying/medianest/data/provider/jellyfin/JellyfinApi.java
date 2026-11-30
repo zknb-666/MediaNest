@@ -1,6 +1,6 @@
 package com.juying.medianest.data.provider.jellyfin;
 
-import com.juying.medianest.data.api.JellyfinHttpStack;
+import com.juying.medianest.data.api.HttpStack;
 import com.juying.medianest.data.api.HttpStack.Response;
 import com.juying.medianest.core.util.L;
 import com.juying.medianest.domain.port.MediaApi;
@@ -27,6 +27,7 @@ import com.juying.medianest.core.model.SubtitleSearchItem;
 import com.juying.medianest.core.model.SubtitleTrack;
 
 import java.io.UnsupportedEncodingException;
+import java.net.URL;
 import java.net.URLEncoder;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -564,7 +565,18 @@ public final class JellyfinApi implements MediaApi {
         if (guid == null || guid.length() == 0) {
             throw new FnException(FailureReason.NO_ORIGINAL_STREAM, "字幕地址为空");
         }
-        Response response = JellyfinHttpStack.request("GET", guid,
+        try {
+            URL url = new URL(guid);
+            url.toURI();
+            if (url.getHost().length() == 0
+                    || (!"http".equalsIgnoreCase(url.getProtocol())
+                    && !"https".equalsIgnoreCase(url.getProtocol()))) {
+                throw new IllegalArgumentException("invalid subtitle URL");
+            }
+        } catch (Exception ex) {
+            throw new FnException(FailureReason.CONNECTION_FAILED, "请求地址无效");
+        }
+        Response response = HttpStack.request("GET", guid,
                 Collections.singletonMap("Authorization", authorizationHeader(cfg)), null,
                 cfg.connectTimeoutMs, cfg.readTimeoutMs);
         if (!response.ok()) {
@@ -821,7 +833,7 @@ public final class JellyfinApi implements MediaApi {
         if (baseUrl == null || baseUrl.length() == 0) {
             return null;
         }
-        Response response = JellyfinHttpStack.probe(NetUtil.join(baseUrl, "/System/Info/Public"), 2500);
+        Response response = HttpStack.probe(NetUtil.join(baseUrl, "/System/Info/Public"), 2500);
         if (!response.ok()) {
             return null;
         }
@@ -1229,7 +1241,7 @@ public final class JellyfinApi implements MediaApi {
             headers.put("Authorization", authorization);
         }
         String json = body == null ? null : Json.stringify(body);
-        Response response = JellyfinHttpStack.request(method, buildUrl(cfg.baseUrl, path, params),
+        Response response = HttpStack.request(method, buildUrl(cfg.baseUrl, path, params),
                 headers, json, cfg.connectTimeoutMs, cfg.readTimeoutMs);
         if (!response.ok()) {
             if (authenticated && response.status == 401) {

@@ -69,6 +69,9 @@ public class JellyfinApiTest {
         RecordedRequest login = requests.get(1);
         assertTrue(login.getHeader("Authorization").contains("DeviceId="));
         assertFalse(login.getHeader("Authorization").contains("new-token"));
+        assertLegacyTransport(requests.get(0));
+        assertLegacyTransport(login);
+        assertLegacyTransport(replay);
     }
 
     @Test
@@ -134,6 +137,28 @@ public class JellyfinApiTest {
             assertFalse(expected.userMessage().contains("private-source"));
             assertFalse(expected.userMessage().contains("subtitle-secret"));
         }
+        assertLegacyTransport(server.takeRequest(5, java.util.concurrent.TimeUnit.SECONDS));
+    }
+
+    @Test
+    public void probeUsesLegacyTransport() throws Exception {
+        server.setDispatcher(new Dispatcher() {
+            @Override
+            public MockResponse dispatch(RecordedRequest request) {
+                requests.add(request);
+                return new MockResponse().setBody(
+                        "{\"ProductName\":\"Jellyfin Server\",\"ServerName\":\"test\"}");
+            }
+        });
+        assertTrue(JellyfinApi.probe(server.url("/").toString()) != null);
+        RecordedRequest request = server.takeRequest(5, java.util.concurrent.TimeUnit.SECONDS);
+        assertEquals("/System/Info/Public", request.getPath());
+        assertLegacyTransport(request);
+    }
+
+    private static void assertLegacyTransport(RecordedRequest request) {
+        assertEquals("close", request.getHeader("Connection"));
+        assertEquals("identity", request.getHeader("Accept-Encoding"));
     }
 
     private ServerConfig config() {

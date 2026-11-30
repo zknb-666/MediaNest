@@ -7861,7 +7861,7 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
     private void loadEndedBackdrop(final ImageView cover, final android.app.Dialog owner) {
         final String existing = item.backdropPath;
         if (existing != null && existing.length() > 0) {
-            new ImageLoader(this, ImageLoader.forProvider(cfg.apiMode)).load(api.imageUrl(cfg, existing, 980), cover,
+            new ImageLoader(this).load(api.imageUrl(cfg, existing, 980), cover,
                     api.authorizationHeader(cfg));
             return;
         }
@@ -7876,7 +7876,7 @@ public final class PlayerActivity extends Activity implements SurfaceHolder.Call
                     ui.post(new Runnable() {
                         public void run() {
                             if (owner == osdDialog && owner.isShowing() && !isFinishing()) {
-                                new ImageLoader(PlayerActivity.this, ImageLoader.forProvider(cfg.apiMode)).load(
+                                new ImageLoader(PlayerActivity.this).load(
                                         api.imageUrl(cfg, backdrop, 980), cover,
                                         api.authorizationHeader(cfg));
                             }

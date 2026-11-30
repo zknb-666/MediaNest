@@ -157,7 +157,7 @@ public final class DetailActivity extends ScaledActivity {
         bundle = store.load();
         cfg = bundle.server;
         api = App.from(this).useCases(cfg);
-        imageLoader = new ImageLoader(this, ImageLoader.forProvider(cfg.apiMode));
+        imageLoader = new ImageLoader(this);
         item = MediaItem.fromJson(Json.parseObject(getIntent().getStringExtra("item")));
 
         buildUi();

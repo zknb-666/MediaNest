@@ -2,11 +2,11 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** 在保持 MediaNest 现有媒体模型、双播放内核、字幕与 fnOS 媒体代理边界不变的前提下，为 Jellyfin 控制面与图片引入 API 16 兼容的 OkHttp，落实官方直连播放与受控 AuthProxy 回退，并对 fnOS 控制面、图片和小型媒体元数据探测进行分阶段 OkHttp A/B。
+**Goal:** 在保持 MediaNest 现有媒体模型、双播放内核、字幕与 fnOS 媒体代理边界不变的前提下，保留 Jellyfin 既有 `HttpStack` 控制面与 `ImageLoader` 图片路径，落实官方直连播放与受控 AuthProxy 回退，并对 fnOS 控制面、图片和小型媒体元数据探测进行分阶段 OkHttp A/B。
 
-**Architecture:** 控制面通过 Provider 专用传输适配器复用现有 `HttpStack.Response`、`FnException` 与 `NetUtil.decodeText` 契约；Jellyfin 播放候选携带官方 `TranscodingUrl`、`RequiredHttpHeaders` 与直播打开元数据，内部播放器优先直连，外部播放器、HLS 子分片鉴权与真实直连失败才改走单一 AuthProxy。fnOS 使用独立、禁用 gzip/redirect/retry 的固定长度 HTTP/1.1 传输层，签名和线上发送始终共用同一份 UTF-8 字节；原片/HLS 仍由 AuthProxy 转发，API<21 的 fnOS 直播仍由 LiveProxy 处理。
+**Architecture:** Jellyfin 控制面、字幕与探测保留 `HttpStack`，图片保留 `ImageLoader`；Task 7b 已拒绝 Jellyfin OkHttp 控制面采纳，图片 OkHttp 推迟到独立图片 A/B。Jellyfin 播放候选仍携带官方 `TranscodingUrl`、`RequiredHttpHeaders` 与直播打开元数据，内部播放器优先直连，外部播放器、HLS 子分片鉴权与真实直连失败才改走单一 AuthProxy。`OkHttpClients`/Conscrypt 基础设施保留给 fnOS A/B；fnOS 使用独立、禁用 gzip/redirect/retry 的固定长度 HTTP/1.1 传输层，签名和线上发送始终共用同一份 UTF-8 字节；原片/HLS 仍由 AuthProxy 转发，API<21 的 fnOS 直播仍由 LiveProxy 处理。
 
-**Tech Stack:** Android TV，`minSdk 16`、`targetSdk 27`、`compileSdk 36`、Java 8、Gradle 9.6.1、AGP 9.5.1、OkHttp 3.12.13、Okio 1.15.0、Conscrypt 2.5.3、ExoPlayer 2.19.1、系统 MediaPlayer、JUnit 4.13.2、OkHttp MockWebServer 3.12.13、Android InstrumentationTestRunner。
+**Tech Stack:** Android TV，`minSdk 16`、`targetSdk 27`、`compileSdk 36`、Java 8、Gradle 9.6.1、AGP 9.5.1、OkHttp 3.12.13、Okio 1.15.0、Conscrypt 2.5.3、ExoPlayer 2.19.1、系统 MediaPlayer、JUnit 4.13.2、OkHttp MockWebServer 3.12.13、自定义 `android.app.Instrumentation` Provider A/B runner。
 
 **Spec:** `docs/superpowers/specs/2026-11-29-holo-ui-redesign-design.md`，重点为第 4.5、4.6、9.1、9.2、9.4、10 节。
 
@@ -15,7 +15,7 @@
 - 保持 `minSdk 16`、`targetSdk 27`、`compileSdk 36`、`armeabi-v7a`、NDK `16.1.4479499` 与现有双播放内核；不引入 AndroidX、Material、AppCompat 或 Media3。
 - 网络依赖只允许 `com.squareup.okhttp3:okhttp:3.12.13` 与 `com.squareup.okio:okio:1.15.0`；继续强制 `com.google.guava:guava:31.1-android`。
 - 本计划不改变 `MediaApi` 的领域契约、选流优先级、会话续期、410 处理、HLS 窗口、PTS 校正、字幕渲染、Surface 生命周期或 JNI。
-- Jellyfin 控制面、图片、字幕文本与 PlaybackInfo 使用 OkHttp；认证头保持 `Authorization: MediaBrowser Token="<运行时 token>"`。401 由 `JellyfinApi` 重新登录并仅重放一次，不使用 OkHttp Authenticator。
+- Jellyfin 控制面、图片、字幕文本与 PlaybackInfo 当前保留 `HttpStack`/`ImageLoader` 基线；Task 2/3/6 的 OkHttp 路径是未采纳候选，不重新启用运行时双栈开关。`OkHttpClients` 与 Conscrypt 仅保留给后续 fnOS A/B。认证头保持 `Authorization: MediaBrowser Token="<运行时 token>"`，401 由 `JellyfinApi` 重新登录并仅重放一次。
 - Jellyfin 内部播放优先官方 `/Videos/{itemId}/stream`、`TranscodingUrl` 与 `RequiredHttpHeaders`；ExoPlayer 可向 HLS 子分片透传头，MediaPlayer 只保证初始请求带头。外部播放器、MediaPlayer HLS 子分片无法带头或真实直连失败时，才允许一次同源 AuthProxy 回退。
 - Jellyfin 直播必须读取 `LiveStreamId`，发送 `AutoOpenLiveStream=true`，并检查 `RequiresOpening`；缺少必需直播流 ID 时返回明确错误，不静默生成空候选。
 - fnOS 传输必须使用 HTTP/1.1、`Accept-Encoding: identity`、`Connection: close`、固定 `byte[]` body 与 UTF-8 `Content-Length`；非 GET 空体发送 `{}`，DELETE 保留 body。关闭透明 gzip、自动 redirect、自动 retry 与 CookieManager。
@@ -37,21 +37,21 @@
 | `app/src/main/java/com/juying/medianest/core/util/L.java` | 所有日志统一脱敏，不输出原始异常堆栈 | 1 |
 | `app/src/main/java/com/juying/medianest/data/api/HttpStack.java` | 保留 fnOS/发现基线，并统一 URL 脱敏 | 1 |
 | `app/src/main/java/com/juying/medianest/data/api/OkHttpClients.java` | 共享连接池/Dispatcher、超时客户端与 Conscrypt 初始化 | 2 |
-| `app/src/main/java/com/juying/medianest/data/api/JellyfinHttpStack.java` | Jellyfin OkHttp 控制面/字节读取适配器 | 2 |
-| `app/src/main/java/com/juying/medianest/data/provider/jellyfin/JellyfinApi.java` | OkHttp 控制面、401 单次重登、官方播放与直播元数据 | 3、4 |
+| `app/src/main/java/com/juying/medianest/data/api/JellyfinHttpStack.java` | Task 7b 拒绝后删除；如未来重试须重新做 A/B | 2、7b |
+| `app/src/main/java/com/juying/medianest/data/provider/jellyfin/JellyfinApi.java` | `HttpStack` 控制面、401 单次重登、官方播放与直播元数据 | 3、4、7b |
 | `app/src/main/java/com/juying/medianest/core/model/StreamCandidate.java` | 运行时请求头、直连与官方 URL 标记；不序列化敏感头 | 4 |
 | `app/src/main/java/com/juying/medianest/player/JellyfinDirectRoute.java` | 纯 JVM 直连/代理状态机 | 5 |
 | `app/src/main/java/com/juying/medianest/player/PlaybackHeaders.java` | 合并 Authorization 与 RequiredHttpHeaders | 5 |
 | `app/src/main/java/com/juying/medianest/player/AuthProxy.java` | 同源校验、附加 RequiredHttpHeaders、保留 fnOS 代理行为 | 5 |
 | `app/src/main/java/com/juying/medianest/app/App.java` | Conscrypt 初始化与带头像的代理复用入口 | 2、5 |
 | `app/src/main/java/com/juying/medianest/ui/PlayerActivity.java` | Jellyfin 直连优先、一次性回退、fnOS LiveProxy 边界 | 5 |
-| `app/src/main/java/com/juying/medianest/data/api/ProviderImageHttp.java` | Jellyfin OkHttp 图片字节读取，2MB 上限 | 6 |
-| `app/src/main/java/com/juying/medianest/ui/ImageLoader.java` | 可替换图片后端，保留缓存、复用标签与占位图 | 6、11 |
-| `app/src/main/java/com/juying/medianest/ui/DetailActivity.java` | 选择 Jellyfin 图片后端 | 6 |
-| `app/src/main/java/com/juying/medianest/ui/MainActivity.java` | 选择 Jellyfin 图片后端 | 6 |
-| `app/src/main/java/com/juying/medianest/ui/OfficialSearchActivity.java` | 选择 Jellyfin 图片后端 | 6 |
-| `app/src/main/java/com/juying/medianest/ui/PersonDetailActivity.java` | 选择 Jellyfin 图片后端 | 6 |
-| `app/src/main/java/com/juying/medianest/ui/PlayerActivity.java` | 播放页图片选择 Jellyfin 图片后端 | 6 |
+| `app/src/main/java/com/juying/medianest/data/api/ProviderImageHttp.java` | Task 7b 推迟并删除；图片 OkHttp 须独立 A/B | 6、7b |
+| `app/src/main/java/com/juying/medianest/ui/ImageLoader.java` | 保留 `HttpURLConnection` 基线、缓存、复用标签与占位图 | 6、7b、11 |
+| `app/src/main/java/com/juying/medianest/ui/DetailActivity.java` | 保留 Jellyfin 基线图片加载 | 6、7b |
+| `app/src/main/java/com/juying/medianest/ui/MainActivity.java` | 保留 Jellyfin 基线图片加载 | 6、7b |
+| `app/src/main/java/com/juying/medianest/ui/OfficialSearchActivity.java` | 保留 Jellyfin 基线图片加载 | 6、7b |
+| `app/src/main/java/com/juying/medianest/ui/PersonDetailActivity.java` | 保留 Jellyfin 基线图片加载 | 6、7b |
+| `app/src/main/java/com/juying/medianest/ui/PlayerActivity.java` | 保留 Jellyfin 基线图片加载与直连路由 | 5、6、7b |
 | `app/src/androidTest/java/com/juying/medianest/data/ProviderHttpAbInstrumentationTest.java` | 真机控制面 A/B，仅输出脱敏指标 | 7 |
 | `app/src/main/java/com/juying/medianest/data/provider/fnos/CseSigner.java` | 固定 nonce/timestamp 的确定性签名入口 | 8 |
 | `app/src/main/java/com/juying/medianest/data/provider/fnos/FnHttpTransport.java` | fnOS 传输端口与字节接口 | 9 |
@@ -2098,87 +2098,32 @@ git commit -m "feat(images): load Jellyfin images through OkHttp"
 - Consumes: `MediaApiFactory.create(ServerConfig)`、`MediaApi.verify/listMedia/loadDetail`、设备私有账号仓库中已登录的 Jellyfin/fnOS 配置。
 - Produces: 脱敏 CSV 行 `ab,<provider>,<operation>,<status>,<elapsedMs>`；不输出 URL、请求头、响应体、账号或异常详情。
 
-- [ ] **Step 1: 配置系统 Instrumentation Runner**
+> **Task 7b 控制器裁决（Fix Round 1）：** Jellyfin 控制面 OkHttp 采纳被拒绝：`verify` p50 回退 27.2%，`list`/`detail` p50 仅改善 5.4%/7.5%，均未达到 15% 门槛。当前实现恢复 `HttpStack` 控制面/字幕/探测与 `ImageLoader` 图片路径，删除未使用的 Jellyfin OkHttp 适配器；保留实例方法重构、Task 4/5 官方 URL/请求头/直播元数据、直连优先与一次性 AuthProxy 回退。Jellyfin 图片 OkHttp 推迟到独立图片 A/B；`OkHttpClients`/Conscrypt 保留给 fnOS A/B。
 
-在 `android` 闭包中加入 legacy 测试库：
+- [ ] **Step 1: 配置自定义 Instrumentation Runner**
 
-```groovy
-    useLibrary 'android.test.runner'
-```
-
-在 `defaultConfig` 中加入：
+`ProviderHttpAbInstrumentationTest` 直接继承 `android.app.Instrumentation`，不依赖 legacy `android.test` 框架。`defaultConfig` 使用：
 
 ```groovy
-        testInstrumentationRunner 'android.test.InstrumentationTestRunner'
+        testInstrumentationRunner 'com.juying.medianest.data.ProviderHttpAbInstrumentationTest'
 ```
+
+不要添加 legacy 测试库，也不要把 runner 指向 legacy system runner。
 
 - [ ] **Step 2: 创建真机 A/B 测试**
 
+实现文件为 `app/src/androidTest/java/com/juying/medianest/data/ProviderHttpAbInstrumentationTest`。它通过 `-e class <全限定类名>#<方法名>` 选择 `testJellyfinControlPlane`、`testFnosControlPlane` 或 `testStreamFraming`；账号只从目标应用私有 `PrefsAccountRepository` 读取。
+
+每个测量行同时写入标准输出和 `sendStatus(1, ...)` 的 `stream` Bundle。`stream` 载荷必须以 `\n` 结尾，中间状态码使用非失败值 `1`；最终 `finish(Activity.RESULT_OK, ...)` 与失败 `finish(Activity.RESULT_CANCELED, ...)` 保持不变。`testStreamFraming` 捕获真实 `report(...)` 的 Bundle，回归检查换行与非失败状态码，不需要账号或网络。
+
 ```java
-package com.juying.medianest.data;
-
-import android.test.InstrumentationTestCase;
-
-import com.juying.medianest.core.model.MediaItem;
-import com.juying.medianest.core.model.ServerConfig;
-import com.juying.medianest.data.store.PrefsAccountRepository;
-import com.juying.medianest.domain.port.MediaApi;
-
-import java.util.List;
-
-public class ProviderHttpAbInstrumentationTest extends InstrumentationTestCase {
-    public void testJellyfinControlPlane() throws Exception {
-        run("jellyfin", "JELLYFIN");
-    }
-
-    public void testFnosControlPlane() throws Exception {
-        run("fnos", "FNOS");
-    }
-
-    private void run(String provider, String mode) throws Exception {
-        ServerConfig cfg = account(mode);
-        MediaApi api = MediaApiFactory.create(cfg);
-        timed(provider, "verify", new Operation() {
-            public void run() throws Exception {
-                api.verify(cfg);
-            }
-        });
-        timed(provider, "list", new Operation() {
-            public void run() throws Exception {
-                api.listMedia(cfg, false, 20);
-            }
-        });
-        timed(provider, "detail", new Operation() {
-            public void run() throws Exception {
-                List<MediaItem> items = api.listMedia(cfg, false, 1);
-                if (!items.isEmpty()) api.loadDetail(cfg, items.get(0));
-            }
-        });
-    }
-
-    private ServerConfig account(String mode) {
-        List<ServerConfig> accounts = new PrefsAccountRepository(getTargetContext()).load();
-        for (ServerConfig cfg : accounts) {
-            if (mode.equalsIgnoreCase(cfg.apiMode)) return cfg;
-        }
-        throw new IllegalStateException("login required for provider " + mode);
-    }
-
-    private static void timed(String provider, String operation, Operation action) {
-        long start = System.nanoTime();
-        String status = "ok";
-        try {
-            action.run();
-        } catch (Throwable t) {
-            status = t.getClass().getSimpleName();
-        }
-        long elapsed = (System.nanoTime() - start) / 1000000L;
-        System.out.println("ab," + provider + "," + operation + "," + status + "," + elapsed);
-    }
-
-    private interface Operation {
-        void run() throws Exception;
-    }
+private void report(String provider, String operation, String status, long start) {
+    long elapsed = (System.nanoTime() - start) / 1000000L;
+    String row = "ab," + provider + "," + operation + "," + status + "," + elapsed;
+    System.out.println(row);
+    Bundle result = new Bundle();
+    result.putString("stream", row + "\n");
+    sendStatus(1, result);
 }
 ```
 
@@ -2210,14 +2155,28 @@ adb -s "$TV_SERIAL" install -r "$HOME/medianest-ab/jellyfin-old.apk"
 adb -s "$TV_SERIAL" install -r "$HOME/medianest-ab/provider-ab-test.apk"
 adb -s "$TV_SERIAL" shell am instrument -w \
   -e class com.juying.medianest.data.ProviderHttpAbInstrumentationTest#testJellyfinControlPlane \
-  com.juying.medianest.app.test/android.test.InstrumentationTestRunner \
+  com.juying.medianest.app.test/com.juying.medianest.data.ProviderHttpAbInstrumentationTest \
   > "$HOME/medianest-ab/jellyfin-old.txt"
 adb -s "$TV_SERIAL" install -r "$HOME/medianest-ab/jellyfin-new.apk"
 adb -s "$TV_SERIAL" shell am instrument -w \
   -e class com.juying.medianest.data.ProviderHttpAbInstrumentationTest#testJellyfinControlPlane \
-  com.juying.medianest.app.test/android.test.InstrumentationTestRunner \
+  com.juying.medianest.app.test/com.juying.medianest.data.ProviderHttpAbInstrumentationTest \
   > "$HOME/medianest-ab/jellyfin-new.txt"
 ```
+
+API 17 smoke 与 selector/framing 回归（不重复 20 样本 A/B）：
+
+```bash
+adb -s "$TV_SERIAL" shell getprop ro.build.version.sdk
+adb -s "$TV_SERIAL" shell am instrument -w \
+  -e class com.juying.medianest.data.ProviderHttpAbInstrumentationTest#testStreamFraming \
+  com.juying.medianest.app.test/com.juying.medianest.data.ProviderHttpAbInstrumentationTest
+adb -s "$TV_SERIAL" shell am instrument -w \
+  -e class com.juying.medianest.data.ProviderHttpAbInstrumentationTest#testJellyfinControlPlane \
+  com.juying.medianest.app.test/com.juying.medianest.data.ProviderHttpAbInstrumentationTest
+```
+
+Expected：设备 API 为 17；framing selector 成功；控制面 selector 最终 `INSTRUMENTATION_CODE: -1` 并输出 `verify/list/detail` 三行。若 framing 失败或控制面 selector 未输出完整三行，先修复 runner，不把输出交给 A/B 解析器。
 
 - [ ] **Step 6: 计算 p50/p95 并检查失败**
 
@@ -2252,7 +2211,7 @@ for op in sorted(old):
 PY
 ```
 
-每个操作至少运行 20 次；重复 Step 5 的 instrument 命令并把输出追加到对应文件。记录命令只含 operation 与耗时，不含响应正文。
+每个操作至少运行 20 次；重复 Step 5 的 instrument 命令并把输出追加到对应文件（首次用 `>`，后续用 `>>`）。记录命令只含 operation 与耗时，不含响应正文。解析器按行读取，`stream` CSV 载荷自身必须包含终止换行，不能依赖 `println` 或 ADB 输出补换行。
 
 - [ ] **Step 7: 完成 Jellyfin 真机功能矩阵**
 
@@ -2265,7 +2224,7 @@ adb -s "$TV_SERIAL" pull /sdcard/medianest-ui.xml "$HOME/medianest-ab/ui.xml"
 adb -s "$TV_SERIAL" shell rm /sdcard/medianest-ui.xml
 ```
 
-Expected: 功能无回归；A/B 门槛通过；日志没有 token、authx、Cookie 或完整敏感 URL。未通过时先修复当前 Task，不进入 fnOS 采纳。
+Expected: 功能无回归；A/B 门槛通过；日志没有 token、authx、Cookie 或完整敏感 URL。Task 7b 的 Jellyfin 控制面 A/B 已失败，因此保留基线且不进入 Jellyfin OkHttp 采纳；fnOS 仍按 Task 8–12 独立推进。未完成的功能矩阵项必须记录为 pending/blocker，不得标记通过。
 
 - [ ] **Step 8: 提交 A/B 测试能力**
 

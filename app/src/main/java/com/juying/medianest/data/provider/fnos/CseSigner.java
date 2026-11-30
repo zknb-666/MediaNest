@@ -116,8 +116,14 @@ public final class CseSigner {
     public static String sign(String method, String pathname, Map<String, String> params,
                               String jsonBody, String secret, String apiKey) {
         long nonce = 100000L + (long) (Math.random() * 900000L);
-        return signInternal(String.valueOf(nonce), String.valueOf(System.currentTimeMillis()),
+        return signDeterministic(String.valueOf(nonce), String.valueOf(System.currentTimeMillis()),
                 method, pathname, params, jsonBody, secret, apiKey);
+    }
+
+    public static String signDeterministic(String nonce, String timestamp, String method,
+                                           String pathname, Map<String, String> params,
+                                           String jsonBody, String secret, String apiKey) {
+        return signInternal(nonce, timestamp, method, pathname, params, jsonBody, secret, apiKey);
     }
 
     private static String signInternal(String nonce, String timestamp, String method, String pathname,

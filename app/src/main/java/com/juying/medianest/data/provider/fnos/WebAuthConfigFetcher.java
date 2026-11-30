@@ -21,10 +21,14 @@ public final class WebAuthConfigFetcher {
     }
 
     public static AuthConfig fetch(String baseUrl) throws FnException {
+        return fetch(baseUrl, HttpStackTransport.INSTANCE);
+    }
+
+    public static AuthConfig fetch(String baseUrl, FnHttpTransport transport) throws FnException {
         if (baseUrl == null || baseUrl.length() == 0) {
             throw new FnException(FailureReason.CONNECTION_FAILED, "服务器地址为空");
         }
-        HttpStack.Response index = HttpStack.request("GET", NetUtil.join(baseUrl, "/v/"),
+        HttpStack.Response index = transport.request("GET", NetUtil.join(baseUrl, "/v/"),
                 null, null, 5000, 8000);
         if (!index.ok()) {
             throw new FnException(FailureReason.SERVER_ERROR,
@@ -35,7 +39,7 @@ public final class WebAuthConfigFetcher {
             String path = assets.group(1);
             HttpStack.Response script;
             try {
-                script = HttpStack.request("GET", new URL(new URL(baseUrl + "/v/"), path).toString(),
+                script = transport.request("GET", new URL(new URL(baseUrl + "/v/"), path).toString(),
                         null, null, 5000, 8000);
             } catch (Exception e) {
                 continue;

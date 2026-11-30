@@ -7,6 +7,7 @@ android {
 
     defaultConfig {
         applicationId 'com.juying.medianest.app'
+        testInstrumentationRunner 'com.juying.medianest.data.ProviderHttpAbInstrumentationTest'
         minSdk = Integer.parseInt(project.findProperty('fn.minSdk') ?: '16')
         targetSdk = Integer.parseInt(project.findProperty('fn.targetSdk') ?: '27')
         versionCode 1

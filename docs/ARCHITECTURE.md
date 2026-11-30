@@ -84,6 +84,17 @@ PlayerActivity
 
 `PlaybackCoordinator` 根据源规格、设备能力和降级档位生成 `PlaybackRequest`，由 Provider 返回候选，再由 `StreamSelector` 排序。`PlayerActivity` 只绑定实际起播候选的会话，并协调双内核、字幕、OSD、直播换线和进度上报。`FallbackPlayback` 与 `PlaybackStateMachine` 对格式、解码、网络和鉴权失败执行有限重试、换流或终止。
 
+## Provider HTTP 边界
+
+控制面请求由 Provider 专用适配器负责：Jellyfin 使用 `HttpStack` 的浏览、账号、字幕和探测调用；fnOS 使用 `HttpStackTransport` 的签名 JSON 控制面、字幕文本与网页鉴权配置请求。OkHttp 3.12.13 与 Okio 1.15.0 作为保留的 Provider 传输基础设施存在，`OkHttpClients` 统一超时、连接池与 Conscrypt/TLS 初始化，但当前生产路径不通过 OkHttp 发起 Provider 控制面或图片请求。
+
+- Jellyfin 控制面 OkHttp A/B 未达到采纳门槛，最终保留 `HttpStack`；图片 OkHttp 迁移继续 deferred，尚待图片专用 A/B，不视为已验证优化，也不表示图片 A/B 已失败。
+- fnOS 严格 OkHttp 传输保留 HTTP/1.1、固定 UTF-8 请求体、无自动重试/重定向、无自动 `CookieJar`/Cookie 持久化等约束；调用方显式提供的 `Cookie` 请求头仍会转发。JSON 响应上限为 512 KiB，控制面 A/B 未达标，工厂与网页鉴权路径均已回退到基线传输。
+- fnOS 图片与小型探测的 OkHttp 迁移按 ruling 跳过，避免在控制面 A/B 失败后扩大迁移范围。
+- Jellyfin 播放仍为直连优先：使用官方播放元数据构造候选，只在直连失败后执行一次同源 `AuthProxy` 回退；每次起播只绑定实际候选的会话。
+- fnOS 原片/HLS 媒体面继续使用 `AuthProxy`；API 21 以下直播继续使用 `LiveProxy`。上述媒体代理边界不随控制面候选传输改变。
+- OkHttp 基础设施及其单元测试保留，以便后续有独立证据时重新评估；保留代码不等于生产采纳。
+
 ## 配置与安全边界
 
 `ConfigRepository` 与 `AccountRepository` 的实现把数据写入应用私有 SharedPreferences；解析失败会回退到默认值，损坏配置不会导致启动崩溃。账号、密码、令牌与签名参数不会进入版本库，分享诊断信息前应移除这些敏感值。
