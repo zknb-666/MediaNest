@@ -17,7 +17,7 @@ permissions:
 
 jobs:
   release:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-22.04
     timeout-minutes: 60
     steps:
       - name: Checkout
@@ -38,6 +38,11 @@ jobs:
         uses: android-actions/setup-android@v3
         with:
           packages: 'platform-tools'
+
+      - name: Install legacy NDK runtime dependency
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes libncurses5
 
       - name: Install NDK 16.1.4479499 and CMake 3.22.1
         run: |
