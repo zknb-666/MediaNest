@@ -19,6 +19,10 @@
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <!-- 本地字幕文件（PlayerActivity 的 subtitlePath 参数，支持 SRT/VTT/ASS） -->
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" />
+    <!-- Android 4.4 以下写应用专属外部目录（更新包下载）需要该权限；
+         API 19+ 应用专属目录免权限，系统安装器也才能读到外部目录里的 APK -->
+    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE"
+        android:maxSdkVersion="18" />
     <!-- Android 8.0+ 应用内更新需要安装未知来源 APK -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 

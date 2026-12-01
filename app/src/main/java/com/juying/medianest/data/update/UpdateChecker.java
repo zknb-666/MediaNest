@@ -28,13 +28,16 @@ public final class UpdateChecker {
         public final String name;
         public final String notes;
         public final String apkUrl;
+        public final String apkApiUrl;
         public final long apkSize;
 
-        Release(String version, String name, String notes, String apkUrl, long apkSize) {
+        Release(String version, String name, String notes, String apkUrl, String apkApiUrl,
+                long apkSize) {
             this.version = version;
             this.name = name;
             this.notes = notes;
             this.apkUrl = apkUrl;
+            this.apkApiUrl = apkApiUrl;
             this.apkSize = apkSize;
         }
 
@@ -97,6 +100,7 @@ public final class UpdateChecker {
         String name = Json.str(root, "name", "v" + version);
         String notes = Json.str(root, "body", "");
         String apkUrl = "";
+        String apkApiUrl = "";
         long apkSize = 0;
 
         List<Object> assets = Json.list(root.get("assets"));
@@ -109,6 +113,12 @@ public final class UpdateChecker {
             String downloadUrl = Json.str(asset, "browser_download_url", "");
             if (downloadUrl.length() > 0) {
                 apkUrl = downloadUrl;
+                // github.com 在部分网络下不可达，API 资产端点走同样的 CDN 却能稳定连上
+                long assetId = Json.longer(asset, "id", 0);
+                if (assetId > 0) {
+                    apkApiUrl = "https://api.github.com/repos/" + repo
+                            + "/releases/assets/" + assetId;
+                }
                 apkSize = Json.longer(asset, "size", 0);
                 break;
             }
@@ -116,6 +126,6 @@ public final class UpdateChecker {
         if (apkUrl.length() == 0) {
             throw new FnException(FailureReason.SERVER_ERROR, "该版本没有上传 APK");
         }
-        return new Release(version, name, notes, apkUrl, apkSize);
+        return new Release(version, name, notes, apkUrl, apkApiUrl, apkSize);
     }
 }

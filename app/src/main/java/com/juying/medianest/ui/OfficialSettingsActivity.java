@@ -304,8 +304,17 @@ public final class OfficialSettingsActivity extends PreferenceActivity {
                 HttpURLConnection conn = null;
                 File part = new File(target.getParentFile(), target.getName() + ".part");
                 try {
-                    URL url = new URL(release.apkUrl);
-                    conn = openDownload(url);
+                    boolean useApi = release.apkApiUrl != null && release.apkApiUrl.length() > 0;
+                    try {
+                        conn = openDownload(new URL(useApi ? release.apkApiUrl : release.apkUrl),
+                                useApi ? "application/octet-stream" : null);
+                    } catch (IOException apiFailure) {
+                        if (!useApi) {
+                            throw apiFailure;
+                        }
+                        L.w("OfficialSettings", "API 资产下载失败，改用 Release 直链：" + apiFailure);
+                        conn = openDownload(new URL(release.apkUrl), null);
+                    }
                     int status = conn.getResponseCode();
                     if (status < 200 || status >= 300) {
                         throw new IllegalStateException("下载失败 HTTP " + status);
@@ -398,7 +407,7 @@ public final class OfficialSettingsActivity extends PreferenceActivity {
      * 会丢掉自定义 SSLSocketFactory，退回归系统 TLS（老设备直接读取超时）。
      * 这里每一跳都重新套用 TlsCompat，GitHub Release 的 github.com → release-assets 才能走通。
      */
-    private static HttpURLConnection openDownload(URL url) throws IOException {
+    private static HttpURLConnection openDownload(URL url, String accept) throws IOException {
         URL current = url;
         for (int hop = 0; hop < 5; hop++) {
             HttpURLConnection c = (HttpURLConnection) current.openConnection();
@@ -406,6 +415,9 @@ public final class OfficialSettingsActivity extends PreferenceActivity {
             c.setConnectTimeout(15000);
             c.setReadTimeout(30000);
             c.setRequestProperty("User-Agent", "MediaNest-Updater");
+            if (accept != null && accept.length() > 0) {
+                c.setRequestProperty("Accept", accept);
+            }
             TlsCompat.apply(c);
             L.i("OfficialSettings", "安装包连接 " + current);
             int status = c.getResponseCode();
