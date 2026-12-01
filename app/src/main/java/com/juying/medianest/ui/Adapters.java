@@ -7,6 +7,7 @@ import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.ArrayAdapter;
+import android.widget.ImageView;
 import android.widget.TextView;
 
 import java.util.List;
@@ -19,12 +20,14 @@ public final class Adapters {
         public final String meta;
         public final String badge;
         public final String baseUrl;
+        public final int iconRes;
 
-        public ServerRow(String title, String meta, String badge, String baseUrl) {
+        public ServerRow(String title, String meta, String badge, String baseUrl, int iconRes) {
             this.title = title;
             this.meta = meta;
             this.badge = badge;
             this.baseUrl = baseUrl;
+            this.iconRes = iconRes;
         }
     }
 
@@ -40,6 +43,7 @@ public final class Adapters {
             View view = convertView == null
                     ? inflater.inflate(R.layout.item_server, parent, false) : convertView;
             ServerRow row = getItem(position);
+            ((ImageView) view.findViewById(R.id.server_icon)).setImageResource(row.iconRes);
             ((TextView) view.findViewById(R.id.server_name)).setText(row.title);
             ((TextView) view.findViewById(R.id.server_meta)).setText(row.meta);
             ((TextView) view.findViewById(R.id.server_badge)).setText(row.badge);

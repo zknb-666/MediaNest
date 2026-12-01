@@ -174,7 +174,9 @@ public final class OfficialScanDeviceActivity extends PlatformActivity {
         List<Adapters.ServerRow> rows = new ArrayList<Adapters.ServerRow>();
         for (Entry entry : entries) {
             String badge = (entry.manual ? "手动 · " : "") + typeLabel(entry.mode);
-            rows.add(new Adapters.ServerRow(entry.name, entry.sub, badge, entry.baseUrl));
+            int icon = "JELLYFIN".equalsIgnoreCase(entry.mode)
+                    ? R.drawable.ic_server_jellyfin : R.drawable.ic_server_fnos;
+            rows.add(new Adapters.ServerRow(entry.name, entry.sub, badge, entry.baseUrl, icon));
         }
         serverList.setAdapter(new Adapters.ServerAdapter(this, rows));
         if (focusBaseUrl != null) {
