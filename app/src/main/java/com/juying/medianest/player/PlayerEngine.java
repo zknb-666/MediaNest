@@ -106,6 +106,12 @@ public interface PlayerEngine {
     /** 内核是否支持软件解码；不支持的引擎不应在设置页暴露「软解」。 */
     boolean supportsSoftwareDecode();
 
+    /** 切换音频软解；内核不支持时忽略。 */
+    void setSoftwareDecode(boolean enabled);
+
+    /** 当前音频是否实际由软件解码器输出。 */
+    boolean isAudioSoftwareDecode();
+
     /** 当前倍速，默认 1.0f。 */
     float getSpeed();
 

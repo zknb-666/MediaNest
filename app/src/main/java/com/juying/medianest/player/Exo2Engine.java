@@ -14,7 +14,9 @@ import com.google.android.exoplayer2.PlaybackException;
 import com.google.android.exoplayer2.PlaybackParameters;
 import com.google.android.exoplayer2.Player;
 import com.google.android.exoplayer2.Tracks;
+import com.google.android.exoplayer2.analytics.AnalyticsListener;
 import com.google.android.exoplayer2.audio.AudioAttributes;
+import com.google.android.exoplayer2.ext.ffmpeg.FfmpegLibrary;
 import com.google.android.exoplayer2.mediacodec.MediaCodecInfo;
 import com.google.android.exoplayer2.mediacodec.MediaCodecSelector;
 import com.google.android.exoplayer2.source.MediaSource;
@@ -22,12 +24,15 @@ import com.google.android.exoplayer2.source.hls.HlsMediaSource;
 import com.google.android.exoplayer2.trackselection.TrackSelectionOverride;
 import com.google.android.exoplayer2.trackselection.TrackSelectionParameters;
 import com.google.android.exoplayer2.upstream.DefaultHttpDataSource;
+import com.google.android.exoplayer2.util.MimeTypes;
 import com.google.android.exoplayer2.video.VideoSize;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * API 16-20 的 ExoPlayer 2.19.1 内核。
@@ -45,6 +50,8 @@ public final class Exo2Engine implements PlayerEngine {
     private boolean preparedNotified;
     private int videoWidth;
     private int videoHeight;
+    private boolean softwareDecode;
+    private volatile String audioDecoderName;
     /** 每次 open/release 递增：旧实例的迟到回调据此丢弃。 */
     private int generation;
 
@@ -96,6 +103,7 @@ public final class Exo2Engine implements PlayerEngine {
     public void open(String url, Map<String, String> headers, long startPositionMs) {
         release();
         preparedNotified = false;
+        audioDecoderName = null;
         final int gen = generation;
 
         DefaultHttpDataSource.Factory http = new DefaultHttpDataSource.Factory()
@@ -110,15 +118,31 @@ public final class Exo2Engine implements PlayerEngine {
         MediaSource source = new HlsMediaSource.Factory(http)
                 .createMediaSource(MediaItem.fromUri(url));
 
-        // 强制硬解：关闭解码器回落（默认即 false，这里显式声明），并只把硬件解码器
-        // 交给内核。硬件初始化失败/格式不支持时，ExoPlayer 直接抛 DECODER 错误，
-        // 由 FallbackPlayback 走降档/换内核，而不会静默转软解。
+        // 视频始终只走硬解：关闭解码器回落并把硬件解码器交给内核。
+        // 音频在软解模式下由 FFmpeg 扩展优先处理，硬解模式下完全不启用扩展。
+        final boolean ffmpegAudio = softwareDecode && isFfmpegAvailable();
         DefaultRenderersFactory renderers = new DefaultRenderersFactory(context)
                 .setEnableDecoderFallback(false)
-                .setMediaCodecSelector(new HardwareOnlyCodecSelector());
+                .setMediaCodecSelector(new HardwareOnlyCodecSelector())
+                .setExtensionRendererMode(ffmpegAudio
+                        ? DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER
+                        : DefaultRenderersFactory.EXTENSION_RENDERER_MODE_OFF);
+        if (softwareDecode && !ffmpegAudio) {
+            L.w("Player", "请求音频软解，但 FFmpeg 扩展不可用，回退硬解");
+        }
 
         ExoPlayer p = new ExoPlayer.Builder(context, renderers).build();
         player = p;
+        p.addAnalyticsListener(new AnalyticsListener() {
+            @Override
+            public void onAudioDecoderInitialized(AnalyticsListener.EventTime eventTime,
+                                                  String decoderName,
+                                                  long initializedTimestampMs,
+                                                  long initializationDurationMs) {
+                audioDecoderName = decoderName;
+                L.i("Player", "exoplayer2 音频解码器=" + decoderName);
+            }
+        });
         if (holder != null) {
             p.setVideoSurfaceHolder(holder);
         }
@@ -268,6 +292,7 @@ public final class Exo2Engine implements PlayerEngine {
         p = player;
         player = null;
         preparedNotified = false;
+        audioDecoderName = null;
         if (p == null) {
             return;
         }
@@ -454,8 +479,58 @@ public final class Exo2Engine implements PlayerEngine {
 
     @Override
     public boolean supportsSoftwareDecode() {
-        // 解码器选择固定为 HardwareOnlyCodecSelector，不提供软解
-        return false;
+        return isFfmpegAvailable();
+    }
+
+    @Override
+    public void setSoftwareDecode(boolean enabled) {
+        softwareDecode = enabled;
+    }
+
+    @Override
+    public boolean isAudioSoftwareDecode() {
+        String name = audioDecoderName;
+        return name != null && name.toLowerCase(java.util.Locale.US).contains("ffmpeg");
+    }
+
+    /** FFmpeg 扩展是否可用（.so 是否成功加载）。 */
+    public static boolean isFfmpegAvailable() {
+        if (android.os.Build.VERSION.SDK_INT < 16) {
+            return false;
+        }
+        try {
+            return FfmpegLibrary.isAvailable();
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    /** 当前 FFmpeg 扩展实际支持的音频编码短名。 */
+    public static Set<String> ffmpegAudioCodecs() {
+        Set<String> codecs = new LinkedHashSet<String>();
+        if (!isFfmpegAvailable()) {
+            return codecs;
+        }
+        addFfmpegCodec(codecs, "aac", MimeTypes.AUDIO_AAC);
+        addFfmpegCodec(codecs, "mp3", MimeTypes.AUDIO_MPEG);
+        addFfmpegCodec(codecs, "ac3", MimeTypes.AUDIO_AC3);
+        addFfmpegCodec(codecs, "eac3", MimeTypes.AUDIO_E_AC3);
+        addFfmpegCodec(codecs, "dts", MimeTypes.AUDIO_DTS);
+        addFfmpegCodec(codecs, "truehd", MimeTypes.AUDIO_TRUEHD);
+        addFfmpegCodec(codecs, "flac", MimeTypes.AUDIO_FLAC);
+        addFfmpegCodec(codecs, "opus", MimeTypes.AUDIO_OPUS);
+        addFfmpegCodec(codecs, "vorbis", MimeTypes.AUDIO_VORBIS);
+        addFfmpegCodec(codecs, "alac", MimeTypes.AUDIO_ALAC);
+        return codecs;
+    }
+
+    private static void addFfmpegCodec(Set<String> codecs, String codec, String mime) {
+        try {
+            if (FfmpegLibrary.supportsFormat(mime)) {
+                codecs.add(codec);
+            }
+        } catch (Throwable ignored) {
+        }
     }
 
     @Override

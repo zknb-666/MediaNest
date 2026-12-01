@@ -572,6 +572,15 @@ public final class MediaPlayerEngine implements PlayerEngine {
         return false;
     }
 
+    @Override
+    public void setSoftwareDecode(boolean enabled) {
+    }
+
+    @Override
+    public boolean isAudioSoftwareDecode() {
+        return false;
+    }
+
     private float speed = 1f;
 
     @Override

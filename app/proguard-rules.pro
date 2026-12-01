@@ -19,6 +19,7 @@
 -dontoptimize
 
 # ExoPlayer 2.x 内部的反射与可选依赖
+-keep class com.google.android.exoplayer2.ext.ffmpeg.** { *; }
 -dontwarn com.google.android.exoplayer2.**
 -dontwarn com.google.common.**
 -dontwarn androidx.annotation.**

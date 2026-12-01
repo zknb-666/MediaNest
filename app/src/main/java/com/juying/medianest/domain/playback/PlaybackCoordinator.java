@@ -15,7 +15,9 @@ import com.juying.medianest.core.model.StreamCandidate;
 import com.juying.medianest.core.policy.StreamSelector;
 import com.juying.medianest.core.policy.TranscodeProfile;
 
+import java.util.Collections;
 import java.util.List;
+import java.util.Set;
 
 /** 领域层播放编排：策略请求、Provider 选流、候选排序与地址解析。 */
 public final class PlaybackCoordinator {
@@ -83,7 +85,21 @@ public final class PlaybackCoordinator {
                                List<QualityLevel> levels, int degradeLevel,
                                BitrateController controller, long resumeAtMs,
                                int playlistWindow, boolean fnosLongSegments) throws FnException {
-        TranscodeProfile profile = TranscodeProfile.pick(cap, item, cfg.forceTranscode,
+        return build(api, cfg, item, cap, levels, degradeLevel, controller, resumeAtMs,
+                playlistWindow, fnosLongSegments, Collections.<String>emptySet());
+    }
+
+    public static Result build(MediaApi api, ServerConfig cfg, MediaItem item, Capability cap,
+                               List<QualityLevel> levels, int degradeLevel,
+                               BitrateController controller, long resumeAtMs,
+                               int playlistWindow, boolean fnosLongSegments,
+                               Set<String> extraAudioCodecs) throws FnException {
+        Capability selectionCap = cap;
+        if (extraAudioCodecs != null && !extraAudioCodecs.isEmpty()) {
+            selectionCap = cap == null ? Capability.baseline() : Capability.fromJson(cap.toJson());
+            selectionCap.audioCodecs.addAll(extraAudioCodecs);
+        }
+        TranscodeProfile profile = TranscodeProfile.pick(selectionCap, item, cfg.forceTranscode,
                 degradeLevel, NasLevels.resolutionValues(levels), cfg.transcodeResolution);
         PlaybackRequest request = new PlaybackRequest();
         request.width = PlaybackRequest.targetWidth(profile.resolution, item.width);
@@ -122,9 +138,9 @@ public final class PlaybackCoordinator {
                 break;
             }
         }
-        Capability effective = cap == null ? Capability.baseline() : Capability.fromJson(cap.toJson());
+        Capability effective = selectionCap == null ? Capability.baseline() : Capability.fromJson(selectionCap.toJson());
         effective.maxAudioChannels = Math.max(effective.maxAudioChannels, profile.audioChannels);
-        effective.preferOriginal = api.preferOriginal(cfg, cap) && !profile.audioUnsupported;
+        effective.preferOriginal = api.preferOriginal(cfg, selectionCap) && !profile.audioUnsupported;
         PlaybackPlan plan = StreamSelector.select(effective, item, streams,
                 cfg.nasTranscodeCapable && !directFallback);
         for (int i = 0; i < plan.candidates.size(); i++) {

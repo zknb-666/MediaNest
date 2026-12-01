@@ -82,10 +82,12 @@ import com.juying.medianest.player.MediaPlayerEngine;
 import com.juying.medianest.player.PlayerEngine;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * 播放器：基于 API 1 就存在的 MediaPlayer + SurfaceView。
@@ -789,7 +791,8 @@ public final class PlayerActivity extends PlatformActivity implements SurfaceHol
                     }
                     PlaybackCoordinator.Result built = PlaybackCoordinator.build(
                             api, cfg, item, cap, supportedQualities(levels), degradeLevel,
-                            bitrateController, resumeAtMs, playlistWindow, fnosLongSegments);
+                            bitrateController, resumeAtMs, playlistWindow, fnosLongSegments,
+                            softwareAudioCodecs());
                     if (!isCurrentPlan(generation)) {
                         endPlanSessions(built.plan, null);
                         return;
@@ -1428,6 +1431,7 @@ public final class PlayerActivity extends PlatformActivity implements SurfaceHol
                 engine = EngineFactory.create(PlayerActivity.this);
             }
             player = engine;
+            engine.setSoftwareDecode(prefersSoftwareDecode() && engine.supportsSoftwareDecode());
             boolean segmentHeaders = player.supportsHeadersOnSegments();
             if (jellyfinRoute.requiresProxy(c, cfg.baseUrl, false, segmentHeaders)) {
                 AuthProxy px = App.from(PlayerActivity.this).proxy(cfg.baseUrl,
@@ -2723,8 +2727,33 @@ public final class PlayerActivity extends PlatformActivity implements SurfaceHol
                 .setNegativeButton(R.string.cancel, null));
     }
 
+    private boolean prefersSoftwareDecode() {
+        return playerPrefs != null && "软解".equals(playerPrefs.getString("decode", "硬解"));
+    }
+
+    private boolean exoEngineUsable() {
+        if (EngineFactory.isEngineBroken(EngineSelector.EXO_PLAYER2)) {
+            return false;
+        }
+        return forceExoEngine || EngineSelector.EXO_PLAYER2.equals(EngineSelector.engine());
+    }
+
+    private boolean softwareDecodeSelectable() {
+        if (player != null) {
+            return player.supportsSoftwareDecode();
+        }
+        return Exo2Engine.isFfmpegAvailable() && exoEngineUsable();
+    }
+
+    private Set<String> softwareAudioCodecs() {
+        if (!prefersSoftwareDecode() || !Exo2Engine.isFfmpegAvailable() || !exoEngineUsable()) {
+            return Collections.emptySet();
+        }
+        return Exo2Engine.ffmpegAudioCodecs();
+    }
+
     private void showDecodeDialog() {
-        final boolean softOk = player != null && player.supportsSoftwareDecode();
+        final boolean softOk = softwareDecodeSelectable();
         final String[] values = softOk ? new String[] {"硬解", "软解"} : new String[] {"硬解"};
         String current = softOk ? playerPrefs.getString("decode", "硬解") : "硬解";
         int selected = 0;
@@ -2836,7 +2865,7 @@ public final class PlayerActivity extends PlatformActivity implements SurfaceHol
                 getResources().getDimensionPixelSize(R.dimen.native_dialog_padding_vertical));
         scroll.addView(column, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        String decode = "软解".equals(playerPrefs.getString("decode", "硬解")) ? "软解" : "硬解";
+        String decode = player != null && player.isAudioSoftwareDecode() ? "软解" : "硬解";
         addInfoLine(column, "播放类型", currentTechnicalLine());
         addInfoLine(column, "解码方式", decode);
         addInfoLine(column, "转码原因", transcodeReason());
