@@ -19,6 +19,8 @@
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <!-- 本地字幕文件（PlayerActivity 的 subtitlePath 参数，支持 SRT/VTT/ASS） -->
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" />
+    <!-- Android 8.0+ 应用内更新需要安装未知来源 APK -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <!-- 电视没有触摸屏，必须声明非必需，否则 TV 设备装不上 / 商店不展示 -->
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
@@ -69,5 +71,12 @@
             android:theme="@style/Native.PlayerTheme"
             android:screenOrientation="landscape"
             android:configChanges="orientation|screenSize|keyboardHidden" />
+
+        <!-- 应用内更新：Android 7.0+ 通过 content:// 共享已下载的 APK -->
+        <provider
+            android:name="com.juying.medianest.data.update.ApkFileProvider"
+            android:authorities="${applicationId}.apk"
+            android:exported="false"
+            android:grantUriPermissions="true" />
     </application>
 </manifest>

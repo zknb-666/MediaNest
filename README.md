@@ -106,7 +106,7 @@ gradlew.bat assembleDebug
 
 产物：`app/build/outputs/apk/debug/app-debug.apk`。
 
-Debug 使用 Android Studio 默认调试签名。Release 默认不签名，正式发布时请通过 Android Studio 或 CI 注入签名配置。
+Debug 使用 Android Studio 默认调试签名。Release 在未配置签名密钥时回退 debug 签名；正式发布请通过 CI Secrets 注入 release keystore，详见下文「版本发布与自动更新」。
 
 ## 安装
 
@@ -119,6 +119,27 @@ Debug 使用 Android Studio 默认调试签名。Release 默认不签名，正�
 3. 完成登录后返回首页，即可浏览媒体库、继续观看、收藏与直播。
 
 字幕与音轨可在详情页选择，播放页支持 OSD 选集、倍速与进度跳转。
+
+## 版本发布与自动更新
+
+推送形如 `v1.2.3` 的 tag 会触发 `.github/workflows/release.yml`：
+
+1. 安装 NDK `16.1.4479499` 与 CMake `3.22.1`，构建 32/64 位 Release APK。
+2. 由 tag 生成 `versionName=1.2.3` 与 `versionCode=10203`（`major*10000 + minor*100 + patch`）。
+3. 上传 `MediaNest-v1.2.3.apk` 并创建 GitHub Release。
+
+也可以在 Actions 页面手动触发，填写同样的三段式版本号。
+
+正式签名通过仓库 Secrets 注入；未配置时回退 debug 签名，仅用于测试安装：
+
+| Secret | 说明 |
+|---|---|
+| `KEYSTORE_BASE64` | release keystore 的 Base64 内容 |
+| `KEYSTORE_PASSWORD` | keystore 密码 |
+| `KEY_ALIAS` | 密钥别名 |
+| `KEY_PASSWORD` | 密钥密码 |
+
+应用内「设置 → 检查版本更新」读取 GitHub Releases 的 latest 版本，发现更新后下载 APK 并调用系统安装器。Android 8.0 及以上需要先允许本应用安装未知来源应用；下载完成后会校验 APK 包名，避免安装错误文件。
 
 ## 项目结构
 

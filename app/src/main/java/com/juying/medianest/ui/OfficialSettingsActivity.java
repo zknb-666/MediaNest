@@ -7,8 +7,12 @@ import com.juying.medianest.app.App;
 import com.juying.medianest.core.util.L;
 
 import android.app.ActionBar;
+import android.app.AlertDialog;
+import android.app.ProgressDialog;
+import android.content.DialogInterface;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.PackageInfo;
 import android.os.Bundle;
 import android.preference.CheckBoxPreference;
 import android.preference.ListPreference;
@@ -19,12 +23,19 @@ import android.view.MenuItem;
 import android.widget.Toast;
 
 import com.juying.medianest.core.model.ConfigCodec;
+import com.juying.medianest.data.update.UpdateChecker;
+import com.juying.medianest.data.update.UpdateFiles;
 import com.juying.medianest.domain.repository.ConfigRepository;
 import com.juying.medianest.core.model.FnException;
 import com.juying.medianest.core.util.Json;
 import com.juying.medianest.core.model.ServerConfig;
 import com.juying.medianest.domain.usecase.MediaUseCases;
 
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -57,6 +68,11 @@ public final class OfficialSettingsActivity extends PreferenceActivity {
     private SharedPreferences prefs;
     private ConfigRepository store;
     private boolean updatingFromServer;
+    private boolean checkingUpdate;
+    private volatile boolean downloadCancelled;
+    private AlertDialog updateDialog;
+    private ProgressDialog downloadDialog;
+    private UpdateChecker.Release pendingUpdate;
 
     /** 本次进入页面后被用户改过的键：回包晚到时不能覆盖这些刚改的值。 */
     private final Set<String> userTouched = new HashSet<String>();
@@ -76,10 +92,10 @@ public final class OfficialSettingsActivity extends PreferenceActivity {
         addPreferencesFromResource(R.xml.preferences);
 
         Preference update = findPreference("check_update");
+        update.setSummary("当前版本 V" + BuildConfig.VERSION_NAME);
         update.setOnPreferenceClickListener(new Preference.OnPreferenceClickListener() {
             public boolean onPreferenceClick(Preference preference) {
-                Ui.toast(OfficialSettingsActivity.this,
-                        "已是最新版本 V" + BuildConfig.VERSION_NAME);
+                checkForUpdate();
                 return true;
             }
         });
@@ -108,6 +124,30 @@ public final class OfficialSettingsActivity extends PreferenceActivity {
             }
         });
         syncFromServer();
+    }
+
+    protected void onResume() {
+        super.onResume();
+        // 从「安装未知应用」授权页返回后，继续之前暂存的更新。
+        if (pendingUpdate != null && !UpdateInstaller.needsInstallPermission(this)) {
+            UpdateChecker.Release release = pendingUpdate;
+            pendingUpdate = null;
+            startDownload(release);
+        }
+    }
+
+    protected void onDestroy() {
+        downloadCancelled = true;
+        if (updateDialog != null) {
+            updateDialog.setOnDismissListener(null);
+            updateDialog.dismiss();
+            updateDialog = null;
+        }
+        if (downloadDialog != null) {
+            downloadDialog.dismiss();
+            downloadDialog = null;
+        }
+        super.onDestroy();
     }
 
     private void bindLanguagePreference(final String key, int current) {
@@ -140,6 +180,247 @@ public final class OfficialSettingsActivity extends PreferenceActivity {
                 return true;
             }
         });
+    }
+
+    // ---------------- 版本更新 ----------------
+
+    private void checkForUpdate() {
+        if (checkingUpdate) {
+            return;
+        }
+        checkingUpdate = true;
+        Ui.toast(this, getString(R.string.update_checking));
+        new Thread(new Runnable() {
+            public void run() {
+                try {
+                    final UpdateChecker.Release release =
+                            UpdateChecker.latest(BuildConfig.GITHUB_REPO);
+                    runOnUiThread(new Runnable() {
+                        public void run() {
+                            checkingUpdate = false;
+                            if (isFinishing()) {
+                                return;
+                            }
+                            if (release.isNewerThan(BuildConfig.VERSION_NAME)) {
+                                showUpdateDialog(release);
+                            } else {
+                                Ui.toast(OfficialSettingsActivity.this,
+                                        getString(R.string.update_latest,
+                                                BuildConfig.VERSION_NAME));
+                            }
+                        }
+                    });
+                } catch (final FnException ex) {
+                    L.w("OfficialSettings", "检查更新失败：" + ex.getMessage());
+                    runOnUiThread(new Runnable() {
+                        public void run() {
+                            checkingUpdate = false;
+                            if (isFinishing()) {
+                                return;
+                            }
+                            Ui.toast(OfficialSettingsActivity.this,
+                                    getString(R.string.update_failed, ex.userMessage()));
+                        }
+                    });
+                } catch (final Throwable t) {
+                    L.e("OfficialSettings", "检查更新异常", t);
+                    runOnUiThread(new Runnable() {
+                        public void run() {
+                            checkingUpdate = false;
+                            if (isFinishing()) {
+                                return;
+                            }
+                            Ui.toast(OfficialSettingsActivity.this,
+                                    getString(R.string.update_failed,
+                                            String.valueOf(t.getMessage())));
+                        }
+                    });
+                }
+            }
+        }).start();
+    }
+
+    private void showUpdateDialog(final UpdateChecker.Release release) {
+        if (updateDialog != null && updateDialog.isShowing()) {
+            return;
+        }
+        String notes = release.notes == null ? "" : release.notes.trim();
+        if (notes.length() > 1200) {
+            notes = notes.substring(0, 1200) + "…";
+        }
+        if (notes.length() == 0) {
+            notes = getString(R.string.update_default_notes);
+        }
+        updateDialog = new AlertDialog.Builder(this)
+                .setTitle(getString(R.string.update_found_title, release.version))
+                .setMessage(notes)
+                .setPositiveButton(R.string.update_now, new DialogInterface.OnClickListener() {
+                    public void onClick(DialogInterface dialog, int which) {
+                        beginUpdate(release);
+                    }
+                })
+                .setNegativeButton(R.string.update_later, null)
+                .create();
+        updateDialog.setOnDismissListener(new DialogInterface.OnDismissListener() {
+            public void onDismiss(DialogInterface dialog) {
+                updateDialog = null;
+            }
+        });
+        updateDialog.show();
+    }
+
+    private void beginUpdate(UpdateChecker.Release release) {
+        if (UpdateInstaller.needsInstallPermission(this)) {
+            pendingUpdate = release;
+            Ui.toast(this, getString(R.string.update_unknown_source));
+            UpdateInstaller.openInstallPermissionSettings(this);
+            return;
+        }
+        startDownload(release);
+    }
+
+    private void startDownload(final UpdateChecker.Release release) {
+        if (downloadDialog != null && downloadDialog.isShowing()) {
+            return;
+        }
+        final File target = UpdateFiles.apk(this, release.version);
+        if (target.isFile() && target.length() > 0) {
+            installApk(target);
+            return;
+        }
+        downloadCancelled = false;
+        final ProgressDialog dialog = new ProgressDialog(this);
+        dialog.setMessage(getString(R.string.update_downloading));
+        dialog.setProgressStyle(ProgressDialog.STYLE_HORIZONTAL);
+        dialog.setMax(100);
+        dialog.setCancelable(false);
+        dialog.show();
+        downloadDialog = dialog;
+
+        new Thread(new Runnable() {
+            public void run() {
+                HttpURLConnection conn = null;
+                File part = new File(target.getParentFile(), target.getName() + ".part");
+                try {
+                    URL url = new URL(release.apkUrl);
+                    conn = (HttpURLConnection) url.openConnection();
+                    conn.setConnectTimeout(15000);
+                    conn.setReadTimeout(30000);
+                    conn.setInstanceFollowRedirects(true);
+                    conn.setRequestProperty("User-Agent", "MediaNest-Updater");
+                    int status = conn.getResponseCode();
+                    if (status < 200 || status >= 300) {
+                        throw new IllegalStateException("下载失败 HTTP " + status);
+                    }
+                    long total = release.apkSize > 0 ? release.apkSize : conn.getContentLength();
+                    InputStream in = conn.getInputStream();
+                    FileOutputStream out = new FileOutputStream(part);
+                    byte[] buffer = new byte[64 * 1024];
+                    long done = 0;
+                    int lastPercent = -1;
+                    int read;
+                    try {
+                        while ((read = in.read(buffer)) > 0) {
+                            if (downloadCancelled) {
+                                throw new IllegalStateException("已取消");
+                            }
+                            out.write(buffer, 0, read);
+                            done += read;
+                            if (total > 0) {
+                                int percent = (int) (done * 100 / total);
+                                if (percent != lastPercent) {
+                                    lastPercent = percent;
+                                    publishDownloadProgress(dialog, percent);
+                                }
+                            }
+                        }
+                        out.flush();
+                    } finally {
+                        try {
+                            out.close();
+                        } catch (Throwable ignored) {
+                        }
+                        try {
+                            in.close();
+                        } catch (Throwable ignored) {
+                        }
+                    }
+                    if (downloadCancelled) {
+                        part.delete();
+                        return;
+                    }
+                    if (release.apkSize > 0 && part.length() != release.apkSize) {
+                        throw new IllegalStateException("安装包大小校验失败");
+                    }
+                    if (target.exists()) {
+                        target.delete();
+                    }
+                    if (!part.renameTo(target)) {
+                        throw new IllegalStateException("保存安装包失败");
+                    }
+                    PackageInfo info = getPackageManager()
+                            .getPackageArchiveInfo(target.getAbsolutePath(), 0);
+                    if (info == null || !getPackageName().equals(info.packageName)) {
+                        target.delete();
+                        throw new IllegalStateException("安装包校验失败：包名不匹配");
+                    }
+                    runOnUiThread(new Runnable() {
+                        public void run() {
+                            dismissDownloadDialog(dialog);
+                            if (!isFinishing()) {
+                                installApk(target);
+                            }
+                        }
+                    });
+                } catch (final Throwable t) {
+                    part.delete();
+                    L.w("OfficialSettings", "下载更新失败：" + t.getMessage());
+                    runOnUiThread(new Runnable() {
+                        public void run() {
+                            dismissDownloadDialog(dialog);
+                            if (!isFinishing()) {
+                                Ui.toast(OfficialSettingsActivity.this,
+                                        getString(R.string.update_download_failed,
+                                                String.valueOf(t.getMessage())));
+                            }
+                        }
+                    });
+                } finally {
+                    if (conn != null) {
+                        conn.disconnect();
+                    }
+                }
+            }
+        }).start();
+    }
+
+    private void publishDownloadProgress(final ProgressDialog dialog, final int percent) {
+        runOnUiThread(new Runnable() {
+            public void run() {
+                if (!isFinishing() && dialog.isShowing()) {
+                    dialog.setProgress(percent);
+                }
+            }
+        });
+    }
+
+    private void dismissDownloadDialog(ProgressDialog dialog) {
+        if (dialog.isShowing()) {
+            dialog.dismiss();
+        }
+        if (downloadDialog == dialog) {
+            downloadDialog = null;
+        }
+    }
+
+    private void installApk(File apk) {
+        try {
+            UpdateInstaller.install(this, apk);
+        } catch (Throwable t) {
+            L.e("OfficialSettings", "启动 APK 安装失败", t);
+            Ui.toast(this, getString(R.string.update_install_failed,
+                    String.valueOf(t.getMessage())));
+        }
     }
 
     // ---------------- 服务端同步 ----------------

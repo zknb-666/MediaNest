@@ -1,17 +1,40 @@
 apply plugin: 'com.android.application'
 
+// 版本号可由 -PversionName / -PversionCode 或环境变量覆盖，供 CI 按 tag 注入。
+def releaseVersionName = (project.findProperty('versionName')
+        ?: System.getenv('VERSION_NAME') ?: '1.0.0').toString()
+def releaseVersionCode = (project.findProperty('versionCode')
+        ?: System.getenv('VERSION_CODE') ?: '1').toString()
+// 应用内「检查更新」读取的 GitHub 仓库，可在构建时用 -PgithubRepo 覆盖。
+def githubRepo = (project.findProperty('githubRepo') ?: 'zknb-666/MediaNest').toString()
+// 正式签名密钥经环境变量注入；缺失时 Release 回退 debug 签名以保证 CI 产物可安装。
+def releaseKeystore = System.getenv('MEDIANEST_KEYSTORE')
+
 android {
     namespace 'com.juying.medianest.app'
     compileSdk 36
     ndkVersion '16.1.4479499'
+
+    signingConfigs {
+        if (releaseKeystore) {
+            release {
+                storeFile file(releaseKeystore)
+                storePassword System.getenv('MEDIANEST_KEYSTORE_PASSWORD')
+                keyAlias System.getenv('MEDIANEST_KEY_ALIAS')
+                keyPassword System.getenv('MEDIANEST_KEY_PASSWORD')
+            }
+        }
+    }
 
     defaultConfig {
         applicationId 'com.juying.medianest.app'
         testInstrumentationRunner 'com.juying.medianest.data.ProviderHttpAbInstrumentationTest'
         minSdk = Integer.parseInt(project.findProperty('fn.minSdk') ?: '16')
         targetSdk = Integer.parseInt(project.findProperty('fn.targetSdk') ?: '27')
-        versionCode 1
-        versionName '1.0.0'
+        versionCode releaseVersionCode.toInteger()
+        versionName releaseVersionName
+
+        buildConfigField 'String', 'GITHUB_REPO', "\"${githubRepo}\""
 
         ndk {
             // libass 预编译产物同时提供 32 位与 64 位版本。
@@ -50,6 +73,8 @@ android {
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }
         release {
+            // 未配置正式密钥时回退 debug 签名，让 CI 产物仍可直接安装验证。
+            signingConfig releaseKeystore ? signingConfigs.release : signingConfigs.debug
             minifyEnabled true
             shrinkResources false
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
