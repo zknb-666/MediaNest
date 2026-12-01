@@ -110,11 +110,36 @@ jobs:
           cp app/build/outputs/apk/release/app-release.apk \
              "dist/MediaNest-v${{ steps.version.outputs.name }}.apk"
 
+      - name: Generate release notes from commits
+        id: notes
+        shell: bash
+        run: |
+          TAG="v${{ steps.version.outputs.name }}"
+          if git rev-parse -q --verify "refs/tags/$TAG" > /dev/null; then
+            TARGET="$TAG"
+          else
+            TARGET="HEAD"
+          fi
+          PREVIOUS="$(git describe --tags --abbrev=0 "$TARGET^" 2>/dev/null || true)"
+          if [ -z "$PREVIOUS" ]; then
+            BODY="- 首个版本"
+          else
+            BODY="$(git log "$PREVIOUS..$TARGET" --no-merges --pretty=format:'- %s' | sed '/^- $/d')"
+          fi
+          if [ -z "$BODY" ]; then
+            BODY="- 维护更新"
+          fi
+          {
+            echo "body<<GH_RELEASE_NOTES_EOF"
+            printf '%s\n' "$BODY"
+            echo "GH_RELEASE_NOTES_EOF"
+          } >> "$GITHUB_OUTPUT"
+
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ steps.version.outputs.name }}
           name: MediaNest v${{ steps.version.outputs.name }}
+          body: ${{ steps.notes.outputs.body }}
           files: dist/MediaNest-v${{ steps.version.outputs.name }}.apk
-          generate_release_notes: true
           fail_on_unmatched_files: true

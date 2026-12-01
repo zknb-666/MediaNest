@@ -98,7 +98,7 @@ public final class UpdateChecker {
         }
 
         String name = Json.str(root, "name", "v" + version);
-        String notes = Json.str(root, "body", "");
+        String notes = sanitizeNotes(Json.str(root, "body", ""));
         String apkUrl = "";
         String apkApiUrl = "";
         long apkSize = 0;
@@ -127,5 +127,27 @@ public final class UpdateChecker {
             throw new FnException(FailureReason.SERVER_ERROR, "该版本没有上传 APK");
         }
         return new Release(version, name, notes, apkUrl, apkApiUrl, apkSize);
+    }
+
+    static String sanitizeNotes(String notes) {
+        if (notes == null || notes.length() == 0) {
+            return "";
+        }
+        StringBuilder out = new StringBuilder();
+        String[] lines = notes.replace("\r", "").split("\n", -1);
+        for (int i = 0; i < lines.length; i++) {
+            String line = lines[i];
+            String trimmed = line.trim();
+            if (trimmed.startsWith("#")
+                    || trimmed.startsWith("**Full Changelog**")
+                    || trimmed.startsWith("Full Changelog")) {
+                continue;
+            }
+            if (out.length() > 0) {
+                out.append('\n');
+            }
+            out.append(line);
+        }
+        return out.toString().trim();
     }
 }
