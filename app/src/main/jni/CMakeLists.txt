@@ -1,4 +1,9 @@
-set(ANDROID_PLATFORM "android-16" CACHE STRING "Android platform" FORCE)
+# arm64-v8a 的 NDK 最低支持 API 21；armeabi-v7a 保持 API 16。
+if(ANDROID_ABI STREQUAL "arm64-v8a")
+    set(ANDROID_PLATFORM "android-21" CACHE STRING "Android platform" FORCE)
+else()
+    set(ANDROID_PLATFORM "android-16" CACHE STRING "Android platform" FORCE)
+endif()
 cmake_minimum_required(VERSION 3.22.1)
 project(medianest_native LANGUAGES C)
 

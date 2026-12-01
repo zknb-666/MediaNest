@@ -56,7 +56,7 @@
 | compileSdk | 36 |
 | minSdk | 16（Android 4.1） |
 | targetSdk | 27 |
-| ABI | `armeabi-v7a` |
+| ABI | `armeabi-v7a`、`arm64-v8a`（arm64 最低 API 21） |
 | 网络 | `HttpURLConnection` |
 | TLS | Conscrypt 2.5.3（Maven AAR） |
 | 数据解析 | minimal-json |
@@ -118,7 +118,7 @@ app/
     │   ├── ui/                  Activity、电视界面与焦点交互
     │   └── app/                 应用入口与组合根
     ├── jni/                     JNI 桥接层、CMake 与原生重建脚本
-    ├── jniLibs/armeabi-v7a/      预编译 libass 原生库
+    ├── jniLibs/              预编译 libass 原生库（armeabi-v7a / arm64-v8a）
     ├── res/                     布局、图标、主题与字符串
     └── assets/                  图标字体
 docs/                            API、架构、兼容性与原生构建说明

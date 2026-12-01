@@ -2,9 +2,17 @@ cmake_minimum_required(VERSION 3.10)
 project(libass_android C CXX)
 
 # 手工生成 config.h（autotools configure 在本机无 native gcc 时跑不了）。
-# 目标平台 API16 / armv7-a，都是 32 位标准 C 库，宏取值固定。
+# 目标 ABI：armeabi-v7a（API 16）或 arm64-v8a（API 21），指针宽度按架构取值。
+if(NOT DEFINED ANDROID_ABI)
+    set(ANDROID_ABI armeabi-v7a)
+endif()
+if(ANDROID_ABI STREQUAL "arm64-v8a")
+    set(FRIBIDI_SIZEOF_VOID_P 8)
+else()
+    set(FRIBIDI_SIZEOF_VOID_P 4)
+endif()
 set(SRC ${CMAKE_CURRENT_SOURCE_DIR}/src)
-set(PFX ${CMAKE_CURRENT_SOURCE_DIR}/install)
+set(PFX ${CMAKE_CURRENT_SOURCE_DIR}/install-${ANDROID_ABI})
 
 set(HB_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 set(HB_BUILD_UTILS OFF CACHE BOOL "" FORCE)
@@ -67,7 +75,7 @@ file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/config.h "
 #define STDC_HEADERS 1
 #define SIZEOF_INT 4
 #define SIZEOF_SHORT 2
-#define SIZEOF_VOID_P 4
+#define SIZEOF_VOID_P ${FRIBIDI_SIZEOF_VOID_P}
 #define SIZEOF_WCHAR_T 4
 #define RETSIGTYPE void
 /* const 不 undef：现代 C 编译器支持 */

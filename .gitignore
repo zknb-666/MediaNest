@@ -29,7 +29,7 @@ Thumbs.db
 # libass source-build workspace
 app/src/main/jni/libass-build/src/
 app/src/main/jni/libass-build/build-*/
-app/src/main/jni/libass-build/install/
+app/src/main/jni/libass-build/install*/
 
 # Local diagnostics
 .tmp-*
