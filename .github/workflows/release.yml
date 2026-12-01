@@ -31,8 +31,13 @@ jobs:
           distribution: temurin
           java-version: '17'
 
+      # 必须显式指定 packages：action 默认值是 "tools platform-tools"，
+      # 而新版 cmdline-tools 的 sdkmanager 已移除 tools 包，会报
+      # "Failed to find package 'tools'" 并以退出码 1 中断构建。
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools'
 
       - name: Install NDK 16.1.4479499 and CMake 3.22.1
         run: |
