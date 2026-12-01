@@ -58,8 +58,18 @@ public final class UpdateChecker {
         Map<String, String> headers = new LinkedHashMap<String, String>();
         headers.put("Accept", "application/vnd.github+json");
 
-        HttpStack.Response response = HttpStack.request("GET", url, headers, null,
-                connectMs, readMs);
+        HttpStack.Response response;
+        try {
+            response = HttpStack.request("GET", url, headers, null, connectMs, readMs);
+        } catch (FnException ex) {
+            // 更新检查的目标是 GitHub 而非 NAS，沿用 NAS 的失败归类会误导用户
+            if (ex.reason == FailureReason.CONNECTION_FAILED
+                    || ex.reason == FailureReason.DNS_FAILED
+                    || ex.reason == FailureReason.TIMEOUT) {
+                throw new FnException(FailureReason.UPDATE_FAILED, ex.detail, 0, 0, ex);
+            }
+            throw ex;
+        }
         if (!response.ok()) {
             if (response.status == 404) {
                 throw new FnException(FailureReason.SERVER_ERROR, "仓库暂无已发布的版本");

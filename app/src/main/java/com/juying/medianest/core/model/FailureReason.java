@@ -18,6 +18,7 @@ public enum FailureReason {
     AUDIO_DECODER_ERROR("音轨无法解码", "设备不支持该音频编码或多声道，已请求 NAS 转换为兼容音轨"),
     PLAYBACK_FAILED("播放失败", "尝试切换播放方式或重新连接"),
     NETWORK_INTERRUPTED("播放中网络中断", "检查 Wi-Fi 信号，或降低码率"),
+    UPDATE_FAILED("检查更新失败", "确认电视能访问 GitHub；也可在电脑上打开 Releases 页面手动下载"),
     UNKNOWN("发生未知错误", "可在设置里重新检测设备能力后重试");
 
     private final String title;

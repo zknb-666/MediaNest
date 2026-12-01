@@ -23,6 +23,7 @@ import android.view.MenuItem;
 import android.widget.Toast;
 
 import com.juying.medianest.core.model.ConfigCodec;
+import com.juying.medianest.data.api.TlsCompat;
 import com.juying.medianest.data.update.UpdateChecker;
 import com.juying.medianest.data.update.UpdateFiles;
 import com.juying.medianest.domain.repository.ConfigRepository;
@@ -33,6 +34,7 @@ import com.juying.medianest.domain.usecase.MediaUseCases;
 
 import java.io.File;
 import java.io.FileOutputStream;
+import java.io.IOException;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
@@ -211,7 +213,7 @@ public final class OfficialSettingsActivity extends PreferenceActivity {
                         }
                     });
                 } catch (final FnException ex) {
-                    L.w("OfficialSettings", "检查更新失败：" + ex.getMessage());
+                    L.w("OfficialSettings", "检查更新失败：" + ex.detail);
                     runOnUiThread(new Runnable() {
                         public void run() {
                             checkingUpdate = false;
@@ -303,11 +305,7 @@ public final class OfficialSettingsActivity extends PreferenceActivity {
                 File part = new File(target.getParentFile(), target.getName() + ".part");
                 try {
                     URL url = new URL(release.apkUrl);
-                    conn = (HttpURLConnection) url.openConnection();
-                    conn.setConnectTimeout(15000);
-                    conn.setReadTimeout(30000);
-                    conn.setInstanceFollowRedirects(true);
-                    conn.setRequestProperty("User-Agent", "MediaNest-Updater");
+                    conn = openDownload(url);
                     int status = conn.getResponseCode();
                     if (status < 200 || status >= 300) {
                         throw new IllegalStateException("下载失败 HTTP " + status);
@@ -374,14 +372,15 @@ public final class OfficialSettingsActivity extends PreferenceActivity {
                     });
                 } catch (final Throwable t) {
                     part.delete();
-                    L.w("OfficialSettings", "下载更新失败：" + t.getMessage());
+                    L.e("OfficialSettings", "下载更新失败", t);
+                    final String reason = (t.getMessage() == null || t.getMessage().length() == 0)
+                            ? t.getClass().getSimpleName() : t.getMessage();
                     runOnUiThread(new Runnable() {
                         public void run() {
                             dismissDownloadDialog(dialog);
                             if (!isFinishing()) {
                                 Ui.toast(OfficialSettingsActivity.this,
-                                        getString(R.string.update_download_failed,
-                                                String.valueOf(t.getMessage())));
+                                        getString(R.string.update_download_failed, reason));
                             }
                         }
                     });
@@ -392,6 +391,37 @@ public final class OfficialSettingsActivity extends PreferenceActivity {
                 }
             }
         }).start();
+    }
+
+    /**
+     * 手动跟随重定向：Android 4.x 的 HttpURLConnection 在 302 跳到另一个主机后
+     * 会丢掉自定义 SSLSocketFactory，退回归系统 TLS（老设备直接读取超时）。
+     * 这里每一跳都重新套用 TlsCompat，GitHub Release 的 github.com → release-assets 才能走通。
+     */
+    private static HttpURLConnection openDownload(URL url) throws IOException {
+        URL current = url;
+        for (int hop = 0; hop < 5; hop++) {
+            HttpURLConnection c = (HttpURLConnection) current.openConnection();
+            c.setInstanceFollowRedirects(false);
+            c.setConnectTimeout(15000);
+            c.setReadTimeout(30000);
+            c.setRequestProperty("User-Agent", "MediaNest-Updater");
+            TlsCompat.apply(c);
+            L.i("OfficialSettings", "安装包连接 " + current);
+            int status = c.getResponseCode();
+            if (status != 301 && status != 302 && status != 303
+                    && status != 307 && status != 308) {
+                return c;
+            }
+            String location = c.getHeaderField("Location");
+            c.disconnect();
+            if (location == null || location.length() == 0) {
+                throw new IOException("重定向缺少 Location 地址");
+            }
+            L.i("OfficialSettings", "安装包重定向 HTTP " + status + " → " + location);
+            current = new URL(current, location);
+        }
+        throw new IOException("安装包重定向次数过多");
     }
 
     private void publishDownloadProgress(final ProgressDialog dialog, final int percent) {

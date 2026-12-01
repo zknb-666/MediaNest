@@ -22,8 +22,8 @@ import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
 
+import javax.net.SocketFactory;
 import javax.net.ssl.SSLSocket;
-import javax.net.ssl.SSLSocketFactory;
 
 /**
  * 只用 API 1 就存在的 HttpURLConnection，不引入 OkHttp / Volley / androidx。
@@ -61,6 +61,7 @@ public final class HttpStack {
         HttpURLConnection conn = null;
         try {
             conn = (HttpURLConnection) new URL(url).openConnection();
+            TlsCompat.apply(conn);
             conn.setRequestMethod("GET");
             conn.setConnectTimeout(connectMs);
             conn.setReadTimeout(readMs);
@@ -161,6 +162,7 @@ public final class HttpStack {
         try {
             URL u = new URL(url);
             conn = (HttpURLConnection) u.openConnection();
+            TlsCompat.apply(conn);
             conn.setRequestMethod(method);
             conn.setConnectTimeout(connectMs);
             conn.setReadTimeout(readMs);
@@ -228,7 +230,11 @@ public final class HttpStack {
             URL u = new URL(url);
             boolean https = "https".equalsIgnoreCase(u.getProtocol());
             int port = u.getPort() > 0 ? u.getPort() : (https ? 443 : 80);
-            socket = https ? SSLSocketFactory.getDefault().createSocket() : new Socket();
+            SocketFactory tls = https ? TlsCompat.socketFactory() : null;
+            if (https && tls == null) {
+                tls = SocketFactory.getDefault();
+            }
+            socket = https ? tls.createSocket() : new Socket();
             socket.connect(new InetSocketAddress(u.getHost(), port), connectMs);
             socket.setSoTimeout(readMs);
             if (socket instanceof SSLSocket) {

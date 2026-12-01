@@ -32,6 +32,8 @@ public final class App extends Application {
     public void onCreate() {
         super.onCreate();
         com.juying.medianest.data.api.OkHttpClients.installConscrypt();
+        // 老设备补 TLS 1.2 与 Android 4.x 信任库缺失的公共根证书（assets/certs/extra_roots.pem）
+        com.juying.medianest.data.api.TlsCompat.init(this);
         // 真机（Android 4.2.1）实测：旧版 HttpURLConnection 连接池会复用
         // 已被 NAS 提前关闭的 socket，局域网高频请求时偶发 EOFException。
         // 关闭连接复用，用一次建连换取稳定性（局域网延迟仅 2ms，代价可忽略）。
