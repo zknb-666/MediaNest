@@ -6,6 +6,7 @@ import com.juying.medianest.core.util.Json;
 import com.juying.medianest.core.util.Version;
 import com.juying.medianest.data.api.HttpStack;
 
+import java.io.Serializable;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -23,7 +24,9 @@ public final class UpdateChecker {
     private static final int READ_TIMEOUT_MS = 12000;
 
     /** 一次发布的可安装信息。 */
-    public static final class Release {
+    public static final class Release implements Serializable {
+        private static final long serialVersionUID = 1L;
+
         public final String version;
         public final String name;
         public final String notes;

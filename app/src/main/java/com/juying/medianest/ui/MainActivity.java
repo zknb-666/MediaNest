@@ -3,6 +3,7 @@ package com.juying.medianest.ui;
 import com.juying.medianest.app.R;
 
 import com.juying.medianest.app.App;
+import com.juying.medianest.app.BuildConfig;
 import com.juying.medianest.core.util.L;
 
 import android.app.ActionBar;
@@ -41,6 +42,7 @@ import com.juying.medianest.core.policy.QualityBadges;
 import com.juying.medianest.core.model.ServerConfig;
 import com.juying.medianest.core.policy.ViewRules;
 import com.juying.medianest.domain.usecase.MediaUseCases;
+import com.juying.medianest.data.update.UpdateChecker;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -81,6 +83,7 @@ public final class MainActivity extends PlatformActivity {
     private boolean redirected = false;
     private boolean selectingTabProgrammatically;
     private long lastOpenAt = 0L;
+    private static boolean launchUpdateChecked;
 
     // ---- 排序 / 布局：按页面类型区分，布局偏好按分类持久化 ----
     private static final String VIEW_PREFS = "fntv_view_prefs";
@@ -96,6 +99,7 @@ public final class MainActivity extends PlatformActivity {
 
     public void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+
         restoredCategory = savedInstanceState == null ? null
                 : savedInstanceState.getString(STATE_CATEGORY);
         setContentView(R.layout.activity_main_native);
@@ -155,6 +159,57 @@ public final class MainActivity extends PlatformActivity {
             // 播放会持续改写服务端进度，返回时重拉当前页拿最新「继续观看」数据
             selectCategory(currentCategory);
         }
+        checkLaunchUpdate();
+    }
+
+    private void checkLaunchUpdate() {
+        if (launchUpdateChecked) {
+            return;
+        }
+        launchUpdateChecked = true;
+        new Thread(new Runnable() {
+            public void run() {
+                try {
+                    final UpdateChecker.Release release =
+                            UpdateChecker.latest(BuildConfig.GITHUB_REPO);
+                    if (!release.isNewerThan(BuildConfig.VERSION_NAME)) {
+                        return;
+                    }
+                    runOnUiThread(new Runnable() {
+                        public void run() {
+                            if (!isFinishing()) {
+                                showLaunchUpdateDialog(release);
+                            }
+                        }
+                    });
+                } catch (Throwable t) {
+                    L.w("MainActivity", "启动检查更新失败：" + t);
+                }
+            }
+        }).start();
+    }
+
+    private void showLaunchUpdateDialog(final UpdateChecker.Release release) {
+        String notes = release.notes == null ? "" : release.notes.trim();
+        if (notes.length() > 1200) {
+            notes = notes.substring(0, 1200) + "…";
+        }
+        if (notes.length() == 0) {
+            notes = getString(R.string.update_default_notes);
+        }
+        new AlertDialog.Builder(this)
+                .setTitle(getString(R.string.update_found_title, release.version))
+                .setMessage(notes)
+                .setPositiveButton(R.string.update_now, new DialogInterface.OnClickListener() {
+                    public void onClick(DialogInterface dialog, int which) {
+                        Intent i = new Intent(MainActivity.this, OfficialSettingsActivity.class);
+                        i.putExtra(OfficialSettingsActivity.EXTRA_PENDING_UPDATE, release);
+                        i.putExtra(OfficialSettingsActivity.EXTRA_AUTO_UPDATE, true);
+                        startActivity(i);
+                    }
+                })
+                .setNegativeButton(R.string.update_later, null)
+                .show();
     }
 
     protected void onPause() {

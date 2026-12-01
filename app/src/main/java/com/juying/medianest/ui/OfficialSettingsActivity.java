@@ -54,6 +54,9 @@ import java.util.Set;
  */
 public final class OfficialSettingsActivity extends PreferenceActivity {
 
+    public static final String EXTRA_PENDING_UPDATE = "pending_update";
+    public static final String EXTRA_AUTO_UPDATE = "auto_update";
+
     private static final String PREFS = "official_settings";
     /** 设置变更后置位，首页 onResume 据此重建卡片（如「已观看」标记）。 */
     static boolean settingsChanged = false;
@@ -127,6 +130,35 @@ public final class OfficialSettingsActivity extends PreferenceActivity {
             }
         });
         syncFromServer();
+        if (savedInstanceState == null) {
+            handlePendingUpdate(getIntent());
+        }
+    }
+
+    private void handlePendingUpdate(Intent intent) {
+        Object extra = intent.getSerializableExtra(EXTRA_PENDING_UPDATE);
+        final boolean autoStart = intent.getBooleanExtra(EXTRA_AUTO_UPDATE, false);
+        intent.removeExtra(EXTRA_PENDING_UPDATE);
+        intent.removeExtra(EXTRA_AUTO_UPDATE);
+        if (!(extra instanceof UpdateChecker.Release)) {
+            return;
+        }
+        final UpdateChecker.Release release = (UpdateChecker.Release) extra;
+        if (!release.isNewerThan(BuildConfig.VERSION_NAME)) {
+            return;
+        }
+        getWindow().getDecorView().post(new Runnable() {
+            public void run() {
+                if (isFinishing()) {
+                    return;
+                }
+                if (autoStart) {
+                    beginUpdate(release);
+                } else {
+                    showUpdateDialog(release);
+                }
+            }
+        });
     }
 
     protected void onResume() {

@@ -21,6 +21,9 @@
 # ExoPlayer 2.x 内部的反射与可选依赖
 -keep class com.google.android.exoplayer2.ext.ffmpeg.** { *; }
 -dontwarn com.google.android.exoplayer2.**
+
+# 更新信息通过 Intent 以 Serializable 传递，保留字段由系统序列化读取
+-keep class com.juying.medianest.data.update.UpdateChecker$Release { *; }
 -dontwarn com.google.common.**
 -dontwarn androidx.annotation.**
 -dontwarn org.checkerframework.**
