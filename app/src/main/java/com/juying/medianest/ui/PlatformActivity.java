@@ -17,6 +17,12 @@ public class PlatformActivity extends Activity {
     }
 
     @Override
+    protected void onResume() {
+        super.onResume();
+        LaunchUpdateChecker.onActivityResumed(this);
+    }
+
+    @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
         if (event.getAction() == KeyEvent.ACTION_DOWN && moveFocusOutOfEditText(event.getKeyCode())) {
             return true;

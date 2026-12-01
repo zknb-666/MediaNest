@@ -2,8 +2,11 @@ package com.juying.medianest.app;
 
 import com.juying.medianest.core.util.L;
 import com.juying.medianest.player.Sdk;
+import com.juying.medianest.ui.LaunchUpdateChecker;
 
+import android.app.Activity;
 import android.app.Application;
+import android.os.Bundle;
 
 import com.juying.medianest.core.model.ConfigCodec;
 import com.juying.medianest.core.model.FnException;
@@ -28,6 +31,7 @@ public final class App extends Application {
 
     private ConfigRepository configStore;
     private AuthProxy authProxy;
+    private int startedActivities;
 
     public void onCreate() {
         super.onCreate();
@@ -43,6 +47,34 @@ public final class App extends Application {
         // 进入应用就定内核：同步读上次持久化结论，后台再复核一次（约十几毫秒），
         // 起播路径只读结论，不再探测、不等待。
         com.juying.medianest.player.EngineSelector.init(this);
+        registerActivityLifecycleCallbacks(new Application.ActivityLifecycleCallbacks() {
+            public void onActivityCreated(Activity activity, Bundle savedInstanceState) {
+            }
+
+            public void onActivityStarted(Activity activity) {
+                startedActivities++;
+            }
+
+            public void onActivityResumed(Activity activity) {
+            }
+
+            public void onActivityPaused(Activity activity) {
+            }
+
+            public void onActivityStopped(Activity activity) {
+                startedActivities--;
+                if (startedActivities <= 0) {
+                    startedActivities = 0;
+                    LaunchUpdateChecker.reset();
+                }
+            }
+
+            public void onActivitySaveInstanceState(Activity activity, Bundle outState) {
+            }
+
+            public void onActivityDestroyed(Activity activity) {
+            }
+        });
     }
 
     public ConfigRepository config() {
