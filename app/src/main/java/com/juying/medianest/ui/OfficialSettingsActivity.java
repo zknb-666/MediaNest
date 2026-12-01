@@ -13,6 +13,7 @@ import android.content.DialogInterface;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageInfo;
+import android.content.pm.PackageManager;
 import android.os.Bundle;
 import android.preference.CheckBoxPreference;
 import android.preference.ListPreference;
@@ -371,6 +372,18 @@ public final class OfficialSettingsActivity extends PreferenceActivity {
                         target.delete();
                         throw new IllegalStateException("安装包校验失败：包名不匹配");
                     }
+                    if (!signatureMatches(target)) {
+                        target.delete();
+                        runOnUiThread(new Runnable() {
+                            public void run() {
+                                dismissDownloadDialog(dialog);
+                                if (!isFinishing()) {
+                                    showSignatureMismatchDialog();
+                                }
+                            }
+                        });
+                        return;
+                    }
                     runOnUiThread(new Runnable() {
                         public void run() {
                             dismissDownloadDialog(dialog);
@@ -453,6 +466,48 @@ public final class OfficialSettingsActivity extends PreferenceActivity {
         if (downloadDialog == dialog) {
             downloadDialog = null;
         }
+    }
+
+    /**
+     * 下载的 APK 必须与已安装应用签名一致，否则系统会报
+     * INSTALL_PARSE_FAILED_INCONSISTENT_CERTIFICATES。
+     * 无法判定时返回 true，交给系统安装器兜底。
+     */
+    private boolean signatureMatches(File apk) {
+        try {
+            PackageManager pm = getPackageManager();
+            PackageInfo installed = pm.getPackageInfo(getPackageName(),
+                    PackageManager.GET_SIGNATURES);
+            PackageInfo archive = pm.getPackageArchiveInfo(apk.getAbsolutePath(),
+                    PackageManager.GET_SIGNATURES);
+            if (installed == null || archive == null
+                    || installed.signatures == null || archive.signatures == null) {
+                return true;
+            }
+            if (installed.signatures.length != archive.signatures.length) {
+                return false;
+            }
+            for (int i = 0; i < installed.signatures.length; i++) {
+                if (!installed.signatures[i].equals(archive.signatures[i])) {
+                    return false;
+                }
+            }
+            return true;
+        } catch (Throwable t) {
+            L.w("OfficialSettings", "安装包签名比对失败：" + t);
+            return true;
+        }
+    }
+
+    /** 签名不一致时无法覆盖安装，提前给出可读提示，而不是系统解析错误。 */
+    private void showSignatureMismatchDialog() {
+        new AlertDialog.Builder(this)
+                .setTitle("无法覆盖安装")
+                .setMessage("下载的版本与当前安装版本的签名不一致（通常是发布签名变更）。"
+                        + "\n\n请先卸载本应用，再从 GitHub Releases 页面下载安装。"
+                        + "卸载会清除本地保存的服务器地址与登录状态。")
+                .setPositiveButton("知道了", null)
+                .show();
     }
 
     private void installApk(File apk) {

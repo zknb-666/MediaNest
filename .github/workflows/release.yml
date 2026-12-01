@@ -11,6 +11,10 @@ on:
       version:
         description: '版本号（例如 1.0.1）'
         required: true
+      allow_debug_sign:
+        description: '允许 debug 签名（仅测试用，发布的版本之间无法覆盖安装）'
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -68,17 +72,25 @@ jobs:
           echo "name=$VERSION" >> "$GITHUB_OUTPUT"
           echo "code=$CODE" >> "$GITHUB_OUTPUT"
 
+      # 签名必须固定：GitHub runner 每次生成的 debug keystore 都不同，
+      # 用 debug 签名发布的版本之间证书不一致，用户安装新版本会报
+      # INSTALL_PARSE_FAILED_INCONSISTENT_CERTIFICATES（无法覆盖升级）。
       - name: Prepare signing key
         id: signing
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          ALLOW_DEBUG_SIGN: ${{ github.event.inputs.allow_debug_sign }}
         run: |
           if [ -n "$KEYSTORE_BASE64" ]; then
             echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.keystore"
             echo "keystore=$RUNNER_TEMP/release.keystore" >> "$GITHUB_OUTPUT"
             echo "使用仓库 Secrets 中的正式签名密钥。"
+          elif [ "$ALLOW_DEBUG_SIGN" = "true" ]; then
+            echo "::warning::本次使用 debug 签名：不同 CI 运行的 debug keystore 不同，发布版本之间无法覆盖安装。"
           else
-            echo "未配置 KEYSTORE_BASE64，本次使用 debug 签名，仅用于测试安装。"
+            echo "::error::缺少 KEYSTORE_BASE64。发布版必须使用固定签名，否则用户无法覆盖升级。"
+            echo "请在仓库 Secrets 配置 KEYSTORE_BASE64 / KEYSTORE_PASSWORD / KEY_ALIAS / KEY_PASSWORD；仅测试可手动触发并勾选 allow_debug_sign。"
+            exit 1
           fi
 
       - name: Build release APK
