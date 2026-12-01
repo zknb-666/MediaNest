@@ -72,6 +72,15 @@ public final class TranscodeProfile {
                                         boolean forceTranscode, int degradeLevel,
                                         List<String> nasResolutionValues,
                                         String requestedResolution) {
+        return pick(cap, item, forceTranscode, degradeLevel, nasResolutionValues,
+                requestedResolution, false);
+    }
+
+    public static TranscodeProfile pick(Capability cap, MediaItem item,
+                                        boolean forceTranscode, int degradeLevel,
+                                        List<String> nasResolutionValues,
+                                        String requestedResolution,
+                                        boolean forceAudioPassthrough) {
         TranscodeProfile p = new TranscodeProfile();
         if (cap == null) {
             cap = Capability.baseline();
@@ -93,12 +102,20 @@ public final class TranscodeProfile {
         // ---- 音频能力 ----
         String ac = CodecNames.audio(item.audioCodec);
         boolean aUnknown = ac.length() == 0;
+        boolean forcePassthrough = forceAudioPassthrough && isAc3Family(ac);
         boolean aUnsupported = !aUnknown && !cap.audioCodecs.contains(ac);
-        int sourceChannelLimit = maxAudioChannels(cap, ac);
+        int sourceChannelLimit = forcePassthrough
+                ? Math.max(2, item.audioChannels > 0 ? item.audioChannels : 6)
+                : maxAudioChannels(cap, ac);
         boolean tooManyChannels = item.audioChannels > 0 && item.audioChannels > sourceChannelLimit;
         // 老电视的 AAC 硬解常常只吃立体声：编码名支持不代表 5.1 能打开解码器。
         boolean legacyMultiChannelAac = "aac".equals(ac) && item.audioChannels > 2 && cap.sdkInt < 21;
         boolean legacyHdAudio = cap.sdkInt < 21 && isHdAudio(ac);
+        if (forcePassthrough) {
+            aUnsupported = false;
+            tooManyChannels = false;
+            legacyHdAudio = false;
+        }
         p.audioUnsupported = aUnknown || aUnsupported || tooManyChannels
                 || legacyMultiChannelAac || legacyHdAudio;
 
@@ -115,7 +132,8 @@ public final class TranscodeProfile {
         }
 
         p.videoEncoder = "h264";
-        p.needAudioTranscode = p.audioUnsupported || degradeLevel >= 2;
+        p.needAudioTranscode = p.audioUnsupported
+                || (!forcePassthrough && degradeLevel >= 2);
         p.audioEncoder = p.needAudioTranscode ? pickAudioEncoder(cap, degradeLevel) : ac;
         p.audioChannels = p.needAudioTranscode
                 ? pickAudioChannels(cap, item, p.audioEncoder, degradeLevel)
@@ -149,8 +167,15 @@ public final class TranscodeProfile {
         if (degradeLevel > 0) {
             sb.append(" [降级档 ").append(degradeLevel).append(']');
         }
+        if (forcePassthrough) {
+            sb.append(" [强制音频直通]");
+        }
         p.note = sb.toString();
         return p;
+    }
+
+    private static boolean isAc3Family(String codec) {
+        return "ac3".equals(codec) || "eac3".equals(codec);
     }
 
     /**

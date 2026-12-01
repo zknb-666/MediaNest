@@ -82,9 +82,10 @@ import com.juying.medianest.player.MediaPlayerEngine;
 import com.juying.medianest.player.PlayerEngine;
 
 import java.util.ArrayList;
-import java.util.Collections;
+
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -792,7 +793,7 @@ public final class PlayerActivity extends PlatformActivity implements SurfaceHol
                     PlaybackCoordinator.Result built = PlaybackCoordinator.build(
                             api, cfg, item, cap, supportedQualities(levels), degradeLevel,
                             bitrateController, resumeAtMs, playlistWindow, fnosLongSegments,
-                            softwareAudioCodecs());
+                            extraAudioCodecs(), forceAudioPassthrough());
                     if (!isCurrentPlan(generation)) {
                         endPlanSessions(built.plan, null);
                         return;
@@ -803,7 +804,8 @@ public final class PlayerActivity extends PlatformActivity implements SurfaceHol
                     cfg.transcodeResolution = playbackRequest.resolution();
                     cfg.transcodeBitrateBps = playbackRequest.bitrateBps;
                     cfg.transcodeVideoEncoder = playbackRequest.videoCodec;
-                    cfg.transcodeAudioEncoder = playbackRequest.audioCodec;
+                    cfg.transcodeAudioEncoder = playbackRequest.transcodeAudio
+                            ? playbackRequest.audioCodec : "";
                     cfg.transcodeAudioChannels = playbackRequest.audioChannels;
                     if (sessionKeeper != null) {
                         sessionKeeper.setPlaybackRequest(playbackRequest);
@@ -2745,11 +2747,21 @@ public final class PlayerActivity extends PlatformActivity implements SurfaceHol
         return Exo2Engine.isFfmpegAvailable() && exoEngineUsable();
     }
 
-    private Set<String> softwareAudioCodecs() {
-        if (!prefersSoftwareDecode() || !Exo2Engine.isFfmpegAvailable() || !exoEngineUsable()) {
-            return Collections.emptySet();
+    private boolean forceAudioPassthrough() {
+        return playerPrefs != null
+                && "强制开启".equals(playerPrefs.getString("audio_passthrough", "自动"));
+    }
+
+    private Set<String> extraAudioCodecs() {
+        Set<String> codecs = new LinkedHashSet<String>();
+        if (prefersSoftwareDecode() && exoEngineUsable() && Exo2Engine.isFfmpegAvailable()) {
+            codecs.addAll(Exo2Engine.ffmpegAudioCodecs());
         }
-        return Exo2Engine.ffmpegAudioCodecs();
+        if (forceAudioPassthrough()) {
+            codecs.add("ac3");
+            codecs.add("eac3");
+        }
+        return codecs;
     }
 
     private void showDecodeDialog() {
@@ -2797,6 +2809,13 @@ public final class PlayerActivity extends PlatformActivity implements SurfaceHol
                     public void onClick(DialogInterface dialog, int which) {
                         playerPrefs.edit().putString(key, values[which]).commit();
                         dialog.dismiss();
+                        if ("audio_passthrough".equals(key)) {
+                            if ("强制开启".equals(values[which])) {
+                                Ui.toast(PlayerActivity.this, "已强制音频直通；若无声请切回自动");
+                            } else if ("关闭".equals(values[which])) {
+                                Ui.toast(PlayerActivity.this, "已关闭强制直通，恢复设备能力自动判定");
+                            }
+                        }
                         rebuildPlayback("高级设置已更新");
                     }
                 })

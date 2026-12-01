@@ -94,13 +94,24 @@ public final class PlaybackCoordinator {
                                BitrateController controller, long resumeAtMs,
                                int playlistWindow, boolean fnosLongSegments,
                                Set<String> extraAudioCodecs) throws FnException {
+        return build(api, cfg, item, cap, levels, degradeLevel, controller, resumeAtMs,
+                playlistWindow, fnosLongSegments, extraAudioCodecs, false);
+    }
+
+    public static Result build(MediaApi api, ServerConfig cfg, MediaItem item, Capability cap,
+                               List<QualityLevel> levels, int degradeLevel,
+                               BitrateController controller, long resumeAtMs,
+                               int playlistWindow, boolean fnosLongSegments,
+                               Set<String> extraAudioCodecs,
+                               boolean forceAudioPassthrough) throws FnException {
         Capability selectionCap = cap;
         if (extraAudioCodecs != null && !extraAudioCodecs.isEmpty()) {
             selectionCap = cap == null ? Capability.baseline() : Capability.fromJson(cap.toJson());
             selectionCap.audioCodecs.addAll(extraAudioCodecs);
         }
         TranscodeProfile profile = TranscodeProfile.pick(selectionCap, item, cfg.forceTranscode,
-                degradeLevel, NasLevels.resolutionValues(levels), cfg.transcodeResolution);
+                degradeLevel, NasLevels.resolutionValues(levels), cfg.transcodeResolution,
+                forceAudioPassthrough);
         PlaybackRequest request = new PlaybackRequest();
         request.width = PlaybackRequest.targetWidth(profile.resolution, item.width);
         request.height = PlaybackRequest.targetHeight(profile.resolution, item.height);
