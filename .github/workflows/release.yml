@@ -1,7 +1,10 @@
 name: Release
 
-# 推送 v 开头的 tag（如 v1.0.1）自动构建并发布 APK；
-# 也可在 Actions 页面手动触发并填写版本号。
+# 触发条件：
+#   1. 推送 v* tag（如 v1.0.1）→ 使用 tag 中的版本号
+#   2. 手动触发 → 在 Actions 页面填写版本号
+#   3. 每周一 10:00（北京时区）定时 → 自动比较上次发布后是否有新提交，
+#      有则自动递增 patch 版本号（如 v1.0.3 → v1.0.4），无则跳过构建
 on:
   push:
     tags:
@@ -10,17 +13,171 @@ on:
     inputs:
       version:
         description: '版本号（例如 1.0.1）'
-        required: true
+        required: false
       allow_debug_sign:
         description: '允许 debug 签名（仅测试用，发布的版本之间无法覆盖安装）'
         type: boolean
         default: false
+  schedule:
+    # UTC 02:00 = 北京 10:00，每周一
+    - cron: '0 2 * * 1'
 
 permissions:
   contents: write
 
 jobs:
+  # 定时任务专用：检查是否有新提交，有则自动发版，无则跳过
+  scheduled-release:
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Check commits since last release
+        id: changes
+        shell: bash
+        run: |
+          LAST_TAG="$(git describe --tags --abbrev=0 2>/dev/null || echo '')"
+          if [ -z "$LAST_TAG" ]; then
+            echo "::warning::没有找到任何 release tag，将视为有新提交"
+            echo "has_changes=true" >> "$GITHUB_OUTPUT"
+            echo "last_tag=" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          COUNT="$(git rev-list --count "${LAST_TAG}..HEAD" 2>/dev/null || echo '0')"
+          echo "上次发布：$LAST_TAG，之后新增提交：$COUNT 个"
+          echo "has_changes=$([ "$COUNT" -gt 0 ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+          echo "last_tag=$LAST_TAG" >> "$GITHUB_OUTPUT"
+
+      - name: Skip if no changes
+        if: steps.changes.outputs.has_changes != 'true'
+        shell: bash
+        run: |
+          echo "::notice::自上次发布 ${{ steps.changes.outputs.last_tag }} 以来没有新提交，跳过本次构建。"
+          exit 0
+
+      - name: Compute next version
+        id: next_version
+        if: steps.changes.outputs.has_changes == 'true'
+        shell: bash
+        run: |
+          LAST="${{ steps.changes.outputs.last_tag }}"
+          LAST="${LAST#v}"
+          IFS='.' read -r MAJOR MINOR PATCH <<< "$LAST"
+          PATCH=$((PATCH + 1))
+          NEXT="$MAJOR.$MINOR.$PATCH"
+          CODE=$(echo "$NEXT" | awk -F. '{printf "%d%02d%02d", $1, $2, $3}')
+          echo "上次版本 v$LAST，自动递增到 v$NEXT"
+          echo "name=$NEXT" >> "$GITHUB_OUTPUT"
+          echo "code=$CODE" >> "$GITHUB_OUTPUT"
+          echo "need_build=true" >> "$GITHUB_OUTPUT"
+
+      - name: Set up JDK 17
+        if: steps.next_version.outputs.need_build == 'true'
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      # 必须显式指定 packages：action 默认值是 "tools platform-tools"，
+      # 而新版 cmdline-tools 的 sdkmanager 已移除 tools 包，会报
+      # "Failed to find package 'tools'" 并以退出码 1 中断构建。
+      - name: Set up Android SDK
+        if: steps.next_version.outputs.need_build == 'true'
+        uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools'
+
+      - name: Install legacy NDK runtime dependency
+        if: steps.next_version.outputs.need_build == 'true'
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes libncurses5
+
+      - name: Install NDK 16.1.4479499 and CMake 3.22.1
+        if: steps.next_version.outputs.need_build == 'true'
+        run: |
+          yes | sdkmanager --licenses > /dev/null || true
+          sdkmanager "ndk;16.1.4479499" "cmake;3.22.1"
+
+      - name: Set up Gradle
+        if: steps.next_version.outputs.need_build == 'true'
+        uses: gradle/actions/setup-gradle@v4
+
+      # 签名必须固定：GitHub runner 每次生成的 debug keystore 都不同，
+      # 用 debug 签名发布的版本之间证书不一致，用户安装新版本会报
+      # INSTALL_PARSE_FAILED_INCONSISTENT_CERTIFICATES（无法覆盖升级）。
+      - name: Prepare signing key
+        id: signing
+        if: steps.next_version.outputs.need_build == 'true'
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.keystore"
+            echo "keystore=$RUNNER_TEMP/release.keystore" >> "$GITHUB_OUTPUT"
+            echo "使用仓库 Secrets 中的正式签名密钥。"
+          else
+            echo "::error::缺少 KEYSTORE_BASE64。发布版必须使用固定签名。"
+            echo "请在仓库 Secrets 配置 KEYSTORE_BASE64 / KEYSTORE_PASSWORD / KEY_ALIAS / KEY_PASSWORD。"
+            exit 1
+          fi
+
+      - name: Build release APK
+        if: steps.next_version.outputs.need_build == 'true'
+        env:
+          MEDIANEST_KEYSTORE: ${{ steps.signing.outputs.keystore }}
+          MEDIANEST_KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          MEDIANEST_KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          MEDIANEST_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          ./gradlew assembleRelease --no-daemon \
+            -PversionName=${{ steps.next_version.outputs.name }} \
+            -PversionCode=${{ steps.next_version.outputs.code }}
+
+      - name: Collect APK
+        if: steps.next_version.outputs.need_build == 'true'
+        run: |
+          mkdir -p dist
+          cp app/build/outputs/apk/release/app-release.apk \
+             "dist/MediaNest-v${{ steps.next_version.outputs.name }}.apk"
+
+      - name: Generate release notes from commits
+        id: notes
+        if: steps.next_version.outputs.need_build == 'true'
+        shell: bash
+        run: |
+          PREVIOUS="${{ steps.changes.outputs.last_tag }}"
+          TITLE="v${{ steps.next_version.outputs.name }}"
+          if [ -n "$PREVIOUS" ]; then
+            BODY="$(git log "$PREVIOUS..HEAD" --no-merges --pretty=format:'- %s' | sed '/^- $/d')"
+          else
+            BODY="- 首个版本"
+          fi
+          [ -z "$BODY" ] && BODY="- 维护更新"
+          {
+            echo "body<<GH_RELEASE_NOTES_EOF"
+            printf '%s\n' "$BODY"
+            echo "GH_RELEASE_NOTES_EOF"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Create GitHub Release
+        if: steps.next_version.outputs.need_build == 'true'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ steps.next_version.outputs.name }}
+          name: MediaNest v${{ steps.next_version.outputs.name }}
+          body: ${{ steps.notes.outputs.body }}
+          files: dist/MediaNest-v${{ steps.next_version.outputs.name }}.apk
+          fail_on_unmatched_files: true
+
+  # tag 推送 / 手动触发：原有流程不变
   release:
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-22.04
     timeout-minutes: 60
     steps:
@@ -61,6 +218,15 @@ jobs:
         run: |
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
             VERSION="${{ github.event.inputs.version }}"
+            if [ -z "$VERSION" ]; then
+              # 手动触发未填版本号 → 自动递增最新 tag 的 patch
+              LAST="$(git describe --tags --abbrev=0 2>/dev/null || echo '0.0.0')"
+              LAST="${LAST#v}"
+              IFS='.' read -r MAJOR MINOR PATCH <<< "$LAST"
+              PATCH=$((PATCH + 1))
+              VERSION="$MAJOR.$MINOR.$PATCH"
+              echo "未填写版本号，自动递增到 $VERSION（上次 v$LAST）"
+            fi
           else
             VERSION="${GITHUB_REF_NAME#v}"
           fi
