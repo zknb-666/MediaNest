@@ -14,6 +14,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.widget.AdapterView;
 import android.widget.ArrayAdapter;
+import android.widget.ImageView;
 import android.widget.ListView;
 import android.widget.TextView;
 
@@ -37,6 +38,7 @@ public final class OfficialAccountActivity extends PlatformActivity {
     private List<ServerConfig> accounts;
     private ListView accountList;
     private AlertDialog removeDialog;
+    private ImageLoader imageLoader;
 
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -49,6 +51,7 @@ public final class OfficialAccountActivity extends PlatformActivity {
 
         setContentView(R.layout.activity_account_native);
         accountList = (ListView) findViewById(R.id.account_list);
+        imageLoader = new ImageLoader(this);
         enableActionBar(true);
         if (getActionBar() != null) getActionBar().setTitle(R.string.title_account);
 
@@ -99,8 +102,37 @@ public final class OfficialAccountActivity extends PlatformActivity {
             ((TextView) row.findViewById(R.id.account_server)).setText(account.displayLabel());
             ((TextView) row.findViewById(R.id.account_state)).setText(
                     isCurrent(account) ? R.string.current_account : R.string.switch_to_account);
+
+            // 右侧：服务器类型图标
+            ImageView serverIcon = (ImageView) row.findViewById(R.id.account_server_icon);
+            if ("JELLYFIN".equals(account.apiMode)) {
+                serverIcon.setImageResource(R.drawable.ic_server_jellyfin);
+            } else {
+                serverIcon.setImageResource(R.drawable.ic_server_fnos);
+            }
+
+            // 左侧：用户头像
+            ImageView avatar = (ImageView) row.findViewById(R.id.account_avatar);
+            avatar.setImageResource(R.drawable.ic_action_account);
+            String avatarUrl = buildAvatarUrl(account);
+            if (avatarUrl != null) {
+                imageLoader.load(avatarUrl, avatar, account.token, R.drawable.ic_action_account);
+            }
             return row;
         }
+    }
+
+    /** 根据服务器类型构造用户头像 URL；返回 null 表示无可用头像接口。 */
+    private String buildAvatarUrl(ServerConfig account) {
+        if (account == null || account.baseUrl.length() == 0) return null;
+        if ("JELLYFIN".equals(account.apiMode)) {
+            if (account.userId.length() == 0) return null;
+            // Jellyfin: GET /Users/{userId}/Images/Primary
+            return account.baseUrl.replaceAll("/$", "")
+                    + "/Users/" + account.userId + "/Images/Primary";
+        }
+        // fnOS 及其他：暂未提供用户头像 API
+        return null;
     }
 
     private void ensureCurrentInAccounts() {

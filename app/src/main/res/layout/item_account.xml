@@ -3,21 +3,50 @@
     android:layout_height="wrap_content"
     android:minHeight="80dp"
     android:gravity="center_vertical"
-    android:orientation="vertical"
+    android:orientation="horizontal"
     android:padding="12dp">
-    <TextView
-        android:id="@+id/account_name"
-        android:layout_width="match_parent"
+
+    <!-- 左侧：用户头像 -->
+    <ImageView
+        android:id="@+id/account_avatar"
+        android:layout_width="48dp"
+        android:layout_height="48dp"
+        android:scaleType="centerCrop"
+        android:background="@android:drawable/ic_menu_myplaces" />
+
+    <LinearLayout
+        android:layout_width="0dp"
         android:layout_height="wrap_content"
-        android:textSize="17sp" />
-    <TextView
-        android:id="@+id/account_server"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:textSize="13sp" />
-    <TextView
-        android:id="@+id/account_state"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:textSize="13sp" />
+        android:layout_weight="1"
+        android:layout_marginLeft="16dp"
+        android:orientation="vertical">
+        <TextView
+            android:id="@+id/account_name"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:textSize="17sp"
+            android:ellipsize="end"
+            android:maxLines="1" />
+        <TextView
+            android:id="@+id/account_server"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:textSize="13sp"
+            android:ellipsize="end"
+            android:maxLines="1" />
+        <TextView
+            android:id="@+id/account_state"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:textSize="13sp" />
+    </LinearLayout>
+
+    <!-- 右侧：服务器类型图标 -->
+    <ImageView
+        android:id="@+id/account_server_icon"
+        android:layout_width="32dp"
+        android:layout_height="32dp"
+        android:layout_marginLeft="12dp"
+        android:scaleType="fitCenter" />
+
 </LinearLayout>
