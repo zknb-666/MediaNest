@@ -29,7 +29,7 @@ public final class FnOkHttpStack implements FnHttpTransport {
     public static final FnHttpTransport INSTANCE = new FnOkHttpStack();
     private static final Charset UTF_8 = Charset.forName("UTF-8");
     private static final MediaType JSON = MediaType.parse("application/json; charset=utf-8");
-    private static final int LIMIT = 512 * 1024;
+    private static final int LIMIT = 8 * 1024 * 1024;
     private static final OkHttpClient CLIENT = OkHttpClients.withTimeouts(5000, 10000).newBuilder()
             .protocols(Collections.singletonList(Protocol.HTTP_1_1))
             .cookieJar(CookieJar.NO_COOKIES)

@@ -223,7 +223,7 @@ public class FnOkHttpStackTest {
 
     @Test
     public void oversizedJsonFailsInsteadOfBecomingTruncatedJson() throws Exception {
-        server.enqueue(new MockResponse().setBody(new okio.Buffer().write(new byte[512 * 1024 + 1])));
+        server.enqueue(new MockResponse().setBody(new okio.Buffer().write(new byte[8 * 1024 * 1024 + 1])));
         try {
             transport.request("GET", server.url("/large").toString(), null, null, 3000, 3000);
             fail("expected FnException");

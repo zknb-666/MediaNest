@@ -667,7 +667,8 @@ public final class HlsVtt {
             int n;
             while ((n = in.read(b)) > 0) {
                 buf.write(b, 0, n);
-                if (buf.size() > 512 * 1024) {
+                if (buf.size() > 2 * 1024 * 1024) {
+                    android.util.Log.w("HlsVtt", "字幕分片超过 2MB 已截断, seg=" + seg);
                     break;
                 }
             }

@@ -1317,7 +1317,15 @@ public final class JellyfinApi implements MediaApi {
         try {
             return Json.parse(response.body);
         } catch (RuntimeException ex) {
-            throw new FnException(FailureReason.SERVER_ERROR, "Jellyfin 返回了无效 JSON", response.status, 0);
+            String snippet = response.body.length() > 500
+                    ? response.body.substring(0, 500) + "...[truncated]"
+                    : response.body;
+            L.e("JellyfinApi", "JSON parse failed for " + path
+                    + " (HTTP " + response.status + "): " + ex.getMessage()
+                    + " body-preview=" + snippet);
+            throw new FnException(FailureReason.SERVER_ERROR,
+                    "Jellyfin 返回了无效 JSON @ " + path + " (HTTP " + response.status + ")",
+                    response.status, 0);
         }
     }
 

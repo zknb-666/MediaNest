@@ -196,7 +196,7 @@ public final class HttpStack {
                 }
             }
             InputStream in = (r.status >= 400) ? conn.getErrorStream() : conn.getInputStream();
-            r.body = (in == null) ? "" : readAll(in, 512 * 1024);
+            r.body = (in == null) ? "" : readAll(in, 8 * 1024 * 1024);
             return r;
         } catch (SocketTimeoutException ex) {
             throw new FnException(FailureReason.TIMEOUT, "请求超时 " + shortUrl(url));
@@ -268,7 +268,7 @@ public final class HttpStack {
             os.write(bodyBytes);
             os.flush();
 
-            byte[] raw = readAllBytes(socket.getInputStream(), 512 * 1024);
+            byte[] raw = readAllBytes(socket.getInputStream(), 8 * 1024 * 1024);
             int split = indexOfHeaderEnd(raw);
             if (split < 0) {
                 throw new FnException(FailureReason.SERVER_ERROR,
