@@ -19,6 +19,7 @@ buildtmp/
 # Signing and local secrets
 *.keystore
 .keystore/
+signing.properties
 .env
 .env.*
 

@@ -7,8 +7,23 @@ def releaseVersionCode = (project.findProperty('versionCode')
         ?: System.getenv('VERSION_CODE') ?: '1').toString()
 // 应用内「检查更新」读取的 GitHub 仓库，可在构建时用 -PgithubRepo 覆盖。
 def githubRepo = (project.findProperty('githubRepo') ?: 'zknb-666/MediaNest').toString()
-// 正式签名密钥经环境变量注入；缺失时 Release 回退 debug 签名以保证 CI 产物可安装。
-def releaseKeystore = System.getenv('MEDIANEST_KEYSTORE')
+// 正式签名：优先读取项目根目录的 signing.properties（已被 .gitignore 忽略），
+// 其次读取环境变量（CI 用）。配置后 debug 与 release 使用同一签名，
+// 本地 debug 包就能直接覆盖安装已发布的 release 包，无需卸载。
+def signingPropsFile = rootProject.file('signing.properties')
+def signingProps = new Properties()
+if (signingPropsFile.exists()) {
+    signingPropsFile.withInputStream { signingProps.load(it) }
+}
+def releaseKeystore = signingProps.getProperty('storeFile') ?: System.getenv('MEDIANEST_KEYSTORE')
+def releaseStorePassword = signingProps.getProperty('storePassword') ?: System.getenv('MEDIANEST_KEYSTORE_PASSWORD')
+def releaseKeyAlias = signingProps.getProperty('keyAlias') ?: System.getenv('MEDIANEST_KEY_ALIAS')
+def releaseKeyPassword = signingProps.getProperty('keyPassword') ?: System.getenv('MEDIANEST_KEY_PASSWORD')
+def releaseKeystoreFile = null
+if (releaseKeystore) {
+    releaseKeystoreFile = new File(releaseKeystore).isAbsolute()
+            ? new File(releaseKeystore) : rootProject.file(releaseKeystore)
+}
 
 android {
     namespace 'com.juying.medianest.app'
@@ -16,12 +31,12 @@ android {
     ndkVersion '16.1.4479499'
 
     signingConfigs {
-        if (releaseKeystore) {
+        if (releaseKeystoreFile) {
             release {
-                storeFile file(releaseKeystore)
-                storePassword System.getenv('MEDIANEST_KEYSTORE_PASSWORD')
-                keyAlias System.getenv('MEDIANEST_KEY_ALIAS')
-                keyPassword System.getenv('MEDIANEST_KEY_PASSWORD')
+                storeFile releaseKeystoreFile
+                storePassword releaseStorePassword
+                keyAlias releaseKeyAlias
+                keyPassword releaseKeyPassword
             }
         }
     }
@@ -67,6 +82,8 @@ android {
     // 方法数靠 R8 裁剪压回单 dex。
     buildTypes {
         debug {
+            // 配置了正式签名时，debug 也使用同一签名，便于直接覆盖安装 release 包。
+            signingConfig releaseKeystore ? signingConfigs.release : signingConfigs.debug
             // 方法数靠 R8 裁剪压回单 dex。
             minifyEnabled true
             shrinkResources false
