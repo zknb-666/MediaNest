@@ -396,6 +396,42 @@ public final class HttpStack {
         }
     }
 
+    /**
+     * 根路径是否会自动跳转到 /v（飞牛影视入口）。
+     * 通过跟随重定向后的最终 URL 判断，兼容相对/绝对 Location 与多级跳转；
+     * NAS 管理后台（5666/5667）根路径停在 /，不会命中。
+     */
+    public static boolean redirectsToV(String baseUrl) {
+        HttpURLConnection conn = null;
+        try {
+            String root = baseUrl.endsWith("/") ? baseUrl : baseUrl + "/";
+            conn = (HttpURLConnection) new URL(root).openConnection();
+            TlsCompat.apply(conn);
+            conn.setRequestMethod("GET");
+            conn.setConnectTimeout(1500);
+            conn.setReadTimeout(1500);
+            conn.setInstanceFollowRedirects(true);
+            conn.setRequestProperty("User-Agent", UA);
+            conn.setRequestProperty("Accept-Encoding", "identity");
+            conn.setRequestProperty("Connection", "close");
+            int status = conn.getResponseCode();
+            if (status < 200 || status >= 400) {
+                return false;
+            }
+            String path = conn.getURL() == null ? "" : conn.getURL().getPath();
+            return path != null && ("/v".equals(path) || path.startsWith("/v/"));
+        } catch (Throwable t) {
+            return false;
+        } finally {
+            if (conn != null) {
+                try {
+                    conn.disconnect();
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+    }
+
     private static String readAll(InputStream in, int limit) throws IOException {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         byte[] buf = new byte[4096];

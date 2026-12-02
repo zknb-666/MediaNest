@@ -31,6 +31,7 @@ import android.widget.Toast;
 
 import com.juying.medianest.core.model.Capability;
 import com.juying.medianest.ui.ImageLoader;
+import com.juying.medianest.domain.repository.AccountRepository;
 import com.juying.medianest.domain.repository.ConfigRepository;
 import com.juying.medianest.core.model.ConfigCodec;
 import com.juying.medianest.core.model.FailureReason;
@@ -382,6 +383,59 @@ public final class MainActivity extends PlatformActivity {
         return Math.round(value * getResources().getDisplayMetrics().density);
     }
 
+    /** 地址归一化：忽略大小写与结尾斜杠，用于匹配同一台服务器的账号/发现记录。 */
+    private static String normUrl(String url) {
+        if (url == null) return "";
+        String v = url.trim().toLowerCase(java.util.Locale.US);
+        while (v.endsWith("/")) v = v.substring(0, v.length() - 1);
+        return v;
+    }
+
+    /**
+     * 服务器已是飞牛模式时，把本地账号与发现记录中同一地址的 Jellyfin 标记一并校正，
+     * 并在缺失时补上签名参数，保证账号页/选择服务器页的图标与后续切换都正确。
+     */
+    private void syncFnOsIdentity(ServerConfig server) {
+        if (!"FNOS".equalsIgnoreCase(server.apiMode)) return;
+        String base = normUrl(server.baseUrl);
+        if (base.length() == 0) return;
+        AccountRepository accountStore = App.from(this).accounts();
+        List<ServerConfig> accounts = accountStore.load();
+        boolean accountsChanged = false;
+        for (int i = 0; i < accounts.size(); i++) {
+            ServerConfig account = accounts.get(i);
+            if (!normUrl(account.baseUrl).equals(base)) continue;
+            if ("JELLYFIN".equalsIgnoreCase(account.apiMode)) {
+                account.apiMode = "FNOS";
+                accountsChanged = true;
+            }
+            if (account.signSecret.length() == 0 && server.signSecret.length() > 0) {
+                account.signSecret = server.signSecret;
+                accountsChanged = true;
+            }
+            if (account.signApiKey.length() == 0 && server.signApiKey.length() > 0) {
+                account.signApiKey = server.signApiKey;
+                accountsChanged = true;
+            }
+        }
+        if (accountsChanged) {
+            accountStore.save(accounts);
+        }
+        boolean discoveredChanged = false;
+        for (int i = 0; i < bundle.discovered.size(); i++) {
+            ConfigCodec.ServerInfo info = bundle.discovered.get(i);
+            if (normUrl(info.baseUrl).equals(base)
+                    && "jellyfin".equalsIgnoreCase(info.signature)) {
+                info.signature = "fnos";
+                discoveredChanged = true;
+            }
+        }
+        if (discoveredChanged) {
+            bundle.server = server;
+            store.save(bundle);
+        }
+    }
+
     private String effectiveSortField(ViewRules.Spec spec) {
         return sortField == null ? spec.defaultSort : sortField;
     }
@@ -411,6 +465,9 @@ public final class MainActivity extends PlatformActivity {
         new Thread(new Runnable() {
             public void run() {
                 try {
+                    // 修正历史数据：服务器已是飞牛模式，但账号/发现记录还标着 Jellyfin 时同步过来，
+                    // 账号页与「选择服务器」页的类型图标才会正确。
+                    syncFnOsIdentity(cfg);
                     ConfigCodec.ServerInfo info = api.verify(cfg);
                     // 多媒体库后条目会变多，一次拉全，避免新增库的内容被截断
                     final List<MediaItem> items = api.listMedia(cfg, true, 200);

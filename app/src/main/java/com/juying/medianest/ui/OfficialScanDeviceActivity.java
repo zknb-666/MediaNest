@@ -69,6 +69,10 @@ public final class OfficialScanDeviceActivity extends PlatformActivity {
         bundle = store.load();
         cfg = bundle.server;
         accounts = accountStore.load();
+        // NAS 管理后台（5666/5667）不是影视入口，剔除历史扫描残留
+        if (purgeNasAdminPorts(bundle.discovered)) {
+            store.save(bundle);
+        }
         if (cfg != null && cfg.username.length() > 0 && !accountStore.contains(accounts, cfg)) {
             accounts.add(0, cfg);
         }
@@ -149,6 +153,19 @@ public final class OfficialScanDeviceActivity extends PlatformActivity {
             list.add(e);
         }
         return list;
+    }
+
+    /** NAS 管理后台默认端口（HTTP 5666 / HTTPS 5667），不应作为影视服务器展示。 */
+    private static boolean purgeNasAdminPorts(List<ConfigCodec.ServerInfo> servers) {
+        boolean changed = false;
+        for (int i = servers.size() - 1; i >= 0; i--) {
+            int port = servers.get(i).port;
+            if (port == 5666 || port == 5667) {
+                servers.remove(i);
+                changed = true;
+            }
+        }
+        return changed;
     }
 
     private static String norm(String url) {

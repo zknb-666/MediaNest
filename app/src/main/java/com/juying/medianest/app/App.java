@@ -93,8 +93,8 @@ public final class App extends Application {
         return WebAuthConfigFetcher.fetch(baseUrl);
     }
 
-    public ConfigCodec.ServerInfo probeJellyfin(String baseUrl) {
-        return MediaApiFactory.probeJellyfin(baseUrl);
+    public ConfigCodec.ServerInfo probeServer(String baseUrl) {
+        return MediaApiFactory.probe(baseUrl);
     }
 
     public MediaUseCases useCases(ServerConfig cfg) {

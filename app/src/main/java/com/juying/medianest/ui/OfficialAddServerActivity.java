@@ -104,8 +104,9 @@ public final class OfficialAddServerActivity extends PlatformActivity {
         btnConnect.setText("正在连接服务器…");
         new Thread(new Runnable() {
             public void run() {
-                final ConfigCodec.ServerInfo detected = "JELLYFIN".equals(mode)
-                        ? App.from(OfficialAddServerActivity.this).probeJellyfin(baseUrl) : null;
+                // 无论用户选的哪种模式，都按统一顺序探测：/v 跳转 → 飞牛，Info/Public → Jellyfin
+                final ConfigCodec.ServerInfo detected =
+                        App.from(OfficialAddServerActivity.this).probeServer(baseUrl);
                 runOnUiThread(new Runnable() {
                     public void run() {
                         if (isFinishing()) {
@@ -119,7 +120,7 @@ public final class OfficialAddServerActivity extends PlatformActivity {
                         info.port = finalPort;
                         info.verified = false;
                         if (detected != null) {
-                            info.name = detected.name;
+                            if (detected.name.length() > 0) info.name = detected.name;
                             info.verified = detected.verified;
                             info.latencyMs = detected.latencyMs;
                         } else {
@@ -132,13 +133,17 @@ public final class OfficialAddServerActivity extends PlatformActivity {
                             }
                         }
                         info.method = "MANUAL";
-                        info.signature = "JELLYFIN".equals(mode) ? "jellyfin" : "fnos-api";
+                        // probe 会把 fnOS 内置的 Jellyfin 标记为 fnos，此处沿用探测结果，
+                        // 让后续登录与播放都走自制的飞牛原生 API。
+                        info.signature = detected != null && detected.signature.length() > 0
+                                ? detected.signature
+                                : ("JELLYFIN".equals(mode) ? "jellyfin" : "fnos-api");
                         upsertServer(info);
                         store.save(bundle);
                         Intent data = new Intent();
                         data.putExtra("pendingBaseUrl", info.baseUrl);
                         data.putExtra("pendingName", info.name);
-                        data.putExtra("pendingMode", mode);
+                        data.putExtra("pendingMode", info.apiMode());
                         data.putExtra("pendingMethod", "MANUAL");
                         setResult(RESULT_OK, data);
                         Ui.toast(OfficialAddServerActivity.this, "正在进入账号登录");

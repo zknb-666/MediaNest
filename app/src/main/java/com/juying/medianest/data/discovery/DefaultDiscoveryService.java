@@ -6,8 +6,6 @@ import android.content.Context;
 import android.net.wifi.WifiManager;
 
 import com.juying.medianest.domain.usecase.DiscoveryService;
-import com.juying.medianest.data.api.HttpStack;
-import com.juying.medianest.data.api.HttpStack.Response;
 import com.juying.medianest.data.MediaApiFactory;
 import com.juying.medianest.core.model.ConfigCodec;
 import com.juying.medianest.core.util.IpRange;
@@ -41,15 +39,14 @@ import java.util.concurrent.TimeUnit;
  *  B. 广播发现：UDP 广播 + SSDP M-SEARCH，收集主动应答的设备 IP。
  *  C. 网段扫描：本机 /24 逐 IP 做短连接探测，命中端口再用 HTTP 握手确认。
  *
- * 握手确认不依赖账号密码：GET /v/api/v1/server/info 即使未登录也会返回
- * {"code":5000,"msg":"invalid sign"}，这个响应本身就是飞牛影视的可靠指纹。
+ * 握手确认不依赖账号密码：先看根路径是否自动跳转到 /v（飞牛影视入口），
+ * 否则再看 /System/Info/Public（Jellyfin）；两者互斥，命中即停。
  */
 public final class DefaultDiscoveryService implements DiscoveryService {
 
     private static final int THREADS = 12;
     private static final Charset UTF_8 = Charset.forName("UTF-8");
     private static final int PORT_CONNECT_TIMEOUT = 350;
-    private static final int HTTP_TIMEOUT = 1200;
 
     private final Context context;
     private volatile boolean cancelled = false;
@@ -184,18 +181,13 @@ public final class DefaultDiscoveryService implements DiscoveryService {
                                 continue;
                             }
                             long started = System.currentTimeMillis();
-                            ConfigCodec.ServerInfo jellyfin = MediaApiFactory.probeJellyfin(base);
-                            String fingerprint = jellyfin != null ? "jellyfin" : fingerprint(base);
-                            if (fingerprint == null) {
+                            ConfigCodec.ServerInfo s = MediaApiFactory.probe(base);
+                            if (s == null) {
                                 continue;
                             }
-                            ConfigCodec.ServerInfo s = new ConfigCodec.ServerInfo();
-                            s.baseUrl = base;
-                            s.name = jellyfin == null ? "" : jellyfin.name;
+                            // 统一探测已决定类型：根路径跳 /v → fnos，否则 Info/Public → jellyfin
                             s.port = port;
                             s.method = method;
-                            s.signature = fingerprint;
-                            s.verified = true;
                             s.latencyMs = System.currentTimeMillis() - started;
                             results.add(s);
                             cb.onFound(s);
@@ -218,32 +210,6 @@ public final class DefaultDiscoveryService implements DiscoveryService {
             latch.await(seconds, TimeUnit.SECONDS);
         } catch (InterruptedException ignored) {
         }
-    }
-
-    /** 未鉴权也能拿到飞牛影视指纹，因此扫描阶段不需要账号密码。 */
-    private String fingerprint(String base) {
-        String apiUrl = NetUtil.join(base, "/v/api/v1/server/info");
-        Response api = HttpStack.probe(apiUrl, HTTP_TIMEOUT);
-        String body = api.body == null ? "" : api.body;
-        if (body.indexOf("invalid sign") >= 0 || body.indexOf("\"code\":0") >= 0 ||
-                body.indexOf("\"code\":-2") >= 0 || body.indexOf("Auth Failed") >= 0) {
-            return "fnos-api";
-        }
-        if (body.indexOf("trim.media") >= 0 || body.indexOf("飞牛") >= 0 ||
-                body.indexOf("fnOS") >= 0) {
-            return "fnos-web";
-        }
-        Response root = HttpStack.probe(base + "/", HTTP_TIMEOUT);
-        String rbody = root.body == null ? "" : root.body;
-        if (rbody.indexOf("/v/assets/") >= 0 || rbody.indexOf("trim.media") >= 0 ||
-                rbody.indexOf("飞牛") >= 0 || rbody.indexOf("fnOS") >= 0) {
-            return "fnos-web";
-        }
-        String location = root.headers.get("location");
-        if (location != null && location.indexOf("5666") >= 0) {
-            return "redirect-5666";
-        }
-        return null;
     }
 
     private boolean portOpen(String host, int port) {
