@@ -1,5 +1,5 @@
-# arm64-v8a 的 NDK 最低支持 API 21；armeabi-v7a 保持 API 16。
-if(ANDROID_ABI STREQUAL "arm64-v8a")
+# 64 位 ABI（arm64-v8a / x86_64）的 NDK 最低支持 API 21；32 位保持 API 16。
+if(ANDROID_ABI STREQUAL "arm64-v8a" OR ANDROID_ABI STREQUAL "x86_64")
     set(ANDROID_PLATFORM "android-21" CACHE STRING "Android platform" FORCE)
 else()
     set(ANDROID_PLATFORM "android-16" CACHE STRING "Android platform" FORCE)

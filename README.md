@@ -4,7 +4,7 @@
   <img src="app/src/main/res/mipmap-xxxhdpi/ic_launcher.png" width="160" alt="聚映 MediaNest 应用图标" />
 </p>
 
-面向 Android TV 的第三方流媒体客户端。当前支持**飞牛影视（fnOS）**与 **Jellyfin**，后续计划接入 **Emby**。
+面向 Android TV 的第三方流媒体客户端。当前支持**飞牛影视**与 **Jellyfin**，后续计划接入 **Emby**。
 
 聚映用于连接用户自己的媒体服务器，提供媒体库浏览、收藏与已观看同步、选流、播放、直播和字幕功能。本项目不包含影视内容，与飞牛官方无关。
 
@@ -68,7 +68,7 @@
 | compileSdk | 36 |
 | minSdk | 16（Android 4.1） |
 | targetSdk | 27 |
-| ABI | `armeabi-v7a`、`arm64-v8a`（arm64 最低 API 21） |
+| ABI | `armeabi-v7a`、`arm64-v8a`、`x86`、`x86_64`（64 位最低 API 21） |
 | 网络 | `HttpURLConnection` |
 | TLS | Conscrypt 2.5.3（Maven AAR） |
 | 数据解析 | minimal-json |
@@ -157,7 +157,7 @@ app/
     │   ├── ui/                  Activity、电视界面与焦点交互
     │   └── app/                 应用入口与组合根
     ├── jni/                     JNI 桥接层、CMake 与原生重建脚本
-    ├── jniLibs/              预编译 libass 原生库（armeabi-v7a / arm64-v8a）
+    ├── jniLibs/              预编译 libass 原生库（armeabi-v7a / arm64-v8a / x86 / x86_64）
     ├── res/                     布局、图标、主题与字符串
     └── assets/                  图标字体
 docs/                            API、架构、兼容性、原生构建与界面截图

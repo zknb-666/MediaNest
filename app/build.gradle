@@ -52,8 +52,8 @@ android {
         buildConfigField 'String', 'GITHUB_REPO', "\"${githubRepo}\""
 
         ndk {
-            // libass 预编译产物同时提供 32 位与 64 位版本。
-            abiFilters 'armeabi-v7a', 'arm64-v8a'
+            // libass 预编译产物覆盖 ARM 与 x86 全部四 ABI；64 位（arm64-v8a / x86_64）最低 API 21。
+            abiFilters 'armeabi-v7a', 'arm64-v8a', 'x86', 'x86_64'
         }
     }
 

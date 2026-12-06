@@ -139,6 +139,14 @@ jobs:
             -PversionName=${{ steps.next_version.outputs.name }} \
             -PversionCode=${{ steps.next_version.outputs.code }}
 
+      # 发布防线：AGP 对依赖 AAR 缺失 ABI 不报错，构建静默成功，
+      # 唯有此校验可拦截；失败即阻断发布。
+      - name: Verify APK native libraries
+        if: steps.next_version.outputs.need_build == 'true'
+        shell: bash
+        run: |
+          scripts/verify-release-apk.sh app/build/outputs/apk/release/app-release.apk "$ANDROID_HOME/ndk/16.1.4479499"
+
       - name: Collect APK
         if: steps.next_version.outputs.need_build == 'true'
         run: |
@@ -269,6 +277,12 @@ jobs:
           ./gradlew assembleRelease --no-daemon \
             -PversionName=${{ steps.version.outputs.name }} \
             -PversionCode=${{ steps.version.outputs.code }}
+
+      # 发布防线：与 scheduled-release 路径行为一致，失败即阻断发布。
+      - name: Verify APK native libraries
+        shell: bash
+        run: |
+          scripts/verify-release-apk.sh app/build/outputs/apk/release/app-release.apk "$ANDROID_HOME/ndk/16.1.4479499"
 
       - name: Collect APK
         run: |

@@ -2,11 +2,11 @@ cmake_minimum_required(VERSION 3.10)
 project(libass_android C CXX)
 
 # 手工生成 config.h（autotools configure 在本机无 native gcc 时跑不了）。
-# 目标 ABI：armeabi-v7a（API 16）或 arm64-v8a（API 21），指针宽度按架构取值。
+# 目标 ABI：armeabi-v7a / x86（API 16）或 arm64-v8a / x86_64（API 21），指针宽度按 32/64 位架构取值。
 if(NOT DEFINED ANDROID_ABI)
     set(ANDROID_ABI armeabi-v7a)
 endif()
-if(ANDROID_ABI STREQUAL "arm64-v8a")
+if(ANDROID_ABI STREQUAL "arm64-v8a" OR ANDROID_ABI STREQUAL "x86_64")
     set(FRIBIDI_SIZEOF_VOID_P 8)
 else()
     set(FRIBIDI_SIZEOF_VOID_P 4)

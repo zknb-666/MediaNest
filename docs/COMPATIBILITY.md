@@ -5,7 +5,7 @@
 - `minSdk 16`（Android 4.1）
 - `targetSdk 27`
 - `compileSdk 36`
-- 原生 ABI：`armeabi-v7a`、`arm64-v8a`
+- 原生 ABI：`armeabi-v7a`、`arm64-v8a`、`x86`、`x86_64`
 - 播放内核：ExoPlayer 2.19.1 与系统 MediaPlayer
 
 `minSdk` 是可安装声明，不代表所有设备都能解码所有格式。实际播放能力由 `DeviceProbe` 与 `StreamSelector` 按设备报告动态判断。
@@ -21,7 +21,7 @@
 
 ## 原生构建
 
-原生构建固定使用 NDK `16.1.4479499` 与 CMake `3.22.1`。`armeabi-v7a` 的 `libass.so` 与 JNI 桥接层以 API 16 编译；`arm64-v8a` 受 NDK 限制以 API 21 编译，不影响 32 位设备的 API 16 基线。AGP 9 会统一拒绝 `minSdk < 21` 的原生配置，因此项目显式抑制该校验，但实际编译器仍为 NDK 16。
+原生构建固定使用 NDK `16.1.4479499` 与 CMake `3.22.1`。`armeabi-v7a` 与 `x86` 的 `libass.so` 与 JNI 桥接层以 API 16 编译；`arm64-v8a` 与 `x86_64` 受 NDK 限制以 API 21 编译（NDK 16 的 64 位平台文件仅从 android-21 起提供），不影响 32 位设备的 API 16 基线。x86 设备最低系统版本为 Android 4.1+（与 minSdk 16 一致），功能可用性由原生 x86 产物保证，不依赖 libhoudini 等 ARM 转译层。AGP 9 会统一拒绝 `minSdk < 21` 的原生配置，因此项目显式抑制该校验，但实际编译器仍为 NDK 16。
 
 预编译 `libass.so` 保留传统 `DT_HASH`。更换该库时必须同时检查 GNU_HASH、API note 和动态依赖，不能只用同版本 Maven AAR 替换。
 

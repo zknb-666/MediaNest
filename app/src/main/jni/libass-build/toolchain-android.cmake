@@ -1,9 +1,9 @@
 set(CMAKE_SYSTEM_NAME Android)
-# 通过 -DANDROID_ABI=... 选择目标；arm64-v8a 最低 API 为 21。
+# 通过 -DANDROID_ABI=... 选择目标；64 位 ABI（arm64-v8a / x86_64）最低 API 为 21。
 if(NOT DEFINED ANDROID_ABI)
     set(ANDROID_ABI armeabi-v7a)
 endif()
-if(ANDROID_ABI STREQUAL "arm64-v8a")
+if(ANDROID_ABI STREQUAL "arm64-v8a" OR ANDROID_ABI STREQUAL "x86_64")
     set(CMAKE_SYSTEM_VERSION 21)
 else()
     set(CMAKE_SYSTEM_VERSION 16)
