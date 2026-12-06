@@ -644,6 +644,7 @@ public final class HlsVtt {
         Fetched out = new Fetched();
         try {
             conn = (HttpURLConnection) new URL(url).openConnection();
+            com.juying.medianest.data.api.TlsCompat.apply(conn);
             conn.setRequestMethod("GET");
             conn.setConnectTimeout(3000);
             // 必须比代理的 VTT 读超时（10 秒）长：代理负责先收尾并如实返回，

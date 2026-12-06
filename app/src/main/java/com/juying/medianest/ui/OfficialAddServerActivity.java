@@ -13,6 +13,10 @@ import android.widget.EditText;
 import android.widget.RadioGroup;
 
 import com.juying.medianest.core.model.ConfigCodec;
+import com.juying.medianest.core.model.FnException;
+import com.juying.medianest.core.util.L;
+import com.juying.medianest.core.util.NetUtil;
+import com.juying.medianest.data.provider.fnos.FnConnectResolver;
 import com.juying.medianest.domain.repository.ConfigRepository;
 
 /**
@@ -99,14 +103,34 @@ public final class OfficialAddServerActivity extends PlatformActivity {
         if (!defaultPort) url.append(':').append(port);
         final String baseUrl = url.toString();
         final String fallbackName = host;
-        final int finalPort = port;
+
         btnConnect.setEnabled(false);
         btnConnect.setText("正在连接服务器…");
         new Thread(new Runnable() {
             public void run() {
+                // FN ID（不含点的短标识）先经 FN Connect 云端解析成真实地址；
+                // 表单里的端口/HTTPS 开关对 FN ID 无效，以解析结果为准。
+                // 解析失败时回退按主机名直连：单标签内网主机名（如 mynas）
+                // 与 FN ID 形态相同，靠回退保证两种用法都能工作。
+                String effectiveBase = baseUrl;
+                if (FnConnectResolver.looksLikeFnId(host)) {
+                    runOnUiThread(new Runnable() {
+                        public void run() {
+                            if (!isFinishing()) {
+                                btnConnect.setText("正在解析 FN ID " + host + "…");
+                            }
+                        }
+                    });
+                    try {
+                        effectiveBase = FnConnectResolver.resolve(host);
+                    } catch (FnException ex) {
+                        L.w("AddServer", "FN ID 解析失败，按主机名直连：" + ex.detail);
+                    }
+                }
+                final String base = effectiveBase;
                 // 无论用户选的哪种模式，都按统一顺序探测：/v 跳转 → 飞牛，Info/Public → Jellyfin
                 final ConfigCodec.ServerInfo detected =
-                        App.from(OfficialAddServerActivity.this).probeServer(baseUrl);
+                        App.from(OfficialAddServerActivity.this).probeServer(base);
                 runOnUiThread(new Runnable() {
                     public void run() {
                         if (isFinishing()) {
@@ -115,9 +139,9 @@ public final class OfficialAddServerActivity extends PlatformActivity {
                         btnConnect.setEnabled(true);
                         btnConnect.setText("连接");
                         ConfigCodec.ServerInfo info = new ConfigCodec.ServerInfo();
-                        info.baseUrl = baseUrl;
+                        info.baseUrl = base;
                         info.name = fallbackName;
-                        info.port = finalPort;
+                        info.port = NetUtil.portOf(base);
                         info.verified = false;
                         if (detected != null) {
                             if (detected.name.length() > 0) info.name = detected.name;
@@ -125,7 +149,7 @@ public final class OfficialAddServerActivity extends PlatformActivity {
                             info.latencyMs = detected.latencyMs;
                         } else {
                             for (ConfigCodec.ServerInfo s : bundle.discovered) {
-                                if (baseUrl.equals(s.baseUrl)) {
+                                if (base.equals(s.baseUrl)) {
                                     info.name = s.name;
                                     info.verified = s.verified;
                                     break;

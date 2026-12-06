@@ -1769,6 +1769,8 @@ public final class AuthProxy {
     private HttpURLConnection open(String path, String range, String tokenValue) throws IOException {
         path = sanitizeJellyfinSegmentPath(path, jellyfinSegmentQuery);
         HttpURLConnection conn = (HttpURLConnection) new URL(upstreamBase + path).openConnection();
+        // 老设备（Android 4.x）默认 TLS 1.2 关闭且缺现代根证书，代理转发必须同样补 TLS 兼容。
+        com.juying.medianest.data.api.TlsCompat.apply(conn);
         conn.setRequestMethod("GET");
         conn.setConnectTimeout(5000);
         conn.setReadTimeout(readTimeoutFor(path));

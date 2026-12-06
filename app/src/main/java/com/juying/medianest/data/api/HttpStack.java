@@ -397,6 +397,21 @@ public final class HttpStack {
     }
 
     /**
+     * /v/ 是否直接可访问且为飞牛影视页面。
+     * 覆盖反向代理部署：根路径停在 / 不跳转（redirectsToV 不命中），
+     * 但 /v/ 由反代直接服务影视前端。特征取页面标题「飞牛影视」或
+     * /v/assets/ 构建产物路径；Jellyfin 与 fnOS 管理后台均无此路径，不会误判。
+     */
+    public static boolean servesFnosVPage(String baseUrl) {
+        Response r = probe(NetUtil.join(baseUrl, "/v/"), 2500);
+        if (!r.ok()) {
+            return false;
+        }
+        String body = r.body == null ? "" : r.body;
+        return body.contains("飞牛影视") || body.contains("/v/assets/");
+    }
+
+    /**
      * 根路径是否会自动跳转到 /v（飞牛影视入口）。
      * 通过跟随重定向后的最终 URL 判断，兼容相对/绝对 Location 与多级跳转；
      * NAS 管理后台（5666/5667）根路径停在 /，不会命中。

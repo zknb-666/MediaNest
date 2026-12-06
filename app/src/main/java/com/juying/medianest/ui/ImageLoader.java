@@ -185,10 +185,25 @@ public final class ImageLoader {
         }
     }
 
+    /**
+     * 老设备（Android 4.x）+ 公网/CDN 偶发 BoringSSL "Read error: Failure in SSL library"
+     * （模拟器 API 16 实测，并发拉海报时少量失败）。与 HttpStack 的瞬态重试策略一致：失败重试一次。
+     */
     private static Bitmap fetch(String url, String token) {
+        Bitmap bm = fetchOnce(url, token);
+        if (bm == null) {
+            bm = fetchOnce(url, token);
+        }
+        return bm;
+    }
+
+    private static Bitmap fetchOnce(String url, String token) {
         HttpURLConnection conn = null;
         try {
             conn = (HttpURLConnection) new URL(url).openConnection();
+            // 与 HttpStack 保持一致：老设备（Android 4.x）默认 TLS 1.2 关闭且缺现代根证书，
+            // 不 apply 会 SSLHandshakeException（模拟器 API 16 实测，API 正常但海报全挂）。
+            com.juying.medianest.data.api.TlsCompat.apply(conn);
             conn.setRequestMethod("GET");
             conn.setConnectTimeout(6000);
             conn.setReadTimeout(10000);
@@ -220,7 +235,7 @@ public final class ImageLoader {
             Bitmap bm = BitmapFactory.decodeByteArray(out.toByteArray(), 0, total);
             return bm;
         } catch (Throwable t) {
-            L.w("ImageLoader", "加载图片失败：" + t.getClass().getSimpleName());
+            L.w("ImageLoader", "加载图片失败：" + t + " @ " + shortUrl(url));
             return null;
         } finally {
             if (conn != null) {

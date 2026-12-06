@@ -297,6 +297,7 @@ public final class HlsClock {
      */
     private static int[] probePts(String url) throws Exception {
         HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
+        com.juying.medianest.data.api.TlsCompat.apply(c);
         c.setConnectTimeout(6000);
         c.setReadTimeout(8000);
         c.setRequestProperty("Range", "bytes=0-" + (MAX_PROBE_BYTES - 1));
@@ -324,6 +325,7 @@ public final class HlsClock {
 
     private static byte[] readAll(String url) throws Exception {
         HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
+        com.juying.medianest.data.api.TlsCompat.apply(c);
         c.setConnectTimeout(6000);
         c.setReadTimeout(8000);
         try {
